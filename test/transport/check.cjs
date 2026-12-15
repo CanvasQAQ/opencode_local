@@ -1,5 +1,5 @@
-// Optional integration test with a disposable loopback SSH listener and two throwaway keys.
-// No command execution, existing SSH configuration or external network access.
+// Exercise system OpenSSH against a disposable SSH server and local test processes.
+// All addresses, keys, commands and service processes belong to this test.
 const { Server, utils } = require('ssh2')
 const { once } = require('node:events')
 const fs = require('node:fs')
@@ -7,9 +7,35 @@ const path = require('node:path')
 const os = require('node:os')
 const net = require('node:net')
 const { spawn } = require('node:child_process')
+const { setTimeout: pause } = require('node:timers/promises')
 const assert = require('node:assert/strict')
 const { startFixture } = require('../fixture.cjs')
 const { SshConnection } = require('../../desktop/ssh.cjs')
+const quote = (s) => "'" + s.replaceAll("'", "'\\''") + "'"
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    if (error.code === 'ESRCH') return false
+    throw error
+  }
+}
+async function until(check, message, ms = 5000) {
+  const deadline = Date.now() + ms
+  while (!(await check())) {
+    if (Date.now() >= deadline) throw Error(message)
+    await pause(30)
+  }
+}
+async function freePort() {
+  const socket = net.createServer()
+  socket.listen(0, '127.0.0.1')
+  await once(socket, 'listening')
+  const port = socket.address().port
+  await new Promise((resolve) => socket.close(resolve))
+  return port
+}
 async function test() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chamber-test-'))
   const hostKey = utils.generateKeyPairSync('ed25519')
@@ -17,7 +43,24 @@ async function test() {
   const key = utils.parseKey(client.public)
   const fixture = await startFixture()
   const remote = Number(new URL(fixture.origin).port)
+  const allowedPorts = new Set([remote])
+  const connections = new Set()
+  const shells = new Set()
+  const servicePids = new Set()
+  const forwards = new Set()
+  const sockets = new Set()
   const server = new Server({ hostKeys: [hostKey.private] }, (conn) => {
+    // ssh2's reject callback omits the failure description. Supply the message
+    // OpenSSH reports for an actual refused TCP connection in this test.
+    const channelOpenFail = conn._protocol.channelOpenFail.bind(conn._protocol)
+    conn._protocol.channelOpenFail = (channel, reason, description) =>
+      channelOpenFail(
+        channel,
+        reason,
+        reason === 2 && !description ? 'Connection refused' : description,
+      )
+    connections.add(conn)
+    conn.on('close', () => connections.delete(conn))
     conn.on('authentication', (auth) => {
       if (
         auth.method === 'publickey' &&
@@ -28,25 +71,71 @@ async function test() {
       else auth.reject()
     })
     conn.on('tcpip', (accept, reject, info) => {
-      if (info.destIP !== '127.0.0.1' || info.destPort !== remote) return reject()
-      const stream = accept()
-      const sock = net.connect(remote, '127.0.0.1')
-      stream.on('error', () => sock.destroy())
-      sock.on('error', () => stream.destroy())
-      sock.pipe(stream).pipe(sock)
+      if (info.destIP !== '127.0.0.1' || !allowedPorts.has(info.destPort)) return reject()
+      const sock = net.connect(info.destPort, '127.0.0.1')
+      sockets.add(sock)
+      sock.once('close', () => sockets.delete(sock))
+      const refused = () => reject()
+      sock.once('error', refused)
+      sock.once('connect', () => {
+        sock.removeListener('error', refused)
+        const stream = accept()
+        stream.on('error', () => sock.destroy())
+        stream.on('close', () => sock.destroy())
+        sock.on('error', () => stream.destroy())
+        sock.pipe(stream).pipe(sock)
+      })
     })
-    conn.on('session', (_, reject) => reject())
+    conn.on('session', (accept) => {
+      const session = accept()
+      session.on('exec', (acceptExec, rejectExec, info) => {
+        if (info.command !== 'sh -s') return rejectExec()
+        const stream = acceptExec()
+        const child = spawn('/bin/sh', ['-s'], {
+          cwd: dir,
+          env: { ...process.env, SHELL: '/bin/sh' },
+          stdio: ['pipe', 'pipe', 'pipe'],
+        })
+        shells.add(child)
+        child.stdin.on('error', () => {})
+        stream.on('error', () => child.stdin.end())
+        stream.on('close', () => {
+          child.stdin.end()
+          child.kill('SIGHUP')
+        })
+        stream.pipe(child.stdin)
+        child.stdout.pipe(stream, { end: false })
+        child.stderr.pipe(stream.stderr, { end: false })
+        child.on('close', (code) => {
+          shells.delete(child)
+          if (!stream.destroyed) {
+            stream.exit(code ?? 1)
+            stream.end()
+          }
+        })
+      })
+    })
     conn.on('error', () => conn.end())
   })
   const config = path.join(dir, 'config')
   const ssh = new SshConnection({
-    spawn: (file, args, options) => spawn(file, ['-F', config, ...args], options),
+    spawn: (file, args, options) => {
+      const child = spawn(file, ['-F', config, ...args], options)
+      if (args.includes('-N')) {
+        forwards.add(child)
+        child.once('close', () => forwards.delete(child))
+      }
+      return child
+    },
   })
   try {
     server.listen(0, '127.0.0.1')
     await once(server, 'listening')
     const port = server.address().port
-    fs.writeFileSync(path.join(dir, 'known_hosts'), '[127.0.0.1]:' + port + ' ' + hostKey.public + '\n')
+    fs.writeFileSync(
+      path.join(dir, 'known_hosts'),
+      '[127.0.0.1]:' + port + ' ' + hostKey.public + '\n',
+    )
     fs.writeFileSync(path.join(dir, 'identity'), client.private, { mode: 0o600 })
     fs.writeFileSync(
       config,
@@ -57,6 +146,7 @@ async function test() {
       IdentityFile "${path.join(dir, 'identity')}"
       IdentityAgent none
       IdentitiesOnly yes
+      StdinNull yes
       UserKnownHostsFile "${path.join(dir, 'known_hosts')}"
       GlobalKnownHostsFile none
 `,
@@ -65,11 +155,95 @@ async function test() {
     assert.equal(version, '1.19.6')
     const response = await fetch(origin + '/session?directory=/work/demo')
     assert.equal((await response.json())[0].id, 'ses_demo')
+    await ssh.disconnect()
+    await until(() => connections.size === 0, 'SSH connection remained after fixture disconnect')
     console.log('✓ System OpenSSH -> authenticated loopback tunnel -> fixture session')
+
+    for (const mode of ['foreground', 'exit102']) {
+      const remotePort = await freePort()
+      allowedPorts.add(remotePort)
+      const pidFile = path.join(dir, mode + '.pid')
+      const launchFile = path.join(dir, mode + '.launches')
+      const launcher = path.join(dir, mode + '-launcher')
+      const service =
+        [process.execPath, path.join(__dirname, 'service.cjs'), pidFile].map(quote).join(' ') +
+        ' "$@"'
+      fs.writeFileSync(
+        launcher,
+        '#!/bin/sh\n' +
+          'printf "launch\\n" >> ' +
+          quote(launchFile) +
+          '\n' +
+          (mode === 'foreground'
+            ? 'exec ' + service + '\n'
+            : service + ' </dev/null >/dev/null 2>&1 &\nexit 102\n'),
+        { mode: 0o700 },
+      )
+      const readPid = () => {
+        if (!fs.existsSync(pidFile)) return null
+        const pid = Number(fs.readFileSync(pidFile, 'utf8'))
+        servicePids.add(pid)
+        return pid
+      }
+      const directHealth = async () => {
+        try {
+          const r = await fetch('http://127.0.0.1:' + remotePort + '/global/health', {
+            signal: AbortSignal.timeout(1000),
+          })
+          return r.ok && (await r.json()).healthy === true
+        } catch {
+          return false
+        }
+      }
+      try {
+        const first = await ssh.connect({ host: 'local-test', port: remotePort, prefix: launcher })
+        assert.equal(first.version, '1.19.6')
+        assert.deepEqual(first.headers, {})
+        const pid = readPid()
+        assert.ok(pid && alive(pid), mode + ' service must be running')
+        await ssh.disconnect()
+        await until(() => connections.size === 0, mode + ' SSH connection remained open')
+        assert.ok(alive(pid), mode + ' service stopped on disconnect')
+        assert.equal(await directHealth(), true, mode + ' service failed after disconnect')
+        const second = await ssh.connect({ host: 'local-test', port: remotePort, prefix: launcher })
+        assert.equal(second.version, first.version)
+        assert.equal(
+          fs.readFileSync(launchFile, 'utf8'),
+          'launch\n',
+          mode + ' service launched twice',
+        )
+        const lost = once(ssh, 'offline', { signal: AbortSignal.timeout(5000) })
+        assert.equal(forwards.size, 1)
+        for (const child of forwards) child.kill('SIGKILL')
+        await lost
+        await until(() => connections.size === 0, mode + ' broken SSH connection remained')
+        assert.ok(alive(pid), mode + ' service stopped when tunnel was killed')
+        assert.equal(await directHealth(), true)
+        console.log(
+          '✓ ' +
+            mode +
+            ' launcher survived disconnect and tunnel loss; reconnect reused one service',
+        )
+      } finally {
+        readPid()
+        await ssh.disconnect()
+      }
+    }
   } finally {
     await ssh.disconnect()
-    server.close()
+    for (const child of shells) child.kill('SIGKILL')
+    for (const conn of connections) conn.end()
+    for (const sock of sockets) sock.destroy()
+    await new Promise((resolve) => server.close(resolve))
     fixture.close()
+    // Record late-starting services before cleaning up the test-owned directory.
+    for (const file of fs.readdirSync(dir).filter((f) => f.endsWith('.pid')))
+      servicePids.add(Number(fs.readFileSync(path.join(dir, file), 'utf8')))
+    for (const pid of servicePids) if (alive(pid)) process.kill(pid, 'SIGTERM')
+    await until(
+      () => [...servicePids].every((pid) => !alive(pid)),
+      'Test service process survived cleanup',
+    )
     fs.rmSync(dir, { recursive: true, force: true })
   }
 }

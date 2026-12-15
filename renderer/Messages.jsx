@@ -47,7 +47,10 @@ const Markdown = memo(function Markdown({ text }) {
     root.querySelectorAll('pre code').forEach((el) => {
       const lang = el.className.match(/language-([\w+-]+)/)?.[1]
       if (lang && hljs.getLanguage(lang) && el.textContent.length < 80000)
-        el.innerHTML = hljs.highlight(el.textContent, { language: lang, ignoreIllegals: true }).value
+        el.innerHTML = hljs.highlight(el.textContent, {
+          language: lang,
+          ignoreIllegals: true,
+        }).value
       const btn = document.createElement('button')
       btn.className = 'copyCode'
       btn.textContent = '复制'
@@ -97,7 +100,8 @@ function Part({ part, user, navigate }) {
             {part.tool}　{s.title || s.input?.command || s.input?.filePath || ''}
           </span>
           <small>
-            {{ completed: '完成', running: '运行中', error: '失败', pending: '等待' }[s.status] || s.status}
+            {{ completed: '完成', running: '运行中', error: '失败', pending: '等待' }[s.status] ||
+              s.status}
           </small>
         </summary>
         {sub && (
@@ -152,7 +156,9 @@ export function Transcript({ d, session, action, edit, navigate }) {
             展开更早的消息
           </button>
         )}
-        {!rows.length && <div className="empty">{id && !d.loaded[id] ? '正在读取会话…' : '新会话'}</div>}
+        {!rows.length && (
+          <div className="empty">{id && !d.loaded[id] ? '正在读取会话…' : '新会话'}</div>
+        )}
         {rows.slice(-limit).map((m) => {
           const parts = d.part[m.id] || [],
             user = m.role === 'user'
@@ -166,7 +172,10 @@ export function Transcript({ d, session, action, edit, navigate }) {
                 {user ? '你' : m.agent || 'OpenCode'}
                 <time>
                   {m.time?.created
-                    ? new Date(m.time.created).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                    ? new Date(m.time.created).toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })
                     : ''}
                 </time>
                 <div className="row messageActions">
@@ -185,12 +194,24 @@ export function Transcript({ d, session, action, edit, navigate }) {
                       }
                     />
                   )}
-                  {user && <Icon title="编辑并重新发送" icon={Pencil} onClick={() => edit(text, parts)} />}
                   {user && (
-                    <Icon title="重试此消息" icon={RotateCcw} onClick={() => edit(text, parts, true)} />
+                    <Icon title="编辑并重新发送" icon={Pencil} onClick={() => edit(text, parts)} />
+                  )}
+                  {user && (
+                    <Icon
+                      title="重试此消息"
+                      icon={RotateCcw}
+                      onClick={() => edit(text, parts, true)}
+                    />
                   )}
                   <Icon title="从此处分叉" icon={GitFork} onClick={() => action('fork', m.id)} />
-                  {user && <Icon title="撤销至此消息" icon={Undo2} onClick={() => action('revert', m.id)} />}
+                  {user && (
+                    <Icon
+                      title="撤销至此消息"
+                      icon={Undo2}
+                      onClick={() => action('revert', m.id)}
+                    />
+                  )}
                 </div>
               </header>
               {parts.map((p, i) => (
@@ -284,9 +305,16 @@ export function Approval({ item, api, report, reconcile }) {
         <button disabled={busy} onClick={() => submit('reject')}>
           拒绝
         </button>
+        {!ask && (
+          <button disabled={busy} onClick={() => submit('always')}>
+            始终允许
+          </button>
+        )}
         <button
           className="primary"
-          disabled={busy || (ask && item.questions.some((q, i) => !answers[i]?.length && !other[i]?.trim()))}
+          disabled={
+            busy || (ask && item.questions.some((q, i) => !answers[i]?.length && !other[i]?.trim()))
+          }
           onClick={() => submit(ask ? 'reply' : 'once')}
         >
           {busy ? <LoaderCircle className="spin" size={15} /> : ask ? '提交回答' : '允许一次'}

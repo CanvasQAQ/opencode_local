@@ -149,7 +149,7 @@ function probe(origin, headers, signal) {
 }
 
 // Keep the remote command short for Windows OpenSSH. The validated assignments
-// and constant script travel through stdin, which stays open for the ownership guard.
+// and constant script travel through stdin. The server has its own lifetime.
 const START = `{
 set -eu
 login_shell=\${SHELL:-/bin/sh}
@@ -165,27 +165,14 @@ case "$login_shell" in
 esac
 bin=$(command -v "$launcher" 2>/dev/null) || exit 101
 case "$bin" in /*) test -x "$bin" || exit 101 ;; *) exit 101 ;; esac
-group=no
+command -v nohup >/dev/null 2>&1 || exit 101
 if command -v setsid >/dev/null 2>&1; then
-  group=yes
-  set -- setsid "$bin"
+  set -- nohup setsid "$bin"
 else
-  set -- "$bin"
+  set -- nohup "$bin"
 fi
 "$@" opencode serve --hostname 127.0.0.1 --port "$port" --no-mdns </dev/null >/dev/null 2>&1 &
 pid=$!
-stop_service() {
-  if [ "$group" = yes ]; then
-    kill -TERM "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || :
-  else
-    kill -TERM "$pid" 2>/dev/null || :
-  fi
-}
-exec 3<&0
-( IFS= read -r unused <&3 || :; stop_service ) &
-guard=$!
-trap "kill -TERM $guard 2>/dev/null || :" EXIT
-trap "stop_service; exit 0" HUP INT TERM
 status=0
 wait "$pid" || status=$?
 exit "$status"
@@ -338,7 +325,6 @@ async function open(session) {
       if (session.refusals === count) throw unavailable()
       if (!prefix) throw missingLauncher()
       const launcher = ssh(session, ['-o', 'ClearAllForwardings=yes'], 'sh -s')
-      session.launcher = launcher.child
       launcher.closed.then(({ code, diagnostic }) => {
         if (diagnostic || (code !== 0 && code !== 102))
           session.fail(diagnostic || missingLauncher())
@@ -387,7 +373,7 @@ function dispose(session) {
             resolve()
           })
           child.stdin?.end()
-          if (child !== session.launcher) child.kill()
+          child.kill()
         }),
     ),
   )

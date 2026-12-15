@@ -312,7 +312,7 @@ test('disconnect cancels pending connect without emitting offline', async (t) =>
 })
 
 test(
-  'POSIX stdin script resolves login-shell PATH and releases only its attached child on EOF',
+  'POSIX server survives stdin EOF and SSH shell loss, with login PATH and fallback',
   { skip: process.platform === 'win32', timeout: 7000 },
   async (t) => {
     const fs = require('node:fs')
@@ -323,10 +323,23 @@ test(
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chamber-guard-'))
     const wrapper = path.join(dir, 'xxx')
     const result = path.join(dir, 'received')
-    t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+    const servicePIDs = []
+    t.after(() => {
+      for (const pid of servicePIDs) {
+        try {
+          process.kill(pid, 'SIGTERM')
+        } catch {}
+      }
+      fs.rmSync(dir, { recursive: true, force: true })
+    })
     fs.writeFileSync(
       wrapper,
-      ['#!/bin/sh', 'printf "%s\\n" "$@" > received', 'exec sleep 10'].join('\n'),
+      [
+        '#!/bin/sh',
+        'printf "%s\\n" "$@" > received',
+        'printf "%s\\n" "$$" > service-pid',
+        'exec sleep 30',
+      ].join('\n'),
       { mode: 0o700 },
     )
     const { connection, launches } = harness(t, {
@@ -365,9 +378,15 @@ test(
     ])
     assert.match(fs.readFileSync(path.join(dir, 'login-args'), 'utf8'), /^-lc\nprintf/)
     assert.equal(shell.exitCode, null)
+    const servicePID = Number(fs.readFileSync(path.join(dir, 'service-pid'), 'utf8'))
+    servicePIDs.push(servicePID)
     shell.stdin.end()
-    const [code] = await closed
-    assert.equal(code, 143)
+    await pause(100)
+    assert.equal(shell.exitCode, null)
+    assert.doesNotThrow(() => process.kill(servicePID, 0))
+    shell.kill('SIGHUP')
+    await closed
+    assert.doesNotThrow(() => process.kill(servicePID, 0))
 
     // A failing login shell must not replace an otherwise usable SSH PATH.
     fs.writeFileSync(loginShell, '#!/bin/sh\nprintf "startup failed\\n"\nexit 1\n', { mode: 0o700 })
@@ -383,8 +402,14 @@ test(
     for (let i = 0; i < 100 && !fs.existsSync(result); i++) await pause(20)
     assert.ok(fs.existsSync(result))
     assert.equal(fallback.exitCode, null)
+    const fallbackPID = Number(fs.readFileSync(path.join(dir, 'service-pid'), 'utf8'))
+    servicePIDs.push(fallbackPID)
     fallback.stdin.end()
-    assert.equal((await fallbackClosed)[0], 143)
+    await pause(100)
+    assert.equal(fallback.exitCode, null)
+    fallback.kill('SIGTERM')
+    await fallbackClosed
+    assert.doesNotThrow(() => process.kill(fallbackPID, 0))
   },
 )
 

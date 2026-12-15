@@ -103,7 +103,7 @@ test('rejects non-API routes, mutations, sharing, policy overrides and untrusted
         ],
       }),
     ],
-    ['/permission/p/reply', post({ reply: 'always' })],
+    ['/permission/p/reply', post({ reply: 'unknown' })],
     ['/pty', post({ env: { MODE: 'unsafe' } })],
     ['/pty', post({ command: 'not-approved' })],
     ['/session/s/shell', post({ command: 'not-approved' })],
@@ -118,6 +118,18 @@ test('rejects non-API routes, mutations, sharing, policy overrides and untrusted
     assert.ok((await fetch(path, init)).status >= 400, path)
   }
   assert.equal(requests.length, 0)
+})
+
+test('forwards explicit permission replies unchanged and rejects unknown replies', async (t) => {
+  const { fetch, requests } = await setup(t)
+  for (const reply of ['once', 'always', 'reject']) {
+    assert.equal((await fetch('/permission/p/reply', post({ reply }))).status, 200)
+    assert.deepEqual(requests.at(-1).body, { reply })
+  }
+  const count = requests.length
+  for (const reply of ['unknown', '', true, null])
+    assert.equal((await fetch('/permission/p/reply', post({ reply }))).status, 403)
+  assert.equal(requests.length, count)
 })
 
 test('forwards validated directory context and server credentials only, including for attachments and non-ASCII paths', async (t) => {

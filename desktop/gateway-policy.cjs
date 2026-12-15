@@ -205,7 +205,7 @@ function validateBody({ path, directory }, body, policy) {
     } else keys(body, '')
   } else if (path.startsWith('/permission/')) {
     keys(body, 'reply message')
-    check(body.reply === 'once' || body.reply === 'reject', 403)
+    check(['once', 'always', 'reject'].includes(body.reply), 403)
     check(body.message === undefined || isString(body.message))
   } else if (path.startsWith('/question/') && action === 'reply') {
     keys(body, 'answers')

@@ -101,6 +101,14 @@ async function run() {
     await button('允许一次').click()
     await visible('收到：once')
     await button('停止生成').waitFor({ state: 'hidden' })
+    await send('请求审批')
+    const alwaysReply = page.waitForRequest(
+      (r) => r.url().includes('/permission/') && r.method() === 'POST',
+    )
+    await button('始终允许').click()
+    assert.equal((await alwaysReply).postDataJSON().reply, 'always')
+    await visible('收到：always')
+    await button('停止生成').waitFor({ state: 'hidden' })
     await send('请提问')
     await page.getByRole('radio').first().check()
     await button('提交回答').click()
