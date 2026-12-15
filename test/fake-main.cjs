@@ -1,0 +1,23 @@
+'use strict'
+// Test-only Electron entry point. Replace SSH before loading the production main.
+const { app, dialog } = require('electron')
+dialog.showMessageBoxSync=()=>1
+const { EventEmitter } = require('node:events')
+const { startFixture } = require('./fixture.cjs')
+
+app.setPath('userData', process.env.CHAMBER_TEST_DATA)
+class SshConnection extends EventEmitter {
+  async connect() {
+    const fixture = this.fixture || (await startFixture())
+    app.testDrop = () => this.emit('offline')
+    this.fixture = fixture
+    return { origin: fixture.origin, headers: {}, version: '1.19.6' }
+  }
+  async disconnect() {
+    this.fixture?.close()
+    this.fixture = null
+  }
+}
+const file = require.resolve('../desktop/ssh.cjs')
+require.cache[file] = { id: file, filename: file, loaded: true, exports: { SshConnection } }
+require('../desktop/main.cjs')

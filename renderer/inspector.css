@@ -1,0 +1,316 @@
+.inspector {
+  --ins-green: #237649;
+  --ins-red: #b44039;
+  --ins-code: #7450a5;
+  --ins-mono: 12px/20px 'SFMono-Regular', Menlo, Consolas, monospace;
+  display: flex;
+  flex: 0 1 420px;
+  width: min(41vw, 460px);
+  min-width: 270px;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  flex-direction: column;
+  border-left: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.45;
+}
+[data-theme='dark'] .inspector {
+  --ins-green: #83ce9b;
+  --ins-red: #f19b94;
+  --ins-code: #c5a5ee;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .inspector {
+    --ins-green: #83ce9b;
+    --ins-red: #f19b94;
+    --ins-code: #c5a5ee;
+  }
+}
+.inspector [hidden] {
+  display: none !important;
+}
+.ins-pane {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+.ins-scroll {
+  padding: 6px;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+  flex: 1;
+}
+.ins-clip {
+  flex: 1;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.inspector svg {
+  flex-shrink: 0;
+  color: var(--muted);
+  stroke-width: 1.75;
+}
+.inspector small {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.inspector button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  user-select: none;
+}
+.inspector button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.inspector :is(button, summary, select, input):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.ins-tabs,
+.ins-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 40px;
+  flex-shrink: 0;
+  padding: 4px 9px;
+  border-bottom: 1px solid var(--border);
+}
+.ins-tabs {
+  min-height: 46px;
+  gap: 1px;
+  color: var(--muted);
+}
+.ins-tabs button {
+  border-radius: 6px;
+  padding: 6px clamp(6px, 0.65vw, 10px);
+  white-space: nowrap;
+}
+.ins-tabs button[aria-pressed='true'] {
+  background: var(--hover);
+  color: var(--text);
+  font-weight: 550;
+}
+.inspector button.ins-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 6px;
+}
+.ins-bar input,
+.ins-bar select {
+  min-width: 0;
+  padding: 4px;
+  border-radius: 5px;
+  font: inherit;
+  color: inherit;
+  border: 0;
+  background: transparent;
+  line-height: 1.4;
+}
+.ins-bar input {
+  flex: 1;
+}
+.ins-bar select {
+  font-size: 12px;
+  cursor: pointer;
+}
+.ins-bar option {
+  background-color: var(--bg);
+  color: var(--text);
+}
+.ins-bar input::placeholder {
+  color: var(--muted);
+}
+.ins-note {
+  padding: 14px 12px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.ins-note button {
+  color: var(--accent);
+  margin-left: 10px;
+}
+.ins-note button:hover {
+  text-decoration: underline;
+}
+.ins-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  border-radius: 6px;
+  padding: 5px 8px;
+  min-height: 30px;
+  text-align: left;
+}
+.ins-row small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.inspector button.ins-muted {
+  color: var(--muted);
+}
+.inspector :is(button:not(:disabled), summary, select):hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.inspector summary {
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+.inspector summary::-webkit-details-marker {
+  display: none;
+}
+.inspector details[open] > summary .ins-chevron {
+  transform: rotate(90deg);
+}
+.ins-tools > summary {
+  font-weight: 550;
+}
+.ins-tools + .ins-tools {
+  border-top: 1px solid var(--border);
+  margin-top: 8px;
+  padding-top: 8px;
+}
+.ins-tools > div.ins-row,
+.ins-tools > p {
+  padding: 4px 10px 4px 27px;
+  font-size: 12px;
+  min-height: 24px;
+}
+.ins-tools > div.ins-row {
+  user-select: text;
+}
+.ins-source,
+.ins-patch {
+  padding: 10px 0;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  font: var(--ins-mono);
+  color: var(--text);
+  tab-size: 4;
+  background: transparent;
+  white-space: pre;
+  overflow: auto;
+  scrollbar-width: thin;
+  user-select: text;
+}
+.ins-source {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+.inspector pre code {
+  font: inherit;
+  white-space: pre;
+  color: inherit;
+  padding: 0 12px;
+  background: transparent;
+}
+.ins-gutter {
+  user-select: none;
+  text-align: right;
+  border-right: 1px solid var(--border);
+  padding: 0 9px;
+  color: var(--muted);
+  height: max-content;
+}
+.ins-marker {
+  position: absolute;
+  pointer-events: none;
+  left: 0;
+  right: 0;
+  height: 20px;
+  background: color-mix(in srgb, var(--accent) 11%, transparent);
+}
+.ins-image {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  padding: 12px;
+}
+.ins-source :is(.hljs-comment, .hljs-quote) {
+  color: var(--muted);
+}
+.ins-source :is(.hljs-keyword, .hljs-title, .hljs-attr, .hljs-meta) {
+  color: var(--ins-code);
+}
+.ins-source :is(.hljs-string, .hljs-variable, .hljs-regexp) {
+  color: var(--ins-green);
+}
+.ins-source :is(.hljs-built_in, .hljs-number, .hljs-literal, .hljs-type) {
+  color: var(--accent);
+}
+.inspector .ins-plus,
+.ins-patch .ins-add {
+  color: var(--ins-green);
+}
+.inspector .ins-minus,
+.ins-patch .ins-remove {
+  color: var(--ins-red);
+}
+.ins-change .ins-plus,
+.ins-change .ins-minus {
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+.ins-patch {
+  background: var(--panel);
+  padding: 4px 0;
+  max-height: 60vh;
+}
+.inspector .ins-patch code {
+  display: block;
+  min-width: 100%;
+  width: max-content;
+  padding: 0;
+}
+.ins-patch span {
+  display: block;
+  padding: 0 8px;
+}
+.ins-patch :is(.ins-add, .ins-remove, .ins-hunk) {
+  background: color-mix(in srgb, currentColor 9%, transparent);
+}
+.ins-hunk {
+  color: var(--accent);
+}
+.inspector .ins-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 5px;
+  padding: 4px 8px;
+  border-radius: 5px;
+  font-size: 12px;
+}
+.ins-terminal {
+  background: #1c1d21;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  padding: 8px 6px 5px;
+}
+.ins-terminal .xterm {
+  height: 100%;
+}

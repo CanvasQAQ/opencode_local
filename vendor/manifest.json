@@ -1,0 +1,28 @@
+{
+  "repository": "https://github.com/openchamber/openchamber",
+  "version": "1.24.2",
+  "commit": "614d7f76e581a132a86575c03d3fa9aad5e624b6",
+  "hashes": {
+    "vendor/openchamber/packages/ui/src/sync/binary.ts": "22fd6dcbff73e04cce0163156acd895343a5c5317d0ac80b127b6689c3e66c9b",
+    "vendor/openchamber/packages/ui/src/sync/session-cache.ts": "f73fe30474362f743418e4143fbff666673065beb5e5a6de693d90c604ee17b2",
+    "vendor/openchamber/packages/ui/src/sync/sanitize.ts": "5c5624451ba233a07afa818aac4b0d7ccfb325c9ea9e9e18938f80947d350b55",
+    "vendor/openchamber/packages/ui/src/sync/debug.ts": "72aa56c2749a07bbc378e7b4abd0aa450c43b0d4d9325362366bfab74360729e",
+    "vendor/openchamber/packages/ui/src/sync/session-event-freshness.ts": "e094b6c80b55c343dad627de593c9ccee826e0e95acf266a472ace4f8db9b4a3",
+    "vendor/openchamber/packages/ui/src/sync/message-ordering.ts": "e70022d235df21d4c07af6ddd1a7763190d73919433a85162c95427c62242260",
+    "vendor/openchamber/packages/ui/src/sync/event-reducer.ts": "b804958e9ca0dfbebac8ac8e7323007e47b8ea51f6a22af04565204d20d07785",
+    "vendor/openchamber/packages/ui/src/lib/messages/inlineMessageLinks.ts": "386a5d04939c388ded8d4b90e6af3ac26b4175c429e199ef0c611c2f8522d859",
+    "vendor/openchamber/packages/ui/src/components/chat/markdown/highlightResultCache.ts": "0925c4cde4ac2cf93a3d6f9af25c419330d31ab73f42cf1155ed8ffab17ba511",
+    "vendor/openchamber/packages/ui/src/components/chat/markdown/markdownSecurity.ts": "8417430ce5f7b1b021e12aed451c3f4c4729caf6c2cc2db9bab0776e5efc9f3e",
+    "vendor/openchamber/packages/ui/src/components/chat/markdown/markdownCore.ts": "0975394a9040ba5519b3a93390de563da018903686df09e3cc7e0c4859bbf135",
+    "vendor/openchamber/packages/ui/src/components/chat/permissionCardPatterns.ts": "a66d833b54e022d2f80932393cd0999f646c2385d6c7439412da25dfa728c129",
+    "vendor/openchamber/packages/ui/src/lib/modelVariants.ts": "7d9631daf47fff88c0e5429f10ca6165dc17717e0e64496ae6fa8da4a906ce7b",
+    "vendor/openchamber/packages/ui/src/lib/modelDisplay.ts": "34fe01942f3a89e600c75414474eee7785f6239d7a8c095ab3d64a89c68c8f79",
+    "vendor/openchamber/packages/ui/src/lib/search/fuzzySearch.ts": "ad04b2f47f9f26a407fa67abf421a3770137573a2f19ec5158cfa74161943f3a",
+    "vendor/openchamber/packages/ui/src/components/chat/fileMentionResults.ts": "e496ba3afc1622970bd8665585ff8f736c49bf48d1fa5e766d379e3f8f4db99a",
+    "vendor/openchamber/packages/ui/src/components/chat/composer/attachments/filePaths.ts": "30dadb5378fb9ba7f8fd47e02a1a9f51c986a859be5f94bd1df0f034b3781beb",
+    "vendor/openchamber/packages/ui/src/sync/user-message-history.ts": "7c9cde85b6f0bf5495103978f626eb914fc080df47ad7e992d21b9b5d1b8ba2a",
+    "vendor/openchamber/packages/ui/src/lib/fileOpenLimits.ts": "02048ac7b2b3f5e044c6749e4afdc88172789bcbd0322a9e767beb66d5e6765a",
+    "vendor/openchamber/packages/ui/src/lib/pathNormalization.ts": "3274a1c10f30469d38a5711b4c94a1854bff798fd69aa40ef72d09f0de460be4",
+    "vendor/openchamber/LICENSE": "1f6e869a3feff6b4eb07907afc89176562b1f4324389f163d9fd94f09864b44e"
+  }
+}

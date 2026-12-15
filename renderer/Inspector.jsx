@@ -1,0 +1,703 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  AtSign,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Clipboard,
+  File,
+  FileDiff,
+  Folder,
+  FolderOpen,
+  GitBranch,
+  Plus,
+  RefreshCw,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react'
+import hljs from 'highlight.js/lib/common'
+import { Terminal } from '@xterm/xterm'
+import { FitAddon } from '@xterm/addon-fit'
+import '@xterm/xterm/css/xterm.css'
+import { countLinesWithLimit, MAX_OPEN_FILE_LINES } from '@/lib/fileOpenLimits'
+import { normalizeTerminalDirectory } from '@/lib/pathNormalization'
+import './inspector.css'
+
+const encode = encodeURIComponent
+const tabs = { files: '文件', changes: '变更', terminal: '终端', tools: '工具' }
+const asList = (value) => (Array.isArray(value) ? value : [])
+
+// Paths originate from the remote Unix host, including file URIs from LSP.
+function relative(path, root) {
+  if (typeof path !== 'string') return ''
+  if (path.startsWith('file://')) {
+    try {
+      const url = new URL(path)
+      if (url.host) return ''
+      path = decodeURIComponent(url.pathname)
+    } catch {
+      return ''
+    }
+  }
+  const prefix = root.replace(/\/+$/, '') + '/'
+  if (path.startsWith(prefix)) path = path.slice(prefix.length)
+  path = path.replace(/^\.\//, '').replace(/\/$/, '')
+  if (/^\/|[\x00-\x1f\\]/.test(path) || path.split('/').some((p) => !p || p === '.' || p === '..')) return ''
+  return path
+}
+
+function useRead(api, path, revision, delay = 0) {
+  const [state, set] = useState({})
+  const [retry, bump] = useState(0)
+  useEffect(() => {
+    if (!path) return
+    const ac = new AbortController()
+    const timer = setTimeout(async () => {
+      try {
+        const data = await api(path, { signal: ac.signal })
+        if (!ac.signal.aborted) set({ path, data })
+      } catch {
+        if (!ac.signal.aborted) set({ path, error: true })
+      }
+    }, delay)
+    return () => {
+      clearTimeout(timer)
+      ac.abort()
+    }
+  }, [api, path, revision, retry, delay])
+  const pending = path !== state.path
+  return {
+    data: pending ? undefined : state.data,
+    message: pending ? (
+      <p className="ins-note">读取中…</p>
+    ) : state.error ? (
+      <p className="ins-note" role="status">
+        读取失败或未开放
+        <button
+          onClick={() => {
+            set({})
+            bump((v) => v + 1)
+          }}
+        >
+          重试
+        </button>
+      </p>
+    ) : null,
+  }
+}
+
+function IconButton({ label, children, ...props }) {
+  return (
+    <button className="ins-icon" type="button" title={label} aria-label={label} {...props}>
+      {children}
+    </button>
+  )
+}
+
+function FileTree({ api, directory, parent = '.', depth = 0, revision, openFile }) {
+  const [expanded, set] = useState(new Set())
+  const { data, message } = useRead(api, '/file?path=' + encode(parent), revision)
+  if (message) return message
+  const nodes = asList(data)
+    .map((n) => ({ ...n, path: relative(n.path, directory) }))
+    .filter((n) => n.path && n.path !== parent)
+  if (!nodes.length) return <p className="ins-note">空目录</p>
+  return nodes.map((node) => {
+    const isDir = node.type === 'directory'
+    const visible = expanded.has(node.path)
+    const Toggle = visible ? ChevronDown : ChevronRight
+    const Type = isDir ? (visible ? FolderOpen : Folder) : File
+    const choose = () => {
+      if (!isDir) return openFile({ path: node.path })
+      const next = new Set(expanded)
+      if (visible) next.delete(node.path)
+      else next.add(node.path)
+      set(next)
+    }
+    return (
+      <React.Fragment key={node.path}>
+        <button
+          title={node.path}
+          aria-expanded={isDir ? visible : undefined}
+          onClick={choose}
+          className={'ins-row' + (node.ignored ? ' ins-muted' : '')}
+          style={{ paddingLeft: Math.min(depth, 10) * 13 + (isDir ? 4 : 23) }}
+        >
+          {isDir && <Toggle size={13} />}
+          <Type size={15} />
+          <span className="ins-clip">{node.name || node.path}</span>
+        </button>
+        {isDir && visible && (
+          <FileTree {...{ api, directory, revision, openFile }} parent={node.path} depth={depth + 1} />
+        )}
+      </React.Fragment>
+    )
+  })
+}
+
+function SearchResults({ api, directory, query, mode, revision, openFile }) {
+  const endpoint = {
+    files: '/find/file?type=file&limit=100&query=',
+    text: '/find?pattern=',
+    symbol: '/find/symbol?query=',
+  }[mode]
+  const { data, message } = useRead(api, endpoint + encode(query.trim()), revision, 280)
+  if (message) return message
+  const matches = asList(data)
+    .map((v) => {
+      if (mode === 'text')
+        return { path: relative(v.path?.text, directory), line: v.line_number, label: v.lines?.text?.trim() }
+      if (mode === 'symbol')
+        return {
+          path: relative(v.location?.uri, directory),
+          line: (v.location?.range?.start?.line ?? 0) + 1,
+          label: v.name,
+        }
+      return { path: relative(v, directory) }
+    })
+    .filter((v) => v.path)
+  if (!matches.length) return <p className="ins-note">未找到结果</p>
+  return matches.map((item, i) => (
+    <button key={i} className="ins-row" title={item.path} onClick={() => openFile(item)}>
+      <File size={15} />
+      <span className="ins-clip">
+        {item.label || item.path}
+        {item.label && (
+          <small>
+            {item.path}:{item.line}
+          </small>
+        )}
+      </span>
+    </button>
+  ))
+}
+
+function Source({ content, path, line }) {
+  const pre = useRef()
+  const html = useMemo(() => {
+    const lang = path.split('.').pop().toLowerCase()
+    if (content.length > 150000 || !hljs.getLanguage(lang)) return null
+    // highlight.js escapes all source text and returns only its own highlighting markup.
+    try {
+      return { __html: hljs.highlight(content, { language: lang, ignoreIllegals: true }).value }
+    } catch {
+      return null
+    }
+  }, [path, content])
+  useEffect(() => {
+    if (line && pre.current) pre.current.scrollTop = (line - 4) * 20
+  }, [path, line])
+  return (
+    <pre ref={pre} className="ins-source">
+      <span aria-hidden="true" className="ins-gutter">
+        {content
+          .split('\n')
+          .map((_, i) => i + 1)
+          .join('\n')}
+      </span>
+      {html ? <code dangerouslySetInnerHTML={html} /> : <code>{content}</code>}
+      {line > 0 && <span aria-hidden="true" className="ins-marker" style={{ top: (line - 1) * 20 + 10 }} />}
+    </pre>
+  )
+}
+
+function FilePreview({ api, file, back, onMention, revision }) {
+  const { path, line } = file
+  const { data, message } = useRead(api, '/file/content?path=' + encode(path), revision)
+  const [selection, select] = useState('')
+  const [copied, setCopied] = useState('')
+  const view = useRef()
+  const content = typeof data?.content === 'string' ? data.content : ''
+  const binary = data?.type === 'binary' || data?.encoding === 'base64'
+  const tooLarge =
+    content.length > 2_000_000 || countLinesWithLimit(content, MAX_OPEN_FILE_LINES) > MAX_OPEN_FILE_LINES
+  const image = data?.encoding === 'base64' && /^image\/(png|jpeg|webp|gif)$/i.test(data?.mimeType)
+  useEffect(() => {
+    const change = () => {
+      const range = window.getSelection()
+      select(
+        range && view.current?.contains(range.anchorNode) && view.current?.contains(range.focusNode)
+          ? range.toString()
+          : '',
+      )
+    }
+    document.addEventListener('selectionchange', change)
+    return () => document.removeEventListener('selectionchange', change)
+  }, [])
+  useEffect(() => {
+    if (!copied) return
+    const timer = setTimeout(() => setCopied(''), 1800)
+    return () => clearTimeout(timer)
+  }, [copied])
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(selection || content)
+      setCopied('已复制')
+    } catch {
+      setCopied('复制失败')
+    }
+  }
+  const hold = (e) => e.preventDefault()
+  return (
+    <section className="ins-pane">
+      <div className="ins-bar">
+        <IconButton label="返回文件" onClick={back}>
+          <ChevronLeft size={17} />
+        </IconButton>
+        <span className="ins-clip" title={path}>
+          {path}
+        </span>
+        <small role="status">{copied}</small>
+        {!message && !binary && !tooLarge && (
+          <IconButton label={selection ? '复制选区' : '复制文件内容'} onMouseDown={hold} onClick={copy}>
+            <Clipboard size={15} />
+          </IconButton>
+        )}
+        <IconButton
+          label={selection ? '引用选区' : '引用文件'}
+          onMouseDown={hold}
+          onClick={() => onMention(path, selection || undefined)}
+        >
+          <AtSign size={16} />
+        </IconButton>
+      </div>
+      <div className="ins-pane" ref={view}>
+        {message ||
+          (tooLarge ? (
+            <p className="ins-note">文件过大，无法预览</p>
+          ) : image ? (
+            <img className="ins-image" src={'data:' + data.mimeType + ';base64,' + content} alt={path} />
+          ) : binary ? (
+            <p className="ins-note">不支持预览此二进制文件</p>
+          ) : (
+            <Source {...{ content, path, line }} />
+          ))}
+      </div>
+    </section>
+  )
+}
+
+function Files({ api, directory, revision, onMention }) {
+  const [query, search] = useState('')
+  const [mode, setMode] = useState('files')
+  const [file, openFile] = useState(null)
+  const props = { api, directory, revision, openFile }
+  return (
+    <>
+      <div className="ins-pane" hidden={!!file}>
+        <div className="ins-bar">
+          <Search size={15} />
+          <input
+            type="search"
+            aria-label="搜索项目"
+            value={query}
+            placeholder={
+              mode === 'text' ? '搜索内容或正则表达式' : mode === 'symbol' ? '搜索符号' : '搜索文件'
+            }
+            onChange={(e) => search(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') search('')
+            }}
+          />
+          <select aria-label="搜索范围" value={mode} onChange={(e) => setMode(e.target.value)}>
+            <option value="files">文件名</option>
+            <option value="text">内容</option>
+            <option value="symbol">符号</option>
+          </select>
+        </div>
+        <div className="ins-scroll" hidden={!!query.trim()}>
+          <FileTree {...props} />
+        </div>
+        {query.trim() && (
+          <div className="ins-scroll">
+            <SearchResults {...props} query={query} mode={mode} />
+          </div>
+        )}
+      </div>
+      {file && <FilePreview {...{ api, file, onMention, revision }} back={() => openFile(null)} />}
+    </>
+  )
+}
+
+function Patch({ value }) {
+  if (!value || typeof value !== 'string') return <p className="ins-note">没有可显示的补丁</p>
+  if (value.length > 2_000_000 || countLinesWithLimit(value, MAX_OPEN_FILE_LINES) > MAX_OPEN_FILE_LINES)
+    return <p className="ins-note">补丁过大，无法预览</p>
+  return (
+    <pre className="ins-patch">
+      <code>
+        {value.split('\n').map((line, key) => {
+          const kind = line.startsWith('@@')
+            ? 'hunk'
+            : line[0] === '+' && !line.startsWith('+++ ')
+              ? 'add'
+              : line[0] === '-' && !line.startsWith('--- ')
+                ? 'remove'
+                : ''
+          return (
+            <span key={key} className={'ins-' + kind}>
+              {line + '\n'}
+            </span>
+          )
+        })}
+      </code>
+    </pre>
+  )
+}
+
+function FileChange({ change, directory, onMention }) {
+  const [expanded, setExpanded] = useState(false)
+  const file = change.file || change.path
+  const path = relative(file, directory)
+  return (
+    <details className="ins-change" onToggle={(e) => setExpanded(e.currentTarget.open)}>
+      <summary className="ins-row">
+        <ChevronRight className="ins-chevron" size={13} />
+        <FileDiff size={15} />
+        <span className="ins-clip" title={file}>
+          {path || file}
+        </span>
+        <span className="ins-plus">+{change.additions ?? 0}</span>
+        <span className="ins-minus">−{change.deletions ?? 0}</span>
+      </summary>
+      {expanded && <Patch value={change.patch} />}
+      {path && change.status !== 'deleted' && (
+        <button className="ins-action" onClick={() => onMention(path)}>
+          <AtSign size={13} />
+          引用文件
+        </button>
+      )}
+    </details>
+  )
+}
+
+function Changes({ api, revision, sessionID, directory, onMention }) {
+  const [choice, set] = useState('session')
+  const mode = choice === 'session' && !sessionID ? 'git' : choice
+  const scope =
+    mode === 'session' ? '/session/' + encode(sessionID) + '/diff' : '/vcs/diff?mode=' + mode + '&context=3'
+  const { data, message } = useRead(api, scope, revision, 120)
+  const branch = useRead(api, '/vcs', revision, 120).data?.branch
+  return (
+    <>
+      <div className="ins-bar">
+        <GitBranch size={15} />
+        <span className="ins-clip">{branch || '当前项目'}</span>
+        <select aria-label="变更范围" value={mode} onChange={(e) => set(e.target.value)}>
+          {sessionID && <option value="session">本次会话</option>}
+          <option value="git">工作区</option>
+          <option value="branch">分支对比</option>
+        </select>
+      </div>
+      <div className="ins-scroll" key={scope}>
+        {message || (!asList(data).length && <p className="ins-note">暂无变更</p>)}
+        {asList(data).map((change, i) => (
+          <FileChange key={change.file || change.path || i} {...{ change, directory, onMention }} />
+        ))}
+      </div>
+    </>
+  )
+}
+
+const labels = {
+  connected: '已连接',
+  disabled: '已停用',
+  failed: '失败',
+  error: '异常',
+  needs_auth: '需认证',
+  needs_client_registration: '需注册',
+}
+function ToolList({ api, revision, name, path }) {
+  const { data, message } = useRead(api, path, revision)
+  const items = Array.isArray(data)
+    ? data
+    : Object.entries(data || {}).map(([name, value]) => ({ name, status: value?.status }))
+  return (
+    <details open className="ins-tools">
+      <summary className="ins-row">
+        <ChevronRight size={13} className="ins-chevron" />
+        {name}
+      </summary>
+      {message || (!items.length && <p className="ins-note">暂无条目</p>)}
+      {items.map((item, i) => {
+        const status =
+          labels[item.status] ||
+          (typeof item.enabled === 'boolean' ? (item.enabled ? '已启用' : '已停用') : '')
+        return (
+          <div className="ins-row" key={i}>
+            <span className="ins-clip" title={item.name}>
+              {typeof item === 'string' ? item : item.name || item.id}
+            </span>
+            <small>{status}</small>
+          </div>
+        )
+      })}
+    </details>
+  )
+}
+
+function Tools({ api, revision }) {
+  return (
+    <div className="ins-scroll">
+      {[
+        ['工作树', '/experimental/worktree'],
+        ['语言服务', '/lsp'],
+        ['MCP', '/mcp'],
+        ['技能', '/skill'],
+        ['格式化工具', '/formatter'],
+      ].map(([name, path]) => (
+        <ToolList key={path} {...{ api, revision, name, path }} />
+      ))}
+    </div>
+  )
+}
+
+function TerminalViewport({ id, api, directory, onExit }) {
+  const host = useRef()
+  const [state, setState] = useState('')
+  const [attempt, retry] = useState(0)
+  useEffect(() => {
+    if (!id || !host.current) return
+    let alive = true,
+      timer
+    const el = host.current
+    const term = new Terminal({
+      theme: { background: '#1c1d21', foreground: '#f0f1f3', cursor: '#fafafa' },
+      fontFamily: 'Menlo, Consolas, monospace',
+      fontSize: 12,
+      lineHeight: 1.16,
+      cursorStyle: 'bar',
+      cursorBlink: true,
+      scrollback: 3500,
+      disableStdin: true,
+      logLevel: 'off',
+      linkHandler: { activate: () => {} },
+    })
+    const fit = new FitAddon()
+    term.loadAddon(fit)
+    term.open(el)
+    // Do not expose local clipboard contents or follow escape-sequence links.
+    term.parser.registerOscHandler(52, () => true)
+    term.parser.registerOscHandler(8, () => true)
+    const path = '/pty/' + encode(id)
+    const url = new URL('/api' + path + '/connect', location.origin)
+    url.protocol = 'ws:'
+    url.searchParams.set('directory', directory)
+    url.searchParams.set('cursor', '0')
+    const ws = new WebSocket(url)
+    ws.binaryType = 'arraybuffer'
+    setState('正在连接终端…')
+    const resize = () => {
+      if (!el.clientWidth || !el.clientHeight) return
+      fit.fit()
+      clearTimeout(timer)
+      timer = setTimeout(() => {
+        if (ws.readyState !== WebSocket.OPEN) return
+        const size = { rows: term.rows, cols: term.cols }
+        api(path, { method: 'PUT', body: { size } }).catch(() => {
+          if (alive && ws.readyState === WebSocket.OPEN) setState('无法同步终端尺寸')
+        })
+      }, 100)
+    }
+    const observer = new ResizeObserver(resize)
+    observer.observe(el)
+    term.onData((data) => {
+      if (ws.readyState === WebSocket.OPEN) ws.send(data)
+    })
+    ws.onopen = () => {
+      if (!alive) return
+      term.options.disableStdin = false
+      setState('')
+      resize()
+      term.focus()
+    }
+    ws.onmessage = (event) => {
+      if (!alive) return
+      if (typeof event.data === 'string') term.write(event.data)
+      else {
+        const bytes = new Uint8Array(event.data)
+        // OpenCode sends a NUL-prefixed cursor marker after replay.
+        if (bytes.length && bytes[0] !== 0) term.write(bytes)
+      }
+    }
+    ws.onclose = (event) => {
+      if (!alive) return
+      term.options.disableStdin = true
+      setState(event.code === 1000 || event.code === 4404 ? '终端已结束' : '终端连接已断开')
+      onExit()
+    }
+    return () => {
+      alive = false
+      observer.disconnect()
+      clearTimeout(timer)
+      ws.close()
+      term.dispose()
+    }
+  }, [id, directory, api, attempt, onExit])
+  return (
+    <>
+      {state && (
+        <p className="ins-note" role="status">
+          {state}
+          {state === '终端连接已断开' && <button onClick={() => retry((n) => n + 1)}>重新连接</button>}
+        </p>
+      )}
+      <div className="ins-terminal" ref={host} onKeyDown={(e) => e.stopPropagation()} />
+    </>
+  )
+}
+
+function Terminals({ api, directory, revision }) {
+  const [serial, bump] = useState(0)
+  const [current, setCurrent] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [warning, warn] = useState('')
+  const [confirm, ask] = useState(false)
+  const reload = React.useCallback(() => bump((n) => n + 1), [])
+  const { data, message } = useRead(api, '/pty', revision + ':' + serial)
+  const list = asList(data).filter(
+    (pty) =>
+      pty.status !== 'exited' &&
+      (!pty.cwd || normalizeTerminalDirectory(pty.cwd) === normalizeTerminalDirectory(directory)),
+  )
+  function choose(id) {
+    warn('')
+    ask(false)
+    setCurrent(id)
+  }
+  async function change(remove) {
+    if (busy) return
+    setBusy(true)
+    try {
+      if (remove) {
+        await api('/pty/' + encode(current), { method: 'DELETE' })
+        choose('')
+      } else {
+        const pty = await api('/pty', { method: 'POST', body: { cwd: directory } })
+        if (!pty?.id) throw Error()
+        choose(pty.id)
+      }
+      reload()
+    } catch {
+      warn(remove ? '未能结束终端，请刷新后重试' : '未能创建终端，请检查服务权限并刷新')
+    } finally {
+      setBusy(false)
+    }
+  }
+  const active = list.some((item) => item.id === current)
+  return (
+    <>
+      <div className="ins-bar">
+        <select
+          className="ins-clip"
+          aria-label="切换终端"
+          disabled={busy}
+          value={current}
+          onChange={(e) => choose(e.target.value)}
+        >
+          <option value="">选择终端</option>
+          {current && !active && <option value={current}>当前终端</option>}
+          {list.map((p, i) => (
+            <option key={p.id} value={p.id}>
+              {p.title || '终端 ' + (i + 1)}
+            </option>
+          ))}
+        </select>
+        <IconButton label="新建终端" disabled={busy} onClick={() => change(false)}>
+          <Plus size={16} />
+        </IconButton>
+        {current && (
+          <IconButton label="结束终端" disabled={!active || busy} onClick={() => ask(true)}>
+            <Trash2 size={15} />
+          </IconButton>
+        )}
+      </div>
+      {confirm && (
+        <p role="alert" className="ins-note">
+          结束该终端及运行中的进程？
+          <button onClick={() => ask(false)} disabled={busy}>
+            取消
+          </button>
+          <button className="ins-minus" disabled={busy || !active} onClick={() => change(true)}>
+            结束
+          </button>
+        </p>
+      )}
+      {warning && (
+        <p className="ins-note" role="alert">
+          {warning}
+        </p>
+      )}
+      {message}
+      {current ? (
+        <TerminalViewport key={current} id={current} {...{ api, directory }} onExit={reload} />
+      ) : (
+        !message && <p className="ins-note">{list.length ? '选择上方终端以继续' : '暂无运行中的终端'}</p>
+      )}
+    </>
+  )
+}
+
+export default function Inspector({
+  directory,
+  sessionID,
+  tab,
+  onTab,
+  onClose,
+  onMention,
+  api,
+  revision,
+  online = true,
+}) {
+  const [manual, refresh] = useState(0)
+  const [updated, update] = useState(revision)
+  const [opened, remember] = useState(() => new Set([tab]))
+  const apiRef = useRef(api)
+  apiRef.current = api
+  const request = React.useCallback((...args) => apiRef.current(...args), [])
+  useEffect(() => {
+    if (!opened.has(tab)) remember((prev) => new Set([...prev, tab]))
+  }, [tab, opened])
+  useEffect(() => {
+    const timer = setTimeout(() => update(revision), 500)
+    return () => clearTimeout(timer)
+  }, [revision])
+  const stamp = String(updated) + ':' + manual
+  return (
+    <aside className="inspector" aria-label="项目检查器">
+      <div className="ins-tabs">
+        {Object.entries(tabs).map(([key, title]) => (
+          <button key={key} aria-pressed={tab === key} onClick={() => onTab(key)}>
+            {title}
+          </button>
+        ))}
+        <span className="ins-clip" />
+        <IconButton label="刷新面板" onClick={() => refresh((n) => n + 1)} disabled={!online}>
+          <RefreshCw size={14} />
+        </IconButton>
+        <IconButton label="关闭面板" onClick={onClose}>
+          <X size={16} />
+        </IconButton>
+      </div>
+      {!online ? (
+        <p role="status" className="ins-note">
+          连接已断开
+        </p>
+      ) : (
+        Object.entries({ files: Files, changes: Changes, terminal: Terminals, tools: Tools }).map(
+          ([name, Panel]) =>
+            (tab === name || opened.has(name)) && (
+              <div className="ins-pane" key={name} hidden={tab !== name}>
+                <Panel
+                  {...{ directory, sessionID, onMention }}
+                  api={request}
+                  revision={name === 'terminal' || name === 'tools' ? manual : stamp}
+                />
+              </div>
+            ),
+        )
+      )}
+    </aside>
+  )
+}

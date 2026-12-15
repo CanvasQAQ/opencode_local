@@ -1,0 +1,289 @@
+.con-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: auto;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.45;
+  -webkit-user-select: none;
+}
+.con-page *,
+.con-page *::before,
+.con-page *::after {
+  box-sizing: border-box;
+}
+.con-page svg {
+  flex: none;
+  stroke-width: 1.75;
+}
+.con-page button {
+  cursor: pointer;
+  border-radius: 6px;
+  color: inherit;
+  gap: 6px;
+}
+.con-page button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.con-page button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.con-mast,
+.con-brand,
+.con-modes,
+.con-caption,
+.con-entry,
+.con-loading {
+  display: flex;
+  align-items: center;
+}
+.con-mast {
+  padding: 20px 26px;
+  justify-content: space-between;
+}
+.con-brand {
+  gap: 9px;
+  font-size: 15px;
+  letter-spacing: -0.35px;
+  font-weight: 610;
+}
+.con-modes {
+  gap: 1px;
+  padding: 2px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+}
+.con-modes button,
+.con-recents button {
+  width: 29px;
+  height: 26px;
+  padding: 0;
+  color: var(--muted);
+}
+.con-page button:not(.con-submit):not(:disabled):hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.con-modes button[aria-pressed='true'] {
+  background: var(--bg);
+  box-shadow: 0 1px 3px #0002;
+  color: var(--text);
+}
+.con-layout {
+  display: grid;
+  width: min(388px, 92%);
+  align-items: start;
+  margin: auto;
+  padding: 28px 0 99px;
+  flex: none;
+}
+.con-layout.con-history {
+  width: min(754px, 92%);
+  grid-template-columns: minmax(0, 1fr) 388px;
+  gap: 50px;
+}
+.con-form h1 {
+  font-size: 24px;
+  line-height: 1.3;
+  font-weight: 610;
+  letter-spacing: -0.6px;
+  margin: 0 0 28px;
+}
+.con-form fieldset {
+  margin: 0;
+  padding: 0;
+  border: none;
+  min-width: 0;
+}
+.con-form fieldset,
+.con-form label,
+.con-settings {
+  display: grid;
+  gap: 17px;
+}
+.con-form label {
+  gap: 7px;
+  min-width: 0;
+  font-weight: 500;
+}
+.con-form input:not([type='checkbox']) {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  height: 38px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0 11px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 400;
+  box-shadow: 0 1px 2px #00000005;
+  outline: none;
+}
+.con-form input:not([type='checkbox']):focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.con-form input::placeholder {
+  color: var(--muted);
+  font-size: 13px;
+}
+.con-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 112px;
+  gap: 12px;
+}
+.con-form button.con-details,
+.con-form button.con-clear {
+  color: var(--muted);
+  justify-self: start;
+  padding: 4px 5px;
+  margin: -3px -5px;
+  font-size: 12.5px;
+}
+.con-details[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+.con-settings {
+  padding: 16px 0 1px;
+  border-top: 1px solid var(--border);
+  gap: 13px;
+}
+.con-form label.con-check {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  cursor: pointer;
+  font-weight: 400;
+}
+.con-check input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.con-form button.con-submit,
+.con-loading {
+  height: 39px;
+  width: 100%;
+  border-radius: 8px;
+  font-weight: 530;
+  font-size: 14px;
+  gap: 8px;
+  margin-top: 21px;
+}
+.con-form button.con-submit {
+  background: var(--text);
+  color: var(--bg);
+}
+.con-form button.con-submit:disabled {
+  opacity: 0.45;
+}
+.con-form button.con-submit:hover:not(:disabled) {
+  opacity: 0.88;
+}
+.con-loading {
+  color: var(--muted);
+}
+.con-loading > svg {
+  animation: con-spinner 1s linear infinite;
+}
+@keyframes con-spinner {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .con-loading > svg {
+    animation: none;
+  }
+}
+.con-loading button {
+  margin-left: auto;
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+.con-error {
+  margin-top: 16px;
+  color: var(--danger);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.con-recents {
+  padding-right: 32px;
+  border-right: 1px solid var(--border);
+  min-height: 295px;
+}
+.con-caption {
+  color: var(--muted);
+  font-weight: 500;
+  padding: 2px 5px 14px 10px;
+  justify-content: space-between;
+}
+.con-list {
+  max-height: min(420px, 60vh);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.con-entry {
+  margin: 1px 0;
+  padding: 3px 5px 3px 10px;
+  border-radius: 9px;
+  height: 54px;
+}
+.con-entry.con-current {
+  background: var(--panel);
+}
+.con-entry:hover,
+.con-current:hover {
+  background: var(--hover);
+}
+.con-entry button {
+  flex-shrink: 0;
+}
+.con-entry .con-direct {
+  min-width: 0;
+  flex: 1;
+  height: 100%;
+  justify-content: flex-start;
+  gap: 10px;
+  text-align: left;
+}
+.con-entry .con-name {
+  min-width: 0;
+  flex: 1;
+  color: var(--text);
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.con-name small {
+  display: block;
+  color: var(--muted);
+  font-size: 11.5px;
+  margin-top: 2px;
+}
+.con-entry button.con-danger {
+  color: var(--danger);
+}
+@media (max-width: 740px) {
+  .con-layout.con-history {
+    width: min(388px, 92%);
+    grid-template-columns: 1fr;
+    gap: 25px;
+  }
+  .con-recents {
+    padding: 0;
+    border: 0;
+    min-height: 0;
+  }
+  .con-list {
+    max-height: 165px;
+  }
+}

@@ -1,0 +1,389 @@
+'use strict'
+// In-memory, loopback-only development fixture. Never starts SSH or a shell.
+const http = require('node:http')
+const { once } = require('node:events')
+const { createHash } = require('node:crypto')
+
+const home = '/work/demo'
+const model = { providerID: 'demo', modelID: 'code' }
+const providers = {
+  providers: [
+    {
+      id: 'demo',
+      name: '示例服务',
+      models: {
+        code: {
+          ...model,
+          id: 'code',
+          name: '示例模型',
+          limit: { context: 64000, output: 8192 },
+          variants: { low: {}, high: {} },
+          capabilities: { reasoning: true, attachment: true },
+        },
+      },
+    },
+  ],
+  default: { demo: 'code' },
+}
+const diff = [
+  {
+    file: 'README.md',
+    status: 'modified',
+    additions: 1,
+    deletions: 1,
+    patch: '@@ -1 +1 @@\n-# Demo\n+# Demo project\n',
+  },
+]
+const files = { 'README.md': '# Demo project\n', 'src/index.js': 'export const hello = "Hello, world!"\n' }
+
+async function startFixture() {
+  const requests = [],
+    projects = new Map(),
+    streams = new Map(),
+    timers = new Set(),
+    sockets = new Set()
+  let seq = 0
+  const id = (prefix) => prefix + '_' + String(++seq).padStart(6, '0')
+  function emit(directory, type, properties) {
+    for (const [res, sub] of streams) {
+      if (sub.directory !== directory && !sub.global) continue
+      const payload = { id: id('evt'), type, properties }
+      res.write('data: ' + JSON.stringify(sub.global ? { directory, payload } : payload) + '\n\n')
+    }
+  }
+  function init(directory) {
+    const db = { sessions: new Map(), status: {}, permission: [], question: [], ptys: new Map() }
+    projects.set(directory, db)
+    return db
+  }
+  function session(directory, params = {}, demo = false) {
+    const now = Date.now()
+    const info = {
+      id: demo ? 'ses_demo' : id('ses'),
+      slug: 'demo',
+      version: '1.19.6',
+      directory,
+      projectID: 'test',
+      title: params.title || '新建会话',
+      time: { created: now, updated: now },
+      parentID: params.parentID,
+    }
+    const s = { info, history: [] }
+    projects.get(directory).sessions.set(info.id, s)
+    emit(directory, 'session.created', { sessionID: info.id, info })
+    return s
+  }
+  function add(s, role, text, messageID = id('msg')) {
+    const { directory, id: sessionID } = s.info
+    const info = {
+      id: messageID,
+      sessionID,
+      role,
+      agent: 'build',
+      time: { created: Date.now() + s.history.length },
+    }
+    if (role === 'user') info.model = model
+    else
+      Object.assign(info, {
+        ...model,
+        parentID: s.history.at(-1)?.info.id,
+        path: { cwd: directory, root: directory },
+        mode: 'build',
+        cost: 0,
+        tokens: { total: 128, input: 100, output: 28, reasoning: 0, cache: { read: 0, write: 0 } },
+      })
+    const part = { id: id('prt'), type: 'text', sessionID, messageID, text }
+    s.history.push({ info, parts: [part] })
+    emit(directory, 'message.updated', { sessionID, info })
+    emit(directory, 'message.part.updated', { sessionID, part, time: Date.now() })
+    return { info, part }
+  }
+  function state(s, type) {
+    const { directory, id: sessionID } = s.info
+    const status = { type }
+    projects.get(directory).status[sessionID] = status
+    emit(directory, 'session.status', { sessionID, status })
+    if (type === 'idle') emit(directory, 'session.idle', { sessionID })
+  }
+  function finish(s, text) {
+    const { directory, id: sessionID } = s.info
+    const { info, part } = add(s, 'assistant', '')
+    const pieces = ['收到：', text]
+    const timer = setInterval(() => {
+      const delta = pieces.shift()
+      part.text += delta
+      emit(directory, 'message.part.delta', {
+        sessionID,
+        messageID: info.id,
+        partID: part.id,
+        field: 'text',
+        delta,
+      })
+      if (!pieces.length) {
+        clearInterval(timer)
+        timers.delete(timer)
+        info.time.completed = Date.now()
+        info.finish = 'stop'
+        emit(directory, 'message.part.updated', { sessionID, part, time: Date.now() })
+        emit(directory, 'message.updated', { sessionID, info })
+        state(s, 'idle')
+      }
+    }, 90)
+    timers.add(timer)
+    s.timer = timer
+  }
+  function prompt(db, s, body) {
+    const text = body.command
+      ? '/' + body.command + ' ' + body.arguments
+      : body.parts
+          ?.filter((p) => p.type === 'text')
+          .map((p) => p.text)
+          .join('') || '附件'
+    add(s, 'user', text, body.messageID)
+    state(s, 'busy')
+    const { directory, id: sessionID } = s.info
+    if (text === '请求审批') {
+      const ask = {
+        id: id('per'),
+        sessionID,
+        permission: 'read',
+        patterns: ['README.md'],
+        always: [],
+        metadata: {},
+      }
+      db.permission.push(ask)
+      emit(directory, 'permission.asked', ask)
+    } else if (text === '请提问') {
+      const ask = {
+        id: id('que'),
+        sessionID,
+        questions: [
+          {
+            header: '语言',
+            question: '选择语言',
+            options: ['中文', '英文'].map((label) => ({ label, description: label })),
+          },
+        ],
+      }
+      db.question.push(ask)
+      emit(directory, 'question.asked', ask)
+    } else if (text !== '长任务') finish(s, text)
+  }
+
+  init(home)
+  init('/work/other')
+  const demo = session(home, { title: '示例会话' }, true)
+  add(demo, 'user', '你好')
+  const answer = add(demo, 'assistant', '已有回复')
+  answer.info.time.completed = Date.now()
+  answer.info.finish = 'stop'
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1')
+    const path = url.pathname,
+      query = url.searchParams,
+      directory = query.get('directory') || home
+    const db = projects.get(directory) || init(directory)
+    const method = req.method
+    const chunks = []
+    for await (const chunk of req) chunks.push(chunk)
+    const body = chunks.length ? JSON.parse(Buffer.concat(chunks)) : {}
+    requests.push({ method, path, directory, body, url: req.url })
+    function send(data, status = 200) {
+      res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data))
+    }
+    const [resource, key, action] = path.slice(1).split('/')
+    switch (path) {
+      case '/global/health':
+        return send({ healthy: true, version: '1.19.6' })
+      case '/event':
+      case '/global/event':
+        streams.set(res, { directory, global: path === '/global/event' })
+        res.once('close', () => streams.delete(res))
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+        return res.write('data: {"type":"server.connected","properties":{}}\n\n')
+      case '/path':
+        return send({
+          directory,
+          home,
+          worktree: directory,
+          state: home + '/.state',
+          config: home + '/.config',
+        })
+      case '/project/current':
+        return send({ id: 'test', worktree: directory, vcs: 'git', sandboxes: [] })
+      case '/project':
+        return send(
+          [...projects.keys()].map((worktree) => ({ id: worktree, worktree, vcs: 'git', sandboxes: [] })),
+        )
+      case '/agent':
+        return send([
+          { name: 'build', mode: 'primary' },
+          { name: 'plan', mode: 'primary' },
+        ])
+      case '/config/providers':
+        return send(providers)
+      case '/command':
+        return send([{ name: 'review', description: '检查变更', template: 'demo', hints: [] }])
+      case '/skill':
+        return send([{ name: 'lint', description: '检查格式' }])
+      case '/lsp':
+        return send([{ id: 'js', name: 'TypeScript', root: directory, status: 'connected' }])
+      case '/formatter':
+        return send([{ name: 'Prettier', extensions: ['js'], enabled: true }])
+      case '/mcp':
+        return send({ test: { status: 'connected' } })
+      case '/permission':
+        return send(db.permission)
+      case '/question':
+        return send(db.question)
+      case '/file': {
+        const folder = query.get('path') || '.'
+        const children =
+          directory === '/work'
+            ? ['demo', 'other']
+            : folder === 'src'
+              ? ['src/index.js']
+              : ['README.md', 'src']
+        return send(
+          children.map((p) => ({
+            path: p,
+            name: p.split('/').pop(),
+            absolute: directory + '/' + p,
+            type: files[p] ? 'file' : 'directory',
+            ignored: false,
+          })),
+        )
+      }
+      case '/file/content':
+        return send({ type: 'text', content: files[query.get('path')] || '' })
+      case '/find/file':
+        return send(
+          Object.keys(files).filter((p) => p.toLowerCase().includes(query.get('query').toLowerCase())),
+        )
+      case '/find':
+        return send([
+          { path: { text: 'src/index.js' }, lines: { text: files['src/index.js'] }, line_number: 1 },
+        ])
+      case '/find/symbol':
+        return send([
+          {
+            name: 'hello',
+            location: { uri: 'file://' + directory + '/src/index.js', range: { start: { line: 0 } } },
+          },
+        ])
+      case '/vcs':
+        return send({ branch: 'main' })
+      case '/file/status':
+      case '/vcs/diff':
+        return send(diff)
+      case '/session/status':
+        return send(db.status)
+      case '/experimental/session':
+      case '/session':
+        return send(
+          method === 'POST' ? session(directory, body).info : [...db.sessions.values()].map((s) => s.info),
+        )
+      case '/pty': {
+        if (method === 'GET') return send([...db.ptys.values()])
+        const pty = { id: id('pty'), title: 'Test', cwd: directory, status: 'running' }
+        db.ptys.set(pty.id, pty)
+        return send(pty)
+      }
+    }
+    if (resource === 'pty') {
+      if (method === 'DELETE') return send(db.ptys.delete(key))
+      return send(db.ptys.get(key) || {})
+    }
+    if (resource === 'permission' || resource === 'question') {
+      const ask = db[resource].find((q) => q.id === key)
+      if (!ask) return send({}, 404)
+      db[resource] = db[resource].filter((q) => q !== ask)
+      emit(directory, resource + (action === 'reject' ? '.rejected' : '.replied'), {
+        requestID: key,
+        sessionID: ask.sessionID,
+        ...body,
+      })
+      finish(db.sessions.get(ask.sessionID), body.reply || body.answers?.flat().join(',') || 'reject')
+      return send(true)
+    }
+    const s = db.sessions.get(key)
+    if (resource !== 'session' || !s) return send({}, 404)
+    switch (action) {
+      case 'message':
+        return send(s.history)
+      case 'children':
+        return send([...db.sessions.values()].filter((c) => c.info.parentID === key).map((c) => c.info))
+      case 'todo':
+        return send([{ id: 'one', content: '确认变更', priority: 'high', status: 'pending' }])
+      case 'diff':
+        return send(diff)
+      case 'command':
+      case 'prompt_async':
+        prompt(db, s, body)
+        return action === 'command' ? send(s.history.at(-1)) : send(undefined, 204)
+      case 'fork': {
+        const copy = session(directory, { title: '分支会话' })
+        for (const row of s.history) {
+          if (row.info.id === body.messageID) break
+          add(copy, row.info.role, row.parts[0].text)
+        }
+        return send(copy.info)
+      }
+      case 'abort':
+        clearInterval(s.timer)
+        timers.delete(s.timer)
+        state(s, 'idle')
+        return send(true)
+      case 'summarize':
+        return send(true)
+      case 'revert':
+        s.info.revert = body
+        break
+      case 'unrevert':
+        delete s.info.revert
+        break
+      default:
+        if (method === 'GET') return send(s.info)
+        if (method === 'DELETE') {
+          db.sessions.delete(key)
+          emit(directory, 'session.deleted', { sessionID: key, info: s.info })
+          return send(true)
+        }
+        if (body.title) s.info.title = body.title
+        if (body.time) s.info.time.archived = body.time.archived
+    }
+    s.info.time.updated = Date.now()
+    emit(directory, 'session.updated', { sessionID: key, info: s.info })
+    send(s.info)
+  })
+  server.on('upgrade', (req, socket) => {
+    // A fixed banner exercises the terminal transport without any real PTY.
+    const accept = createHash('sha1')
+      .update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11')
+      .digest('base64')
+    sockets.add(socket)
+    socket.on('close', () => sockets.delete(socket))
+    socket.on('error', () => socket.destroy())
+    socket.write(
+      'HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: ' +
+        accept +
+        '\r\n\r\n',
+    )
+    const banner = Buffer.from('Fixture terminal\r\n$ ')
+    socket.write(Buffer.concat([Buffer.from([0x81, banner.length]), banner]))
+    socket.resume()
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  return {
+    origin: 'http://127.0.0.1:' + server.address().port,
+    requests,
+    close() {
+      for (const timer of timers) clearInterval(timer)
+      for (const socket of sockets) socket.destroy()
+      server.close()
+      server.closeAllConnections()
+    },
+  }
+}
+module.exports = { startFixture }

@@ -1,0 +1,216 @@
+const { app, BrowserWindow, ipcMain, safeStorage, session, Menu, dialog } = require('electron')
+const path = require('node:path')
+const { SshConnection } = require('./ssh.cjs')
+const { createStore } = require('./store.cjs')
+const { startServer } = require('./server.cjs')
+const { createGateway } = require('./gateway.cjs')
+for (const flag of [
+  'disable-background-networking',
+  'disable-component-update',
+  'disable-domain-reliability',
+  'disable-sync',
+  'disable-breakpad',
+  'no-proxy-server',
+  'disable-http-cache',
+])
+  app.commandLine.appendSwitch(flag)
+app.commandLine.appendSwitch('force-webrtc-ip-handling-policy', 'disable_non_proxied_udp')
+app.commandLine.appendSwitch('host-resolver-rules', 'MAP * ~NOTFOUND, EXCLUDE 127.0.0.1')
+let win,
+  store,
+  local,
+  gateway,
+  desired,
+  epoch = 0,
+  timer,
+  attempts = 0,
+  closing = false
+const ssh = new SshConnection()
+let state = { phase: 'idle' }
+function notify(phase, extra = {}) {
+  state = { phase, id: desired?.profile.id, ...extra }
+  if (win && !win.isDestroyed()) win.webContents.send('status', state)
+}
+function closeGateway() {
+  gateway?.close()
+  gateway = null
+}
+async function disconnect() {
+  ++epoch
+  desired = null
+  clearTimeout(timer)
+  closeGateway()
+  notify('idle')
+  await ssh.disconnect()
+}
+function retry() {
+  closeGateway()
+  if (!desired) return
+  clearTimeout(timer)
+  if (++attempts > 4) {
+    notify('offline', { error: '连接中断，请检查网络后重试' })
+    return
+  }
+  notify('reconnecting', { attempts })
+  timer = setTimeout(() => open(true), Math.min(1000 * 2 ** (attempts - 1), 8000))
+}
+ssh.on('offline', retry)
+async function open(recovery = false) {
+  const current = ++epoch
+  const { profile, connection } = desired
+  if (!recovery) notify('connecting')
+  try {
+    const target = await ssh.connect(connection)
+    if (epoch !== current) return
+    if (!recovery) store.remember(profile)
+    gateway = createGateway({ ...target, trustConfiguredModels: profile.trustConfiguredModels })
+    attempts = 0
+    notify('online', {
+      version: target.version,
+      profile: store.read().profiles.find((p) => p.id === profile.id),
+    })
+  } catch (error) {
+    if (epoch !== current) return
+    if (recovery) return retry()
+    const message =
+      /[\u4e00-\u9fff]/.test(error.message) && !error.code ? error.message : '连接失败，请检查主机和本机配置'
+    desired = null
+    await ssh.disconnect()
+    if (epoch === current) notify('idle', { error: message })
+  }
+}
+async function start() {
+  store = createStore(app.getPath('userData'), safeStorage)
+  local = await startServer(() => gateway)
+  const client = session.fromPartition('chamber-isolated', { cache: false })
+  const allow = (url) =>
+    url.startsWith(local.origin + '/') || url.startsWith(local.origin.replace('http:', 'ws:') + '/api/pty/')
+  client.webRequest.onBeforeRequest((req, done) => done({ cancel: !allow(req.url) }))
+  client.webRequest.onBeforeSendHeaders((req, done) => {
+    if (!allow(req.url) || req.webContentsId !== win?.webContents.id) return done({ cancel: true })
+    done({ requestHeaders: { ...req.requestHeaders, 'X-Chamber-Local': local.token } })
+  })
+  client.setPermissionRequestHandler((_, permission, answer) =>
+    answer(permission === 'clipboard-sanitized-write'),
+  )
+  client.setPermissionCheckHandler((_, permission) => permission === 'clipboard-sanitized-write')
+  client.on('will-download', (e) => e.preventDefault())
+  win = new BrowserWindow({
+    width: 1260,
+    height: 828,
+    minWidth: 880,
+    minHeight: 600,
+    show: false,
+    backgroundColor: '#f8f8f7',
+    webPreferences: {
+      session: client,
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
+      webviewTag: false,
+      devTools: !app.isPackaged,
+      spellcheck: false,
+    },
+  })
+  const wc = win.webContents
+  wc.setWindowOpenHandler(() => ({ action: 'deny' }))
+  wc.on('will-prevent-unload', (event) => {
+    const choice = dialog.showMessageBoxSync(win, {
+      type: 'warning',
+      message: '有尚未发送的草稿或队列',
+      detail: '退出后这些内容会被清除。',
+      buttons: ['继续编辑', '放弃并退出'],
+      cancelId: 0,
+      defaultId: 0,
+    })
+    if (choice === 1) event.preventDefault()
+  })
+  wc.on('will-navigate', (event) => event.preventDefault())
+  wc.on('will-attach-webview', (event) => event.preventDefault())
+  wc.on('before-input-event', (event, key) => {
+    if (((key.meta || key.control) && key.key.toLowerCase() === 'r') || key.key === 'F5')
+      event.preventDefault()
+  })
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate([
+      ...(process.platform === 'darwin'
+        ? [{ role: 'appMenu', submenu: [{ role: 'hide' }, { role: 'quit' }] }]
+        : []),
+      {
+        label: '编辑',
+        submenu: ['undo', 'redo', 'cut', 'copy', 'paste', 'selectAll'].map((role) => ({ role })),
+      },
+      { label: '窗口', submenu: ['minimize', 'togglefullscreen', 'close'].map((role) => ({ role })) },
+    ]),
+  )
+  win.setMenuBarVisibility(false)
+  ipcMain.handle('local', async (event, action, data) => {
+    if (
+      event.sender !== wc ||
+      event.senderFrame !== wc.mainFrame ||
+      event.senderFrame.url !== local.origin + '/'
+    )
+      throw Error('拒绝访问')
+    try {
+      switch (action) {
+        case 'read':
+          return { ...store.read(), state }
+        case 'theme':
+          return store.theme(data)
+        case 'workspace':
+          if (desired && data.id === desired.profile.id) store.workspace(data.id, data)
+          return
+        case 'forget':
+          if (desired?.profile.id !== data) store.forget(data)
+          return store.read()
+        case 'connect': {
+          if (state.phase === 'connecting') return
+          const request = store.prepare(data)
+          await disconnect()
+          desired = request
+          attempts = 0
+          return open()
+        }
+        case 'disconnect':
+          return disconnect()
+      }
+    } catch (error) {
+      return {
+        error: error.code
+          ? '无法读写本地设置'
+          : /^[\u4e00-\u9fff]/.test(error.message)
+            ? error.message
+            : '无法更新连接设置',
+      }
+    }
+  })
+  await win.loadURL(local.origin + '/')
+  win.show()
+}
+app.on('window-all-closed', () => app.quit())
+if (process.platform !== 'win32') process.on('SIGTERM', () => app.quit())
+app.on('will-quit', (event) => {
+  if (closing) return
+  event.preventDefault()
+  closing = true
+  disconnect().finally(() => {
+    local?.close()
+    setImmediate(() => app.exit(0))
+  })
+})
+if (!app.requestSingleInstanceLock()) app.quit()
+else {
+  app.on('second-instance', () => {
+    win?.restore()
+    win?.focus()
+  })
+  app
+    .whenReady()
+    .then(start)
+    .catch(() => {
+      dialog.showErrorBox('Chamber Local', '启动失败，请检查本地设置和安装包完整性。')
+      app.quit()
+    })
+}

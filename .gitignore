@@ -1,0 +1,35 @@
+node_modules/
+dist/
+build/
+.work/
+*.log
+.DS_Store
+.env*
+upstream/
+
+# Local design notes, connection settings and credentials
+/PLAN.md
+.npmrc
+.ssh/
+known_hosts*
+id_rsa*
+id_ecdsa*
+id_ed25519*
+*.key
+*.pem
+*.p12
+*.pfx
+*.ppk
+profiles.json*
+*.local.json
+*.local.*
+
+# Development tools, diagnostics and local archives
+.idea/
+.vscode/
+*.dmp
+*.crash
+*.har
+*.zip
+*.pcap*
+Thumbs.db
