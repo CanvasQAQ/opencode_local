@@ -109,6 +109,60 @@ async function run() {
     assert.equal((await alwaysReply).postDataJSON().reply, 'always')
     await visible('收到：always')
     await button('停止生成').waitFor({ state: 'hidden' })
+    await send('长权限请求')
+    await button('允许一次').waitFor()
+    const cardLayout = await page.locator('.approval').evaluate((card) => {
+      const content = card.querySelector('.approval-content')
+      const actions = card.querySelector('.approval-actions')
+      const c = card.getBoundingClientRect(),
+        a = actions.getBoundingClientRect()
+      return {
+        overflow: content.scrollHeight > content.clientHeight,
+        visible: a.bottom <= c.bottom + 1 && a.top >= c.top && a.bottom <= window.innerHeight,
+      }
+    })
+    assert.deepEqual(cardLayout, { overflow: true, visible: true })
+    await page.screenshot({ path: path.join(output, 'approval-card.png') })
+    await button('允许一次').click()
+    await visible('收到：once')
+    await button('停止生成').waitFor({ state: 'hidden' })
+    await button('快速批准').click()
+    await page.getByLabel('启用快速批准', exact).check()
+    await page.getByLabel('自动批准的外部目录', exact).fill('/work/shared')
+    await page.getByLabel('自动批准常用查询命令', exact).check()
+    await button('保存规则').click()
+    await send('请求外部目录')
+    await visible('收到：once')
+    await button('停止生成').waitFor({ state: 'hidden' })
+    await send('查询命令')
+    await visible('收到：once')
+    await button('停止生成').waitFor({ state: 'hidden' })
+    await send('未匹配命令')
+    await button('允许一次').waitFor()
+    await button('拒绝').click()
+    await visible('收到：reject')
+    await button('停止生成').waitFor({ state: 'hidden' })
+    assert.equal(
+      (await page.evaluate(async () => (await window.desktop.read()).profiles[0].quickApproval))
+        .enabled,
+      true,
+    )
+    await send('未匹配命令')
+    await button('添加快速规则').click()
+    assert.equal(await page.getByLabel('自动批准的完整命令', exact).inputValue(), 'npm run example')
+    await button('保存规则').click()
+    await visible('收到：once')
+    await button('停止生成').waitFor({ state: 'hidden' })
+    await button('快速批准 · 开').click()
+    await page.getByLabel('启用快速批准', exact).uncheck()
+    await button('保存规则').click()
+    await send('查询命令')
+    await button('拒绝').click()
+    await visible('收到：reject')
+    await button('停止生成').waitFor({ state: 'hidden' })
+    console.log(
+      '✓ Kept approval actions visible, applied scoped rules, seeded exact rules and disabled automatic replies',
+    )
     await send('请提问')
     await page.getByRole('radio').first().check()
     await button('提交回答').click()

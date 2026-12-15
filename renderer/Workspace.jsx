@@ -32,6 +32,8 @@ import { clean, defaultsFor, leaf, post, remote, useDirectory } from './sync'
 import { Approval, Icon, Transcript } from './Messages'
 import Composer, { draftOf } from './Composer'
 import Inspector from './Inspector'
+import QuickApproval, { useQuickApproval } from './QuickApproval'
+import approvalFunctions from '../desktop/approval-rules.cjs'
 
 function canonicalPath(info) {
   const value = info?.directory
@@ -45,14 +47,14 @@ function canonicalPath(info) {
   return clean(value)
 }
 
-function ProjectPicker({ add, close }) {
-  const [path, setPath] = useState(''),
+function ProjectPicker({ add, close, initialDirectory }) {
+  const [path, setPath] = useState(initialDirectory || ''),
     [folders, setFolders] = useState([]),
     [projects, setProjects] = useState([]),
     [error, setError] = useState(''),
     [loading, setLoading] = useState(false)
   const rev = useRef(0)
-  async function browse(value, open = false) {
+  async function browse(value, open = false, updatePath = true) {
     const key = ++rev.current
     const dir = clean(value)
     if (!value.startsWith('/') || dir.split('/').some((x) => x === '..' || x === '.'))
@@ -71,7 +73,7 @@ function ProjectPicker({ add, close }) {
         add(data)
         return
       }
-      setPath(data)
+      if (updatePath) setPath(data)
       setFolders(
         files
           .filter((f) => f.type === 'directory')
@@ -91,7 +93,7 @@ function ProjectPicker({ add, close }) {
       .catch(() => {})
     remote()('/path')
       .then((info) => {
-        if (!rev.current) browse(info.home || info.directory)
+        if (!rev.current) browse(initialDirectory || info.home || info.directory, false, false)
       })
       .catch(() => {})
   }, [])
@@ -167,6 +169,24 @@ function ProjectPicker({ add, close }) {
 export default function Workspace({ status, profile, theme, onTheme, onDisconnect, onConnect }) {
   const [ctx, setCtx] = useState(profile.workspace)
   const [picker, showPicker] = useState(false)
+  const [quickApproval, setQuickApproval] = useState(() =>
+    approvalFunctions.normalizeRules(profile.quickApproval),
+  )
+  const [quickSettings, showQuickSettings] = useState(false)
+  const [quickSeed, setQuickSeed] = useState(null)
+  const [approvalRecords, setApprovalRecords] = useState([])
+  const approvalAttempts = useRef(new Map())
+  const recordApproval = (entry) => setApprovalRecords((items) => [...items, entry].slice(-100))
+  const approval = {
+    rules: quickApproval,
+    attempts: approvalAttempts.current,
+    record: recordApproval,
+  }
+  async function saveQuickApproval(rules) {
+    const result = await window.desktop.approvalRules({ id: profile.id, rules })
+    if (result?.error) throw Error(result.error)
+    setQuickApproval(result)
+  }
   const [verifiedDirectory, verifyDirectory] = useState('')
   const [collapsed, collapse] = useState(false)
   const [error, report] = useState('')
@@ -319,6 +339,11 @@ export default function Workspace({ status, profile, theme, onTheme, onDisconnec
             collapse,
           }}
           drafts={drafts.current}
+          approval={approval}
+          openQuickSettings={(item) => {
+            setQuickSeed(item || null)
+            showQuickSettings(true)
+          }}
           navigate={(id) => patch({ sessionID: id })}
         />
       ) : (
@@ -337,7 +362,18 @@ export default function Workspace({ status, profile, theme, onTheme, onDisconnec
           </div>
         </>
       )}
-      {picker && <ProjectPicker close={() => showPicker(false)} add={select} />}
+      {quickSettings && (
+        <QuickApproval
+          seed={quickSeed}
+          rules={quickApproval}
+          save={saveQuickApproval}
+          close={() => showQuickSettings(false)}
+          records={approvalRecords}
+        />
+      )}
+      {picker && (
+        <ProjectPicker initialDirectory={directory} close={() => showPicker(false)} add={select} />
+      )}
       {!online && (
         <div className="notice row">
           {status.error || '连接中断，正在重新连接…'}
@@ -364,8 +400,11 @@ function Project({
   report,
   collapsed,
   collapse,
+  approval,
+  openQuickSettings,
 }) {
   const { api, d, refresh, reconcile, update } = useDirectory(directory, id, online, report)
+  useQuickApproval({ api, d, online, directory, ...approval, reconcile })
   const [tab, setTab] = useState(''),
     [query, filter] = useState(''),
     [archive, archived] = useState(false),
@@ -760,6 +799,12 @@ function Project({
           )}
           <div className="spacer" />
           {(!d.live || !d.configReady) && <small>同步中</small>}
+          <button
+            className={'quick-toggle' + (approval.rules.enabled ? ' enabled' : '')}
+            onClick={() => openQuickSettings()}
+          >
+            快速批准{approval.rules.enabled ? ' · 开' : ''}
+          </button>
           <Icon icon={RotateCw} title="刷新" onClick={() => reconcile()} />
           {[
             [FolderTree, '文件', 'files'],
@@ -805,7 +850,11 @@ function Project({
             </div>
           )}
           {requests.slice(0, 1).map((item) => (
-            <Approval key={item.id} {...{ item, api, report, reconcile }} />
+            <Approval
+              key={item.id}
+              {...{ item, api, report, reconcile }}
+              onRule={() => openQuickSettings(item)}
+            />
           ))}
           {draft.paused && draft.queue.length > 0 && (
             <button

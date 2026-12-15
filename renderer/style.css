@@ -690,3 +690,78 @@ footer.page {
     padding-inline: 15px;
   }
 }
+
+.approval {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  max-height: min(38vh, 360px);
+  padding: 0;
+}
+.approval > strong {
+  flex: 0 0 auto;
+  padding: 12px 13px 8px;
+}
+.approval-content {
+  min-height: 0;
+  overflow: auto;
+  padding: 0 13px;
+  overscroll-behavior: contain;
+}
+.approval-actions {
+  flex: 0 0 auto;
+  padding: 9px 13px;
+  border-top: 1px solid var(--border);
+  background: var(--panel, var(--bg));
+}
+.quick-toggle {
+  font-size: 12px;
+}
+.quick-toggle.enabled {
+  font-weight: 600;
+}
+.quick-settings {
+  width: min(560px, 94vw);
+  max-height: 85vh;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg);
+  overflow: hidden;
+}
+.quick-settings header,
+.quick-settings footer {
+  padding: 14px 18px;
+}
+.quick-settings header {
+  border-bottom: 1px solid var(--border);
+}
+.quick-settings footer {
+  border-top: 1px solid var(--border);
+}
+.quick-body {
+  padding: 8px 18px 18px;
+  max-height: 62vh;
+  overflow: auto;
+}
+.quick-body > label:not(.choice) {
+  display: block;
+  margin: 16px 0 6px;
+}
+.quick-body textarea {
+  display: block;
+  width: 100%;
+  margin-top: 7px;
+  resize: vertical;
+}
+.quick-body p,
+.quick-body small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.approval-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.approval-content pre {
+  overflow-wrap: anywhere;
+}

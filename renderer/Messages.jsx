@@ -225,7 +225,7 @@ export function Transcript({ d, session, action, edit, navigate }) {
     </div>
   )
 }
-export function Approval({ item, api, report, reconcile }) {
+export function Approval({ item, api, report, reconcile, onRule }) {
   const [busy, setBusy] = useState(false),
     [answers, setAnswers] = useState({}),
     [other, setOther] = useState({})
@@ -255,53 +255,68 @@ export function Approval({ item, api, report, reconcile }) {
         <ShieldCheck size={16} />
         {ask ? '需要你的回答' : '请求权限 · ' + item.permission}
       </strong>
-      {ask ? (
-        item.questions.map((q, i) => (
-          <div key={i}>
-            <p>
-              {q.header} · {q.question}
-            </p>
-            {q.options.map((o) => (
-              <label className="choice" key={o.label}>
+      <div
+        className="approval-content"
+        role="region"
+        aria-label={ask ? '提问内容' : '权限请求内容'}
+        tabIndex={0}
+      >
+        {ask ? (
+          item.questions.map((q, i) => (
+            <div key={i}>
+              <p>
+                {q.header} · {q.question}
+              </p>
+              {q.options.map((o) => (
+                <label className="choice" key={o.label}>
+                  <input
+                    type={q.multiple ? 'checkbox' : 'radio'}
+                    checked={answers[i]?.includes(o.label) || false}
+                    onChange={(e) => {
+                      setOther({ ...other, [i]: '' })
+                      setAnswers({
+                        ...answers,
+                        [i]: q.multiple
+                          ? e.target.checked
+                            ? [...(answers[i] || []), o.label]
+                            : (answers[i] || []).filter((a) => a !== o.label)
+                          : [o.label],
+                      })
+                    }}
+                  />
+                  {o.label}
+                  <small>{o.description}</small>
+                </label>
+              ))}
+              {q.custom !== false && (
                 <input
-                  type={q.multiple ? 'checkbox' : 'radio'}
-                  checked={answers[i]?.includes(o.label) || false}
+                  placeholder="自定义回答"
+                  value={other[i] || ''}
                   onChange={(e) => {
-                    setOther({ ...other, [i]: '' })
-                    setAnswers({
-                      ...answers,
-                      [i]: q.multiple
-                        ? e.target.checked
-                          ? [...(answers[i] || []), o.label]
-                          : (answers[i] || []).filter((a) => a !== o.label)
-                        : [o.label],
-                    })
+                    setAnswers({ ...answers, [i]: [] })
+                    setOther({ ...other, [i]: e.target.value })
                   }}
                 />
-                {o.label}
-                <small>{o.description}</small>
-              </label>
-            ))}
-            {q.custom !== false && (
-              <input
-                placeholder="自定义回答"
-                value={other[i] || ''}
-                onChange={(e) => {
-                  setAnswers({ ...answers, [i]: [] })
-                  setOther({ ...other, [i]: e.target.value })
-                }}
-              />
-            )}
-          </div>
-        ))
-      ) : (
-        <pre>
-          {[command, ...getVisiblePermissionPatterns(item.patterns || [], command)]
-            .filter(Boolean)
-            .join('\n') || JSON.stringify(item.metadata, null, 2)}
-        </pre>
-      )}
-      <div className="row end">
+              )}
+            </div>
+          ))
+        ) : (
+          <pre>
+            {[command, ...getVisiblePermissionPatterns(item.patterns || [], command)]
+              .filter(Boolean)
+              .join('\n') || JSON.stringify(item.metadata, null, 2)}
+          </pre>
+        )}
+      </div>
+      <div className="row end approval-actions">
+        {!ask &&
+          onRule &&
+          (item.permission === 'external_directory' ||
+            (['bash', 'shell'].includes(item.permission) && item.metadata?.command)) && (
+            <button onClick={onRule} disabled={busy}>
+              添加快速规则
+            </button>
+          )}
         <button disabled={busy} onClick={() => submit('reject')}>
           拒绝
         </button>

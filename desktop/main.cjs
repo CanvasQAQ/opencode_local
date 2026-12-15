@@ -73,7 +73,9 @@ async function open(recovery = false) {
     if (epoch !== current) return
     if (recovery) return retry()
     const message =
-      /[\u4e00-\u9fff]/.test(error.message) && !error.code ? error.message : '连接失败，请检查主机和本机配置'
+      /[\u4e00-\u9fff]/.test(error.message) && !error.code
+        ? error.message
+        : '连接失败，请检查主机和本机配置'
     desired = null
     await ssh.disconnect()
     if (epoch === current) notify('idle', { error: message })
@@ -84,7 +86,8 @@ async function start() {
   local = await startServer(() => gateway)
   const client = session.fromPartition('chamber-isolated', { cache: false })
   const allow = (url) =>
-    url.startsWith(local.origin + '/') || url.startsWith(local.origin.replace('http:', 'ws:') + '/api/pty/')
+    url.startsWith(local.origin + '/') ||
+    url.startsWith(local.origin.replace('http:', 'ws:') + '/api/pty/')
   client.webRequest.onBeforeRequest((req, done) => done({ cancel: !allow(req.url) }))
   client.webRequest.onBeforeSendHeaders((req, done) => {
     if (!allow(req.url) || req.webContentsId !== win?.webContents.id) return done({ cancel: true })
@@ -142,7 +145,10 @@ async function start() {
         label: '编辑',
         submenu: ['undo', 'redo', 'cut', 'copy', 'paste', 'selectAll'].map((role) => ({ role })),
       },
-      { label: '窗口', submenu: ['minimize', 'togglefullscreen', 'close'].map((role) => ({ role })) },
+      {
+        label: '窗口',
+        submenu: ['minimize', 'togglefullscreen', 'close'].map((role) => ({ role })),
+      },
     ]),
   )
   win.setMenuBarVisibility(false)
@@ -162,6 +168,9 @@ async function start() {
         case 'workspace':
           if (desired && data.id === desired.profile.id) store.workspace(data.id, data)
           return
+        case 'approvalRules':
+          if (desired?.profile.id !== data.id) throw Error('连接已变化，请重新打开设置')
+          return store.approvalRules(data.id, data.rules)
         case 'forget':
           if (desired?.profile.id !== data) store.forget(data)
           return store.read()

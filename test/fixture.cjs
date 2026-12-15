@@ -165,7 +165,7 @@ async function startFixture() {
     add(s, 'user', text, body.messageID)
     state(s, 'busy')
     const { directory, id: sessionID } = s.info
-    if (text === '请求审批') {
+    if (['请求审批', '长权限请求', '请求外部目录', '查询命令', '未匹配命令'].includes(text)) {
       const ask = {
         id: id('per'),
         sessionID,
@@ -173,6 +173,22 @@ async function startFixture() {
         patterns: ['README.md'],
         always: [],
         metadata: {},
+      }
+      if (text === '长权限请求')
+        ask.patterns = Array.from({ length: 150 }, (_, i) => '/work/demo/long-path-' + i)
+      if (text === '请求外部目录') {
+        ask.permission = 'external_directory'
+        ask.patterns = ['/work/shared/**']
+      }
+      if (text === '查询命令') {
+        ask.permission = 'bash'
+        ask.patterns = ['git status --short']
+        ask.metadata.command = 'git status --short'
+      }
+      if (text === '未匹配命令') {
+        ask.permission = 'bash'
+        ask.patterns = ['npm run example']
+        ask.metadata.command = 'npm run example'
       }
       db.permission.push(ask)
       emit(directory, 'permission.asked', ask)

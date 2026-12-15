@@ -157,3 +157,22 @@ test('keeps unreadable legacy data recoverable and allows replacing the prefix w
   )
   assert.equal(createStore(dir).read().profiles[0].prefix, 'replacement')
 })
+
+test('quick approval rules persist per connection and reject invalid scope', (t) => {
+  const { store, dir } = setup(t)
+  const a = store.prepare({ host: 'one', prefix: 'launcher' }).profile
+  const b = store.prepare({ host: 'two', prefix: 'launcher' }).profile
+  store.remember(a)
+  store.remember(b)
+  const rules = { enabled: true, directories: ['/work/shared'], commands: ['npm run lint'] }
+  store.approvalRules(a.id, rules)
+  const profiles = createStore(dir).read().profiles
+  assert.equal(profiles.find((p) => p.id === a.id).quickApproval.enabled, true)
+  assert.equal(profiles.find((p) => p.id === b.id).quickApproval.enabled, false)
+  assert.equal(
+    store.prepare(profiles.find((p) => p.id === a.id)).profile.quickApproval.enabled,
+    true,
+  )
+  assert.throws(() => store.approvalRules(a.id, { directories: ['/safe/../other'] }))
+  assert.throws(() => store.approvalRules('missing', rules))
+})

@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('desktop', {
   disconnect: () => invoke('disconnect'),
   forget: (id) => invoke('forget', id),
   workspace: (data) => invoke('workspace', data),
+  approvalRules: (data) => invoke('approvalRules', data),
   theme: (value) => invoke('theme', value),
   status: (fn) => {
     const listener = (_, value) => fn(value)

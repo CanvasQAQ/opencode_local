@@ -1,5 +1,6 @@
 const fs = require('node:fs')
 const path = require('node:path')
+const { normalizeRules } = require('./approval-rules.cjs')
 const { randomUUID } = require('node:crypto')
 const validPath = (p) =>
   typeof p === 'string' &&
@@ -64,6 +65,7 @@ function createStore(dir, safe) {
       auto: raw.auto !== false,
       startService: raw.startService !== false,
       trustConfiguredModels: raw.trustConfiguredModels === true,
+      quickApproval: same ? existing.quickApproval : normalizeRules(),
       workspace: same ? existing.workspace : { projects: [], directory: '', sessionID: '' },
     }
     if (profile.startService && !profile.prefix)
@@ -104,6 +106,13 @@ function createStore(dir, safe) {
     prepare,
     remember,
     workspace,
+    approvalRules(id, rules) {
+      const profile = db.profiles.find((p) => p.id === id)
+      if (!profile) throw Error('连接记录不存在')
+      profile.quickApproval = normalizeRules(rules)
+      save()
+      return profile.quickApproval
+    },
     forget(id) {
       db.profiles = db.profiles.filter((p) => p.id !== id)
       save()
