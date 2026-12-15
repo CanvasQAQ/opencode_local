@@ -21,8 +21,25 @@ function createStore(dir, safe) {
   // record until the user replaces it, so a temporary keychain error is reversible.
   let migrated = false
   db.profiles = db.profiles.map((p) => {
-    const { username, password, sshPort, hasSecret, clearSecrets, ...profile } = p
-    if (['username', 'password', 'sshPort', 'hasSecret', 'clearSecrets'].some((key) => key in p))
+    const {
+      username,
+      password,
+      sshPort,
+      trustConfiguredModels,
+      hasSecret,
+      clearSecrets,
+      ...profile
+    } = p
+    if (
+      [
+        'username',
+        'password',
+        'sshPort',
+        'trustConfiguredModels',
+        'hasSecret',
+        'clearSecrets',
+      ].some((key) => key in p)
+    )
       migrated = true
     if (profile.secret) {
       try {
@@ -64,7 +81,6 @@ function createStore(dir, safe) {
       prefix: value('prefix', 512).trim(),
       auto: raw.auto !== false,
       startService: raw.startService !== false,
-      trustConfiguredModels: raw.trustConfiguredModels === true,
       quickApproval: same ? existing.quickApproval : normalizeRules(),
       workspace: same ? existing.workspace : { projects: [], directory: '', sessionID: '' },
     }
@@ -89,7 +105,6 @@ function createStore(dir, safe) {
       !profile ||
       !Array.isArray(ctx.projects) ||
       !ctx.projects.every(validPath) ||
-      ctx.projects.length > 200 ||
       (ctx.directory && !ctx.projects.includes(ctx.directory)) ||
       !/^[a-zA-Z0-9_-]{0,200}$/.test(ctx.sessionID || '')
     )

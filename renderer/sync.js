@@ -6,23 +6,27 @@ export const clean = (path) => path?.replace(/\/+$/, '') || '/'
 export const leaf = (path) => path?.split('/').pop() || path
 export function urlFor(path, directory) {
   const target = new URL('/api' + path, location.origin)
-  if (directory) target.searchParams.set('directory', directory)
+  if (directory && !target.searchParams.has('directory'))
+    target.searchParams.set('directory', directory)
   return target.pathname + target.search
 }
 export function remote(directory) {
   return async (path, options = {}) => {
+    const { onCursor, ...init } = options
     let res
     try {
       res = await fetch(urlFor(path, directory), {
-        ...options,
+        ...init,
         redirect: 'error',
-        headers: options.body ? { 'Content-Type': 'application/json' } : undefined,
-        body: options.body ? JSON.stringify(options.body) : undefined,
+        headers: options.body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+        body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
       })
     } catch {
       throw Error('连接中断，请核对会话状态后重试')
     }
-    const text = await res.text()
+    const text = await res.text().catch(() => {
+      throw Error('响应读取中断，请核对服务端状态后重试')
+    })
     let data = null
     if (text) {
       try {
@@ -31,13 +35,28 @@ export function remote(directory) {
         data = text
       }
     }
-    if (!res.ok) throw Error(data?.error || '请求失败 (' + res.status + ')')
+    if (!res.ok) {
+      const detail =
+        data?.data?.message ||
+        data?.error?.data?.message ||
+        data?.error?.message ||
+        data?.message ||
+        data?.error ||
+        data
+      const error = Error(
+        (typeof detail === 'string' ? detail : detail && JSON.stringify(detail)) ||
+          '请求失败 (' + res.status + ')',
+      )
+      error.status = res.status
+      throw error
+    }
+    onCursor?.(res.headers.get('x-next-cursor'))
     return data
   }
 }
 export const post = (api, path, body = {}) => api(path, { method: 'POST', body })
 export function defaultsFor(d, sessionID, agentName) {
-  const agents = d.agent.filter((a) => a.mode !== 'subagent')
+  const agents = d.agent
   const last = d.message[sessionID]?.findLast((m) => m.role === 'user')
   const session = d.session.find((s) => s.id === sessionID)
   const knownAgent = (name) => agents.find((a) => a.name === name)
@@ -72,7 +91,7 @@ const initial = () => ({
   question: {},
   permission: {},
   todo: {},
-  limit: 5000,
+  limit: Infinity,
   agent: [],
   commands: [],
   skills: [],
@@ -91,6 +110,29 @@ const grouped = (items) => {
   return map
 }
 const byId = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+async function pages(api, path, { history = false, archive = false } = {}) {
+  const result = new Map()
+  const cursors = new Set()
+  let limit = 250,
+    cursor
+  for (;;) {
+    const query = new URLSearchParams({ limit })
+    if (archive) query.set('archived', 'true')
+    if (cursor) query.set(history ? 'before' : 'cursor', cursor)
+    let next
+    const rows = await api(path + '?' + query, { onCursor: (value) => (next = value) })
+    for (const row of rows) result.set(history ? row.info.id : row.id, row)
+    if (next) {
+      if (cursors.has(next)) throw Error('服务端返回重复分页游标，请刷新')
+      cursors.add(next)
+      cursor = next
+    } else if (!cursor && rows.length === limit) {
+      // Older lists support a growing limit but no cursor.
+      limit *= 2
+    } else break
+  }
+  return [...result.values()]
+}
 export function useDirectory(directory, sessionID, online, report) {
   const api = useMemo(() => remote(directory), [directory])
   const data = useRef(null)
@@ -98,15 +140,16 @@ export function useDirectory(directory, sessionID, online, report) {
   const d = data.current
   const selected = useRef(sessionID)
   selected.current = sessionID
+  const [configRevision, reload] = useState(0)
   const [, draw] = useState(0)
   const update = useCallback(() => draw((n) => n + 1), [])
   const seq = useRef({})
   const refresh = useCallback(async () => {
     const k = (seq.current.list = 1 + (seq.current.list || 0))
-    const rows = await api('/session?limit=2000')
+    const rows = await pages(api, '/session')
     if (d.includeArchives) {
       try {
-        const inclusive = await api('/experimental/session?archived=true&limit=2000')
+        const inclusive = await pages(api, '/experimental/session', { archive: true })
         const seen = new Set(rows.map((s) => s.id))
         for (const s of inclusive)
           if (!seen.has(s.id) && s.time?.archived !== undefined) rows.push(s)
@@ -127,7 +170,7 @@ export function useDirectory(directory, sessionID, online, report) {
       if (!id) return
       const key = 'messages:' + id
       const k = (seq.current[key] = 1 + (seq.current[key] || 0))
-      const rows = await api('/session/' + id + '/message')
+      const rows = await pages(api, '/session/' + id + '/message', { history: true })
       if (seq.current[key] !== k) return
       d.message[id] = sortMessagesChronologically(rows.map((r) => r.info))
       for (const row of rows) d.part[row.info.id] = row.parts.sort(byId)
@@ -224,41 +267,6 @@ export function useDirectory(directory, sessionID, online, report) {
         recoverSoon()
       }
     }
-    const capabilities = [
-      ['commands', '/command'],
-      ['skills', '/skill'],
-      ['agent', '/agent'],
-      ['models', '/config/providers'],
-      ['defaults', '/config'],
-    ].map(([name, path]) =>
-      api(path, { signal: AbortSignal.timeout(12000) })
-        .then((items) => {
-          if (!active) return
-          if (name === 'models') d.providerDefaults = items.default || {}
-          d[name] =
-            name === 'models'
-              ? items.providers.flatMap((p) =>
-                  Object.values(p.models).map((m) => ({
-                    ...m,
-                    providerID: p.id,
-                    key: p.id + '/' + m.id,
-                  })),
-                )
-              : items
-          update()
-        })
-        .catch(() => {
-          if (!active) return
-          d[name] = name === 'defaults' ? {} : []
-          update()
-        }),
-    )
-    Promise.all(capabilities).then(() => {
-      if (active) {
-        d.configReady = true
-        update()
-      }
-    })
     reconcile()
     const check = setInterval(() => {
       if (!d.live) reconcile()
@@ -273,6 +281,54 @@ export function useDirectory(directory, sessionID, online, report) {
       d.configReady = false
     }
   }, [online, api])
+  useEffect(() => {
+    if (!online) return
+    let active = true
+    const capabilities = [
+      ['commands', '/command'],
+      ['skills', '/skill'],
+      ['agent', '/agent'],
+      ['models', '/config/providers'],
+      ['defaults', '/config'],
+    ].map(([name, path]) =>
+      api(path)
+        .catch((e) => {
+          if (name === 'models' && [404, 405, 502].includes(e.status)) return api('/provider')
+          throw e
+        })
+        .then((items) => {
+          if (!active) return
+          if (name === 'models') d.providerDefaults = items.default || {}
+          d[name] =
+            name === 'models'
+              ? (items.providers || items.all || []).flatMap((p) =>
+                  Object.entries(p.models || {}).map(([id, m]) => ({
+                    ...m,
+                    id: m.id || id,
+                    providerID: p.id,
+                    key: p.id + '/' + (m.id || id),
+                  })),
+                )
+              : items
+          update()
+        })
+        .catch((e) => {
+          if (!active) return
+          if (name === 'models' || name === 'agent') report(e.message)
+          d[name] = name === 'defaults' ? {} : []
+          update()
+        }),
+    )
+    Promise.all(capabilities).then(() => {
+      if (active) {
+        d.configReady = true
+        update()
+      }
+    })
+    return () => {
+      active = false
+    }
+  }, [online, api, configRevision])
   const exists = d.session.some((s) => s.id === sessionID)
   useEffect(() => {
     if (!online || !sessionID || !exists) return
@@ -297,5 +353,5 @@ export function useDirectory(directory, sessionID, online, report) {
       })
       .catch(() => {})
   }, [sessionID, exists, online])
-  return { api, d, refresh, history, reconcile, update }
+  return { reloadConfig: () => reload((n) => n + 1), api, d, refresh, history, reconcile, update }
 }

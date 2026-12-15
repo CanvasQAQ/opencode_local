@@ -765,3 +765,48 @@ footer.page {
 .approval-content pre {
   overflow-wrap: anywhere;
 }
+.server-actions {
+  width: min(720px, 94vw);
+}
+.server-actions .quick-body {
+  padding-top: 16px;
+  overflow-wrap: anywhere;
+}
+.server-actions .quick-body > select {
+  max-width: 100%;
+  margin: 0 8px 12px 0;
+}
+.server-actions input {
+  width: 100%;
+}
+.server-actions label input {
+  display: block;
+  margin-top: 6px;
+}
+.server-actions textarea,
+.server-actions pre {
+  font:
+    13px/1.5 Menlo,
+    Consolas,
+    monospace;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  padding: 10px;
+  border-radius: 7px;
+  white-space: pre-wrap;
+}
+.markdown .file-link {
+  display: inline;
+  padding: 0;
+  color: var(--accent);
+  text-decoration: underline;
+  white-space: normal;
+}
+.server-actions .row small,
+.server-actions .row select {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.server-actions .quick-body {
+  max-height: min(62vh, calc(85vh - 142px));
+}

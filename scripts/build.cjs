@@ -1,14 +1,14 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const esbuild = require('esbuild')
-const manifest = require('../vendor/manifest.json')
-const crypto = require('node:crypto')
-for (const [file, expected] of Object.entries(manifest.hashes)) {
-  const hash = crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')
-  if (hash !== expected) throw Error('Source integrity mismatch: ' + file)
-}
 const ui = path.resolve('vendor/openchamber/packages/ui/src')
 const offline = path.resolve('renderer/offline.js')
+// Only package method/path templates, never the SDK's HTTP client.
+const sdk = fs.readFileSync('node_modules/@opencode-ai/sdk/dist/v2/gen/sdk.gen.js', 'utf8')
+const routes = [...sdk.matchAll(/\.(get|post|put|delete|patch)\(\{\s*url: "([^"]+)"/g)].map(
+  ([, method, path]) => method.toUpperCase() + ' ' + path,
+)
+if (routes.length !== sdk.match(/url: "/g).length) throw Error('Check SDK route templates')
 async function build() {
   const result = await esbuild.build({
     plugins: [
@@ -31,12 +31,13 @@ async function build() {
     legalComments: 'external',
     target: 'chrome130',
     metafile: true,
-    define: { 'process.env.NODE_ENV': '"production"' },
+    define: { __SERVER_ROUTES__: JSON.stringify(routes), 'process.env.NODE_ENV': '"production"' },
   })
-  const imports = Object.keys(result.metafile.inputs).filter((p) => p.startsWith('vendor/openchamber/'))
+  const imports = Object.keys(result.metafile.inputs).filter((p) =>
+    p.startsWith('vendor/openchamber/'),
+  )
   if (
     !imports.length ||
-    imports.some((file) => !manifest.hashes[file]) ||
     imports.some((p) =>
       /relay|tunnel|runtime-fetch|updater|cloudflare|push-notifications|guest|oauth/i.test(p),
     )

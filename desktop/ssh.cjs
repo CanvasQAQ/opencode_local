@@ -134,7 +134,7 @@ function probe(origin, headers, signal) {
           } catch {}
           if (data?.healthy !== true || typeof data.version !== 'string')
             return reject(fail('指定端口返回的数据不符合 OpenCode 协议。'))
-          if (!/^v?1\.19\.6(?:[-+][A-Za-z0-9._+-]{1,64})?$/.test(data.version))
+          if (!/^v?1\.\d+\.\d+(?:[-+][A-Za-z0-9._+-]{1,64})?$/.test(data.version))
             return reject(fail('服务版本不兼容，请使用支持的 OpenCode 1.x 服务。'))
           resolve(data.version)
         })

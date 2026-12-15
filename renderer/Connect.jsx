@@ -20,7 +20,6 @@ const modes = [
   ['light', '浅色', Sun],
   ['dark', '深色', Moon],
 ]
-const accountFields = ['host', 'user', 'port']
 const initial = (p = {}) => ({
   id: p.id,
   host: p.host ?? '',
@@ -28,7 +27,6 @@ const initial = (p = {}) => ({
   port: p.port ?? 4096,
   prefix: p.prefix ?? '',
   startService: p.startService !== false,
-  trustConfiguredModels: !!p.trustConfiguredModels,
   auto: p.auto !== false,
 })
 
@@ -65,18 +63,13 @@ export default function Connect({
   const [advanced, expand] = useState(false)
   const [remove, ask] = useState(null)
   const busy = phase === 'connecting' || phase === 'reconnecting'
-  const saved = profiles.find((p) => p.id === form.id)
   const reset = (p, edit = false) => {
     set(initial(p))
     ask(null)
     expand(edit)
   }
   function update(name, value) {
-    set((prev) => {
-      const next = { ...prev, [name]: value }
-      if (saved && accountFields.includes(name)) next.trustConfiguredModels = false
-      return next
-    })
+    set((prev) => ({ ...prev, [name]: value }))
   }
   const input = (name) => ({
     name,
@@ -272,7 +265,6 @@ export default function Connect({
             {advanced && (
               <div className="con-settings">
                 {toggle('startService', '服务未运行时自动启动')}
-                {toggle('trustConfiguredModels', '使用服务端完整模型列表')}
                 {toggle('auto', '启动应用时自动连接')}
               </div>
             )}

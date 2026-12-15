@@ -67,69 +67,49 @@ test('only accepts an explicit ssh loopback port', () => {
   }
 })
 
-test('rejects non-API routes, mutations, sharing, policy overrides and untrusted attachments locally', async (t) => {
+test('server owns commands, models, paths, permissions and extension routes', async (t) => {
   const { fetch, requests } = await setup(t)
-  for (const [path, init] of [
-    ['/'],
-    ['/config', { ...post({ model: 'unsafe' }), method: 'PATCH' }],
-    ['/global/upgrade', post({})],
-    ['/session/s/share', post({})],
-    ['/provider/auth'],
-    ['/mcp', post({})],
-    ['/session', post({ permission: [] })],
-    ['/session/s', { ...post({ permission: [] }), method: 'PATCH' }],
-    ['/session/s/prompt_async', post({ system: 'bypass', parts: [] })],
-    [
-      '/session/s/prompt_async',
-      post({
-        parts: [{ type: 'file', mime: 'text/plain', url: 'https://example.invalid' }],
-      }),
-    ],
-    [
-      '/session/s/prompt_async?directory=/code',
-      post({
-        parts: [{ type: 'file', mime: 'text/plain', url: 'file:///etc/passwd' }],
-      }),
-    ],
-    [
-      '/session/s/prompt_async?directory=/code',
-      post({
-        parts: [
-          {
-            type: 'file',
-            mime: 'text/plain',
-            url: 'file:///code/%2E%2E/secret',
-          },
-        ],
-      }),
-    ],
-    ['/permission/p/reply', post({ reply: 'unknown' })],
-    ['/pty', post({ env: { MODE: 'unsafe' } })],
-    ['/pty', post({ command: 'not-approved' })],
-    ['/session/s/shell', post({ command: 'not-approved' })],
-    ['/session?directory=/one&directory=/two'],
-    ['/file?path=../secrets'],
-    ['/file?directory=/a&path=/b/secret'],
-    ['/session?directory=/one', { headers: { 'x-opencode-directory': '/two' } }],
-    ['/session?workspace=other'],
-    ['/session/%2F%2Fexample.invalid/message'],
-    ['/session/s/message?limit=40&target=external'],
-  ]) {
-    assert.ok((await fetch(path, init)).status >= 400, path)
+  const prompt = {
+    model: { providerID: 'any', modelID: 'model' },
+    variant: 'custom',
+    system: 'test',
+    tools: { read: true },
+    parts: [{ type: 'file', url: 'file:///other/readme', mime: 'text/plain' }],
   }
-  assert.equal(requests.length, 0)
+  for (const [method, path, body] of [
+    ['POST', '/session', { permission: [{ action: 'ask', permission: '*', pattern: '*' }] }],
+    ['POST', '/session/s/prompt_async', prompt],
+    ['POST', '/session/s/command', { command: 'update', arguments: 'file' }],
+    ['POST', '/session/s/init', { messageID: 'msg_test' }],
+    ['POST', '/session/s/shell', { agent: 'test', command: 'pwd' }],
+    ['PATCH', '/session/s/message/m/part/p', { text: 'ok' }],
+    ['DELETE', '/session/s/message/m/part/p'],
+    ['PATCH', '/config', { model: 'model' }],
+    ['POST', '/pty', { cwd: '/other', command: 'sh', args: ['-l'], env: { TEST: 'ok' } }],
+    ['DELETE', '/experimental/worktree', { directory: '/other' }],
+    ['POST', '/mcp/a%20b/connect', {}],
+    ['POST', '/project/git/init', {}],
+    ['POST', '/vcs/apply', { patch: 'demo' }],
+    ['GET', '/file/content?path=..%2Fother&directory=%2Fwork'],
+    ['GET', '/extension/new?x=a&x=b'],
+    ['POST', '/session/s/share'],
+    ['POST', '/global/upgrade', { target: 'example' }],
+  ]) {
+    const response = await fetch(path, { ...(body ? post(body) : {}), method })
+    assert.equal(response.status, 200)
+    const got = requests.at(-1)
+    assert.equal(got.url, path)
+    assert.equal(got.method, method)
+    assert.deepEqual(got.body, body)
+  }
+  assert.equal((await fetch('//example.invalid/path')).status, 403)
 })
-
-test('forwards explicit permission replies unchanged and rejects unknown replies', async (t) => {
+test('forwards explicit permission replies unchanged', async (t) => {
   const { fetch, requests } = await setup(t)
-  for (const reply of ['once', 'always', 'reject']) {
+  for (const reply of ['once', 'always', 'reject', 'extension']) {
     assert.equal((await fetch('/permission/p/reply', post({ reply }))).status, 200)
     assert.deepEqual(requests.at(-1).body, { reply })
   }
-  const count = requests.length
-  for (const reply of ['unknown', '', true, null])
-    assert.equal((await fetch('/permission/p/reply', post({ reply }))).status, 403)
-  assert.equal(requests.length, count)
 })
 
 test('forwards validated directory context and server credentials only, including for attachments and non-ASCII paths', async (t) => {
@@ -146,7 +126,7 @@ test('forwards validated directory context and server credentials only, includin
       'x-opencode-directory': encodeURIComponent(dir),
     },
   })
-  assert.deepEqual(await first.json(), { id: 'session' })
+  assert.deepEqual(await first.json(), { id: 'session', share: { url: 'not-public' } })
   const call = requests[0]
   assert.equal(call.headers.authorization, 'Basic server-secret')
   assert.equal(call.headers.cookie, undefined)
@@ -172,146 +152,50 @@ test('forwards validated directory context and server credentials only, includin
   assert.deepEqual(requests[1].body, prompt)
 })
 
-test('uses configured models only, enforces model and variant per directory, redacts keys, headers and endpoint details', async (t) => {
-  const { fetch, requests } = await setup(t, (req) =>
-    req.url.startsWith('/config/providers')
-      ? {
-          providers: [
-            {
-              id: 'p',
-              key: 'secret',
-              env: ['secret'],
-              options: { url: 'secret' },
-              models: {
-                primary: {
-                  api: { url: 'secret' },
-                  headers: { key: 'secret' },
-                  variants: {
-                    high: { token: 'secret' },
-                    unsafe: { disabled: true },
-                  },
-                },
-                other: { name: 'hidden' },
-              },
-            },
-          ],
-          default: { p: 'primary' },
-        }
-      : true,
-  )
-  const data = await (await fetch('/provider?directory=/one')).json()
-  assert.equal(requests[0].url, '/config/providers?directory=%2Fone')
-  assert.doesNotMatch(JSON.stringify(data), /secret|hidden/)
-  assert.deepEqual(data.connected, ['p'])
-  const prompt = {
-    parts: [],
-    model: { providerID: 'p', modelID: 'primary' },
-    variant: 'high',
+test('retains original routes, response fields, cursor and actionable server errors', async (t) => {
+  const payload = {
+    models: { a: {}, b: {} },
+    commands: ['export', 'sync'],
+    hidden: true,
+    options: { sample: 'value' },
+    error: { name: 'APIError', data: { message: 'specific failure' } },
   }
-  const send = (directory, body = prompt) =>
-    fetch('/session/s/prompt_async?directory=' + directory, post(body))
-  assert.equal((await send('/one')).status, 200)
-  assert.equal((await send('/two')).status, 403)
-  assert.equal((await send('/one', { ...prompt, variant: 'unknown' })).status, 403)
-  assert.equal((await send('/one', { ...prompt, variant: 'unsafe' })).status, 403)
-  assert.equal(
-    (
-      await send('/one', {
-        ...prompt,
-        model: { providerID: 'p', modelID: 'other' },
-      })
-    ).status,
-    403,
-  )
-  assert.equal((await fetch('/session/s/summarize?directory=/one', post(prompt.model))).status, 200)
-  assert.equal(
-    (
-      await fetch(
-        '/session/s/summarize?directory=/one',
-        post({ providerID: 'p', modelID: 'other' }),
-      )
-    ).status,
-    403,
-  )
-})
-
-test('trusted mode is explicit, only configured models are available; command templates and agent prompts never pass through', async (t) => {
-  const { fetch } = await setup(
-    t,
-    (req) => {
-      if (req.url === '/command')
-        return [{ name: 'share' }, { name: 'review', template: 'private' }]
-      if (req.url === '/agent')
-        return [
-          { name: 'plan', prompt: 'private', permission: [], options: {} },
-          { name: 'secret', hidden: true },
-        ]
-      if (req.url === '/skill') return [{ name: 'local', content: 'private' }]
-      if (req.url === '/config/providers')
-        return {
-          providers: [{ id: 'ai', models: { 'it/second': {} } }],
-          default: {},
-        }
-      return true
-    },
-    { trustConfiguredModels: true },
-  )
-  assert.deepEqual(await (await fetch('/command')).json(), [{ name: 'review' }])
-  assert.deepEqual(await (await fetch('/agent')).json(), [{ name: 'plan' }])
-  assert.deepEqual(await (await fetch('/skill')).json(), [{ name: 'local' }])
-  assert.equal((await fetch('/config/providers')).status, 200)
-  const run = (command) =>
-    fetch('/session/s/command', post({ command, arguments: '', model: 'ai/it/second' }))
-  assert.equal((await run('review')).status, 200)
-  assert.ok(
-    (await fetch('/session/s/summarize', post({ providerID: 'ai/it', modelID: 'second' })))
-      .status >= 400,
-  )
-  assert.equal((await run('share')).status, 403)
-  assert.equal((await run('unknown')).status, 403)
-})
-
-test('exposes only selected defaults and agent model references without configuration secrets', async (t) => {
-  const { fetch, requests } = await setup(t, (req) =>
-    req.url.startsWith('/config')
-      ? {
-          default_agent: 'review',
-          model: 'local/code',
-          provider: { token: 'secret' },
-          mcp: { url: 'secret' },
-          instructions: ['secret'],
-          permission: { edit: 'allow' },
-        }
-      : [
-          {
-            name: 'review',
-            mode: 'primary',
-            model: { providerID: 'local', modelID: 'code', key: 'secret' },
-            prompt: 'secret',
-            options: { secret: true },
-          },
-        ],
-  )
-  assert.deepEqual(await (await fetch('/config?directory=/demo')).json(), {
-    default_agent: 'review',
-    model: 'local/code',
+  const { fetch, requests } = await setup(t, (req, res) => {
+    res.setHeader('X-Next-Cursor', 'next')
+    if (req.url === '/error')
+      res.writeHead(403, { 'content-type': 'application/json' }).end(JSON.stringify(payload))
+    return payload
   })
-  assert.deepEqual(await (await fetch('/agent?directory=/demo')).json(), [
-    {
-      name: 'review',
-      mode: 'primary',
-      model: { providerID: 'local', modelID: 'code' },
-    },
-  ])
-  assert.equal(requests[0].url, '/config?directory=%2Fdemo')
-  const count = requests.length
-  assert.equal(
-    (await fetch('/config', { ...post({ model: 'other' }), method: 'PATCH' })).status,
-    403,
-  )
-  assert.equal(requests.length, count)
+  for (const url of [
+    '/provider',
+    '/config/providers',
+    '/config',
+    '/agent',
+    '/command',
+    '/skill',
+    '/project',
+    '/error',
+  ]) {
+    const r = await fetch(url)
+    assert.equal(requests.at(-1).url, url)
+    assert.equal(r.status, url === '/error' ? 403 : 200)
+    assert.equal(r.headers.get('x-next-cursor'), 'next')
+    assert.deepEqual(await r.json(), payload)
+  }
 })
-
+test('streams bodies over the former local limits', async (t) => {
+  const { fetch, requests } = await setup(t, (_, res) => {
+    res.writeHead(200, { 'content-type': 'text/plain' })
+    const chunk = Buffer.alloc(1024 * 1024, 97)
+    for (let n = 0; n < 65; n++) res.write(chunk)
+    res.end()
+  })
+  const r = await fetch('/session/s/message', post({ data: 'a'.repeat(25 * 1024 * 1024) }))
+  let size = 0
+  for await (const chunk of r.body) size += chunk.length
+  assert.equal(size, 65 * 1024 * 1024)
+  assert.equal(requests[0].body.data.length, 25 * 1024 * 1024)
+})
 test('blocks redirects, html, response credentials and untrusted upstream errors', async (t) => {
   const { fetch, requests } = await setup(t, (req, res) => {
     if (req.url === '/path') return res.writeHead(302, { Location: '/session' }).end()
@@ -334,7 +218,7 @@ test('blocks redirects, html, response credentials and untrusted upstream errors
 })
 
 test(
-  'streams split UTF-8 deltas before completion, ignores unrelated directories, closes pending requests',
+  'streams split UTF-8 deltas before completion, preserves global events, closes pending requests',
   { timeout: 5000 },
   async (t) => {
     const { fetch, gateway } = await setup(t, (req, res) => {
@@ -353,7 +237,7 @@ test(
     let raw = ''
     while (!raw.includes('你好'))
       raw += decoder.decode((await reader.read()).value, { stream: true })
-    assert.doesNotMatch(raw, /private/)
+    assert.match(raw, /private/)
     gateway.close()
     assert.equal((await fetch('/session')).status, 503)
     await reader.cancel().catch(() => {})
@@ -459,3 +343,22 @@ test(
     await reader.cancel()
   },
 )
+
+test('every bundled SDK method and path reaches only the configured fixture', async (t) => {
+  const source = require('node:fs').readFileSync(
+    'node_modules/@opencode-ai/sdk/dist/v2/gen/sdk.gen.js',
+    'utf8',
+  )
+  const { fetch, requests } = await setup(t)
+  const templates = [...source.matchAll(/\.(get|post|put|delete|patch)\(\{\s*url: "([^"]+)"/g)]
+  assert.equal(templates.length, source.match(/url: "/g).length)
+  for (const [, verb, template] of templates) {
+    const method = verb.toUpperCase()
+    const path = template.replace(/\{\w+\}|\*/g, 'fixture')
+    const response = await fetch(path, { method })
+    assert.equal(response.status, 200, path)
+    assert.equal(await response.json(), true)
+    assert.equal(requests.at(-1).url, path)
+    assert.equal(requests.at(-1).method, method)
+  }
+})

@@ -208,7 +208,7 @@ test('reject unexpected protocol, authentication failure, redirects and resets w
     { status: 302 },
     { body: { healthy: true, version: '2.1.0' } },
     { body: { healthy: false } },
-    { body: { healthy: true, version: '1.19.60' } },
+    { body: { healthy: true, version: '1.invalid' } },
     { reset: true },
   ]
   const { connection, launches, requests } = harness(t, { replies })
@@ -457,3 +457,12 @@ test(
     assert.doesNotThrow(() => process.kill(childPID, 0))
   },
 )
+
+test('accepts compatible 1.x releases and builds', async (t) => {
+  for (const version of ['1.18.0', '1.19.60', 'v1.22.1-beta.3']) {
+    await t.test(version, async (t) => {
+      const { connection } = harness(t, { replies: [{ body: { healthy: true, version } }] })
+      assert.equal((await connection.connect(target)).version, version)
+    })
+  }
+})

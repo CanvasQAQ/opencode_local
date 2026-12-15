@@ -83,16 +83,93 @@ async function run() {
     assert.ok(denied)
     assert.equal(hits, 0)
     assert.equal((await fetch(new URL('/api/path', page.url()))).status, 403)
-    const blocked = await page.evaluate(async () =>
-      Promise.all(
-        ['/api/global/upgrade', '/api/session/ses_demo/share', '/api/mcp'].map(
-          async (u) => (await fetch(u, { method: 'POST' })).status,
-        ),
-      ),
-    )
-    assert.deepEqual(blocked, [403, 403, 403])
     assert.equal(await page.evaluate(() => typeof window.require), 'undefined')
-    console.log('✓ Blocked other origins, unauthenticated access and disallowed actions')
+    console.log('✓ Blocked other origins and unauthenticated access')
+    await visible('你好')
+    assert.equal(await page.locator('option[value="demo/extra"]').count(), 1)
+    await page.getByLabel('Agent', exact).selectOption('helper')
+    await page.getByLabel('Agent', exact).selectOption('build')
+    await input.fill('/update')
+    await page.locator('.suggestions button').first().click()
+    await input.press('Enter')
+    await visible('收到：/update')
+    await button('停止生成').waitFor({ state: 'hidden' })
+    await button('服务端操作').click()
+    const operation = page.getByLabel('操作类型', exact)
+    const params = page.getByLabel('请求参数', exact)
+    await page.waitForFunction(() =>
+      document.querySelector('textarea[aria-label="请求参数"]')?.value.includes('default_agent'),
+    )
+    await page.screenshot({ path: path.join(output, 'server-actions.png') })
+    const runAction = async (path, method = 'POST', save = '执行') => {
+      const done = page.waitForResponse(
+        (r) => new URL(r.url()).pathname === '/api' + path && r.request().method() === method,
+      )
+      await page.evaluate(() => {
+        window.confirm = () => true
+      })
+      await button(save).click()
+      const response = await done
+      assert.equal(response.status(), 200)
+      await page.getByLabel('服务端结果', exact).waitFor()
+      return response.request().postDataJSON()
+    }
+    assert.equal((await runAction('/config', 'PATCH', '保存配置')).model, 'demo/code')
+    await operation.selectOption('执行 Shell 命令')
+    await page.getByLabel('命令', exact).fill('pwd')
+    assert.equal((await runAction('/session/ses_demo/shell')).command, 'pwd')
+    await operation.selectOption('初始化会话')
+    assert.equal((await runAction('/session/ses_demo/init')).providerID, 'demo')
+    await operation.selectOption('其他接口')
+    await page.getByLabel('接口模板', exact).selectOption('GET /provider')
+    await button('读取').click()
+    await page.getByLabel('服务端结果', exact).waitFor()
+    assert.match(await page.getByLabel('服务端结果', exact).innerText(), /connected/)
+    await button('关闭服务端操作').click()
+    await button('管理消息').first().click()
+    const part = JSON.parse(await params.inputValue())
+    await params.fill(JSON.stringify({ ...part, text: '已编辑片段' }))
+    await runAction('/session/ses_demo/message/' + part.messageID + '/part/' + part.id, 'PATCH')
+    await button('关闭服务端操作').click()
+    await visible('已编辑片段')
+    await button('变更').click()
+    await page.locator('.ins-change summary').first().click()
+    await page.locator('.ins-patch').first().waitFor()
+    await button('关闭面板').click()
+    await input.fill('@/work/shared/test.md')
+    assert.equal(await input.inputValue(), '@/work/shared/test.md')
+    await button('/work/shared/test.md').click()
+    const outside = page.waitForRequest((r) => r.url().includes('/prompt_async'))
+    await send('引用外部文件')
+    assert.equal(
+      (await outside).postDataJSON().parts.find((p) => p.type === 'file').url,
+      'file:///work/shared/test.md',
+    )
+    await visible('收到：引用外部文件')
+    await button('停止生成').waitFor({ state: 'hidden' })
+    await button('工具').click()
+    await button('详情').click()
+    await page.getByLabel('服务端结果', exact).waitFor()
+    await button('关闭服务端操作').click()
+    await button('断开').click()
+    await runAction('/mcp/test/disconnect')
+    await button('关闭服务端操作').click()
+    await button('重置').click()
+    assert.equal((await runAction('/experimental/worktree/reset')).directory, '/work/tree')
+    await button('关闭服务端操作').click()
+    await button('应用补丁').click()
+    await page.getByLabel('Git 补丁', exact).fill('example')
+    assert.equal((await runAction('/vcs/apply')).patch, 'example')
+    await button('关闭服务端操作').click()
+    await button('关闭面板').click()
+    await send('[查看文件](README.md#L1)')
+    await button('查看文件').click()
+    await button('引用文件').waitFor()
+    await button('关闭面板').click()
+    await button('停止生成').waitFor({ state: 'hidden' })
+    console.log(
+      '✓ Full models, agents, commands, paged history, config, shell, init, parts, MCP, worktrees and file links',
+    )
     await send('测试流式消息')
     await visible('收到：测试流式消息')
     await button('停止生成').waitFor({ state: 'hidden' })
@@ -131,6 +208,21 @@ async function run() {
     await page.getByLabel('自动批准的外部目录', exact).fill('/work/shared')
     await page.getByLabel('自动批准常用查询命令', exact).check()
     await button('保存规则').click()
+    const auto = page.waitForRequest(
+      (r) => r.url().includes('/permission/') && r.method() === 'POST',
+    )
+    await send('开发命令')
+    assert.deepEqual((await auto).postDataJSON(), { reply: 'once' })
+    await button('停止生成').waitFor({ state: 'hidden' })
+    await send('危险命令')
+    await button('拒绝').click()
+    await button('停止生成').waitFor({ state: 'hidden' })
+    await button('快速批准 · 开').click()
+    await page.getByLabel('始终审核的命令', exact).fill('npm test')
+    await button('保存规则').click()
+    await send('开发命令')
+    await button('拒绝').click()
+    await button('停止生成').waitFor({ state: 'hidden' })
     await send('请求外部目录')
     await visible('收到：once')
     await button('停止生成').waitFor({ state: 'hidden' })
@@ -149,7 +241,10 @@ async function run() {
     )
     await send('未匹配命令')
     await button('添加快速规则').click()
-    assert.equal(await page.getByLabel('自动批准的完整命令', exact).inputValue(), 'npm run example')
+    assert.equal(
+      await page.getByLabel('自动批准的完整命令', exact).inputValue(),
+      'example-tool check',
+    )
     await button('保存规则').click()
     await visible('收到：once')
     await button('停止生成').waitFor({ state: 'hidden' })
@@ -270,6 +365,7 @@ async function run() {
     await button('新建终端').click()
     const ws = await connection
     assert.ok(ws.url().includes('/api/pty/'))
+    assert.equal(new URL(ws.url()).searchParams.get('ticket'), 'test-ticket')
     await page.waitForFunction(() =>
       document.querySelector('.xterm-rows')?.textContent.includes('Fixture terminal'),
     )

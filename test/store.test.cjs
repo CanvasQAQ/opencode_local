@@ -25,7 +25,7 @@ test('restores a visible prefix, defaults to automatic startup and ignores remov
   })
   assert.equal(profile.startService, true)
   assert.equal(profile.auto, true)
-  assert.equal(profile.trustConfiguredModels, false)
+  assert.equal(profile.trustConfiguredModels, undefined)
   assert.deepEqual(connection, {
     host: 'demo',
     user: '',
@@ -106,7 +106,7 @@ test('migrates encrypted prefixes without retaining obsolete passwords or losing
   assert.equal(p.prefix, raw.prefix)
   assert.equal(p.auto, false)
   assert.equal(p.startService, false)
-  assert.equal(p.trustConfiguredModels, true)
+  assert.equal(p.trustConfiguredModels, undefined)
   assert.deepEqual(p.workspace, workspace)
   assert.equal(store.read().theme, 'dark')
   assert.doesNotMatch(

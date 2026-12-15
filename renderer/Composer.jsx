@@ -50,6 +50,8 @@ export default function Composer({
   const input = useRef(),
     picker = useRef(),
     [hits, setHits] = useState([]),
+    [fileLimit, extend] = useState(50),
+    [moreFiles, more] = useState(false),
     [cursor, setCursor] = useState(0),
     [dismissed, dismiss] = useState(false)
 
@@ -84,9 +86,7 @@ export default function Composer({
             ...d.skills
               .filter((s) => !d.commands.some((c) => c.name === s.name))
               .map((s) => ({ ...s, skill: true })),
-          ]
-            .filter((c) => c.name.toLowerCase().includes(slash[1].toLowerCase()))
-            .slice(0, 16)
+          ].filter((c) => c.name.toLowerCase().includes(slash[1].toLowerCase()))
         : []
   const mention = (path, selection) => {
     const cleanText = at ? text.slice(0, text.lastIndexOf('@')) : text
@@ -95,7 +95,9 @@ export default function Composer({
         text: cleanText + '\n' + path + '\n```\n' + selection + '\n```\n',
       })
     } else {
-      const url = toServerFileUrl((directory === '/' ? '' : directory) + '/' + path)
+      const url = toServerFileUrl(
+        path.startsWith('/') ? path : (directory === '/' ? '' : directory) + '/' + path,
+      )
       const file = {
         type: 'file',
         filename: path,
@@ -110,30 +112,39 @@ export default function Composer({
     input.current?.focus()
   }
   handle.current = { mention, focus: () => input.current?.focus() }
+  useEffect(() => extend(50), [text])
   useEffect(() => {
     let valid = true
     setHits([])
+    more(false)
     setCursor(0)
     if (at && online) {
       const timeout = setTimeout(async () => {
         try {
           const names = await api(
-            '/find/file?limit=50&query=' + encodeURIComponent(mentionServerQuery(at[1])),
+            '/find/file?limit=' +
+              fileLimit +
+              '&query=' +
+              encodeURIComponent(mentionServerQuery(at[1])),
           )
-          if (valid)
-            setHits(
-              rankFileMentionResults(
-                names.map((relativePath) => ({
-                  relativePath,
-                  name: leaf(relativePath),
-                })),
-                [],
-                at[1],
-                12,
-              ),
+          if (valid) {
+            const rows = rankFileMentionResults(
+              names.map((relativePath) => ({
+                relativePath,
+                name: leaf(relativePath),
+              })),
+              [],
+              at[1],
+              names.length,
             )
+            if (/^(?:\/|\.\.\/)/.test(at[1]) && !rows.some((r) => r.relativePath === at[1]))
+              rows.unshift({ relativePath: at[1] })
+            setHits(rows)
+            more(names.length === fileLimit)
+          }
         } catch {
-          if (valid) report('未能查找项目文件')
+          if (valid && /^(?:\/|\.\.\/)/.test(at[1])) setHits([{ relativePath: at[1] }])
+          else if (valid) report('未能查找项目文件')
         }
       }, 130)
       return () => {
@@ -141,7 +152,7 @@ export default function Composer({
         clearTimeout(timeout)
       }
     }
-  }, [text, api, online])
+  }, [text, api, online, fileLimit])
   useLayoutEffect(() => {
     const el = input.current
     el.style.height = 'auto'
@@ -177,8 +188,6 @@ export default function Composer({
   async function attach(list) {
     try {
       if (!list.length) return
-      if (list.reduce((n, f) => n + f.size, 0) > 12 * 1024 * 1024)
-        throw Error('一次最多添加 12 MB 的文件')
       const added = await Promise.all(list.map(readFile))
       set({ files: [...draft.files, ...added] })
     } catch (e) {
@@ -205,7 +214,7 @@ export default function Composer({
           />
         </div>
       ))}
-      {menu.length > 0 && (
+      {(menu.length > 0 || (at && moreFiles && !dismissed)) && (
         <div className="suggestions">
           {menu.map((row, i) => (
             <button
@@ -218,6 +227,11 @@ export default function Composer({
               <small>{row.description}</small>
             </button>
           ))}
+          {at && moreFiles && (
+            <button onMouseDown={(e) => e.preventDefault()} onClick={() => extend((n) => n * 2)}>
+              加载更多文件
+            </button>
+          )}
         </div>
       )}
       {files.length > 0 && (
@@ -236,6 +250,8 @@ export default function Composer({
       )}
       <textarea
         aria-label="消息"
+        spellCheck={false}
+        autoCorrect="off"
         ref={input}
         value={text}
         onChange={(e) => {
@@ -276,11 +292,9 @@ export default function Composer({
               原 Agent 不可用
             </option>
           )}
-          {d.agent
-            .filter((a) => a.mode !== 'subagent')
-            .map((a) => (
-              <option key={a.name}>{a.name}</option>
-            ))}
+          {d.agent.map((a) => (
+            <option key={a.name}>{a.name}</option>
+          ))}
         </select>
         <select
           aria-label="模型"
@@ -299,7 +313,7 @@ export default function Composer({
           )}
           {d.models.map((m) => (
             <option value={m.key} key={m.key}>
-              {getModelDisplayName(m)}
+              {getModelDisplayName(m)} · {m.providerID}
             </option>
           ))}
         </select>

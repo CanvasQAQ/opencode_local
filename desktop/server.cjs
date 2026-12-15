@@ -32,8 +32,11 @@ async function startServer(getGateway) {
       return res
         .writeHead(200, {
           'Content-Type':
-            (req.url === '/' ? 'text/html' : req.url === '/app.js' ? 'text/javascript' : 'text/css') +
-            '; charset=utf-8',
+            (req.url === '/'
+              ? 'text/html'
+              : req.url === '/app.js'
+                ? 'text/javascript'
+                : 'text/css') + '; charset=utf-8',
         })
         .end(body)
     if (!req.url.startsWith('/api/')) return res.writeHead(404).end()
@@ -48,13 +51,20 @@ async function startServer(getGateway) {
   })
   server.on('upgrade', (req, socket, head) => {
     const gateway = getGateway()
-    if (!gateway || !authorized(req) || req.headers.origin !== origin || !req.url.startsWith('/api/pty/'))
+    if (
+      !gateway ||
+      !authorized(req) ||
+      req.headers.origin !== origin ||
+      !req.url.startsWith('/api/')
+    )
       return socket.destroy()
     Promise.resolve()
       .then(() => gateway.upgrade(req, socket, head))
       .catch(() => socket.destroy())
   })
-  await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve))
+  await new Promise((resolve, reject) =>
+    server.once('error', reject).listen(0, '127.0.0.1', resolve),
+  )
   origin = 'http://127.0.0.1:' + server.address().port
   return {
     origin,

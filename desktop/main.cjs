@@ -63,7 +63,7 @@ async function open(recovery = false) {
     const target = await ssh.connect(connection)
     if (epoch !== current) return
     if (!recovery) store.remember(profile)
-    gateway = createGateway({ ...target, trustConfiguredModels: profile.trustConfiguredModels })
+    gateway = createGateway(target)
     attempts = 0
     notify('online', {
       version: target.version,
@@ -87,7 +87,7 @@ async function start() {
   const client = session.fromPartition('chamber-isolated', { cache: false })
   const allow = (url) =>
     url.startsWith(local.origin + '/') ||
-    url.startsWith(local.origin.replace('http:', 'ws:') + '/api/pty/')
+    url.startsWith(local.origin.replace('http:', 'ws:') + '/api/')
   client.webRequest.onBeforeRequest((req, done) => done({ cancel: !allow(req.url) }))
   client.webRequest.onBeforeSendHeaders((req, done) => {
     if (!allow(req.url) || req.webContentsId !== win?.webContents.id) return done({ cancel: true })
@@ -111,6 +111,7 @@ async function start() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      spellcheck: false,
       webSecurity: true,
       webviewTag: false,
       devTools: !app.isPackaged,

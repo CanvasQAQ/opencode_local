@@ -1,5 +1,7 @@
+import runner from './approval-runner.cjs'
 import { memo, useLayoutEffect, useRef, useState, useMemo } from 'react'
 import {
+  Ellipsis,
   GitFork,
   Clipboard,
   RotateCcw,
@@ -39,6 +41,22 @@ const Markdown = memo(function Markdown({ text }) {
       .querySelectorAll('img,video,iframe,audio,source,object,embed,link,form,style')
       .forEach((el) => el.remove())
     root.querySelectorAll('[href],[src],[srcset]').forEach((el) => {
+      const href = el.getAttribute('href')
+      if (
+        el.tagName === 'A' &&
+        href &&
+        !/^(?:#|\/\/|[a-z][\w+.-]*:)/i.test(href.replace(/^file:\/\/\//i, '/'))
+      ) {
+        try {
+          const [path, hash] = href.replace(/^file:\/\/\//i, '/').split('#')
+          const button = document.createElement('button')
+          button.className = 'file-link'
+          button.dataset.path = decodeURIComponent(path)
+          button.dataset.line = hash?.match(/^L?(\d+)/)?.[1] || ''
+          button.textContent = el.textContent
+          el.replaceWith(button)
+        } catch {}
+      }
       el.removeAttribute('href')
       el.removeAttribute('src')
       el.removeAttribute('srcset')
@@ -116,7 +134,7 @@ function Part({ part, user, navigate }) {
   }
   return null
 }
-export function Transcript({ d, session, action, edit, navigate }) {
+export function Transcript({ d, session, action, edit, navigate, manage, openFile }) {
   const id = session?.id
   const rows = messagesBefore(d.message[id] || [], session?.revert?.messageID)
   const ref = useRef(),
@@ -134,6 +152,10 @@ export function Transcript({ d, session, action, edit, navigate }) {
   return (
     <div
       className="transcript"
+      onClick={(e) => {
+        const file = e.target.closest('button.file-link')?.dataset
+        if (file?.path) openFile({ path: file.path, line: Number(file.line) })
+      }}
       ref={ref}
       onScroll={(e) => {
         const el = e.currentTarget
@@ -179,6 +201,11 @@ export function Transcript({ d, session, action, edit, navigate }) {
                     : ''}
                 </time>
                 <div className="row messageActions">
+                  <Icon
+                    title="管理消息"
+                    icon={Ellipsis}
+                    onClick={() => manage({ action: '修改消息片段', messageID: m.id, parts })}
+                  />
                   {text && (
                     <Icon
                       title="复制消息"
@@ -225,25 +252,32 @@ export function Transcript({ d, session, action, edit, navigate }) {
     </div>
   )
 }
-export function Approval({ item, api, report, reconcile, onRule }) {
-  const [busy, setBusy] = useState(false),
+export function Approval({ item, api, report, reconcile, onRule, directory, attempts }) {
+  const [sending, setBusy] = useState(false),
     [answers, setAnswers] = useState({}),
     [other, setOther] = useState({})
   const ask = !!item.questions
+  const key = runner.keyOf(directory, item)
+  const lock = attempts.get(key)
+  const busy = sending || (!ask && (lock?.posting || lock?.done))
   const command = item.metadata?.command
   const submit = async (mode) => {
+    if (!ask && !runner.claimManual(attempts, key)) return
     setBusy(true)
     try {
       const values = ask
         ? item.questions.map((q, i) => (other[i]?.trim() ? [other[i].trim()] : answers[i] || []))
         : null
-      await post(
+      const result = await post(
         api,
         ask ? '/question/' + item.id + '/' + mode : '/permission/' + item.id + '/reply',
         ask ? (mode === 'reply' ? { answers: values } : {}) : { reply: mode },
       )
+      if (result === false) throw Error('服务端未接受回复')
+      if (!ask) attempts.set(key, { done: true })
       await reconcile()
     } catch (e) {
+      if (!ask) attempts.set(key, { failed: true })
       report(e.message)
     } finally {
       setBusy(false)

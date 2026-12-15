@@ -12,6 +12,7 @@ const providers = {
       id: 'demo',
       name: '示例服务',
       models: {
+        extra: { id: 'extra', name: 'Extra', variants: { custom: {} } },
         code: {
           ...model,
           id: 'code',
@@ -165,7 +166,17 @@ async function startFixture() {
     add(s, 'user', text, body.messageID)
     state(s, 'busy')
     const { directory, id: sessionID } = s.info
-    if (['请求审批', '长权限请求', '请求外部目录', '查询命令', '未匹配命令'].includes(text)) {
+    if (
+      [
+        '请求审批',
+        '长权限请求',
+        '请求外部目录',
+        '查询命令',
+        '未匹配命令',
+        '危险命令',
+        '开发命令',
+      ].includes(text)
+    ) {
       const ask = {
         id: id('per'),
         sessionID,
@@ -185,10 +196,15 @@ async function startFixture() {
         ask.patterns = ['git status --short']
         ask.metadata.command = 'git status --short'
       }
+      if (text === '危险命令' || text === '开发命令') {
+        ask.permission = 'bash'
+        ask.metadata.command = text === '危险命令' ? 'git reset --hard' : 'npm test'
+        ask.patterns = [ask.metadata.command]
+      }
       if (text === '未匹配命令') {
         ask.permission = 'bash'
-        ask.patterns = ['npm run example']
-        ask.metadata.command = 'npm run example'
+        ask.patterns = ['example-tool check']
+        ask.metadata.command = 'example-tool check'
       }
       db.permission.push(ask)
       emit(directory, 'permission.asked', ask)
@@ -268,23 +284,26 @@ async function startFixture() {
             sandboxes: [],
           })),
         )
+      case '/provider':
+        return send({ all: providers.providers, connected: ['demo'], default: providers.default })
       case '/config':
+        if (method === 'PATCH') return send(body)
         return send({ default_agent: 'build', model: 'demo/code' })
       case '/agent':
         return send([
           { name: 'build', mode: 'primary' },
           { name: 'plan', mode: 'primary' },
+          { name: 'helper', mode: 'subagent', hidden: true },
         ])
       case '/config/providers':
         return send(providers)
       case '/command':
         return send([
           {
-            name: 'review',
-            description: '检查变更',
-            template: 'demo',
-            hints: [],
+            name: 'update',
+            description: 'demo',
           },
+          { name: 'review', description: '检查变更', template: 'demo', hints: [] },
         ])
       case '/skill':
         return send([{ name: 'lint', description: '检查格式' }])
@@ -299,6 +318,14 @@ async function startFixture() {
         ])
       case '/formatter':
         return send([{ name: 'Prettier', extensions: ['js'], enabled: true }])
+      case '/experimental/worktree/reset':
+      case '/experimental/worktree':
+        return send(method === 'GET' ? ['/work/tree'] : body)
+      case '/mcp/test/disconnect':
+      case '/mcp/test/connect':
+      case '/vcs/apply':
+      case '/project/git/init':
+        return send(true)
       case '/mcp':
         return send({ test: { status: 'connected' } })
       case '/permission':
@@ -376,6 +403,7 @@ async function startFixture() {
       }
     }
     if (resource === 'pty') {
+      if (action === 'connect-token') return send({ ticket: 'test-ticket', expires_in: 60 })
       if (method === 'DELETE') return send(db.ptys.delete(key))
       return send(db.ptys.get(key) || {})
     }
@@ -397,8 +425,27 @@ async function startFixture() {
     const s = db.sessions.get(key)
     if (resource !== 'session' || !s) return send({}, 404)
     switch (action) {
-      case 'message':
+      case 'shell':
+      case 'init':
+        return send(body)
+      case 'message': {
+        const [, , , , messageID, , partID] = path.split('/')
+        if (messageID) {
+          const row = s.history.find((r) => r.info.id === messageID)
+          if (!row) return send({}, 404)
+          if (partID && method === 'PATCH')
+            row.parts = row.parts.map((p) => (p.id === partID ? body : p))
+          if (partID && method === 'DELETE') row.parts = row.parts.filter((p) => p.id !== partID)
+          if (!partID && method === 'DELETE') s.history = s.history.filter((r) => r !== row)
+          return send(true)
+        }
+        if (query.has('limit') && s.history.length > 1) {
+          if (query.has('before')) return send(s.history.slice(0, -1))
+          res.setHeader('x-next-cursor', 'previous')
+          return send(s.history.slice(-1))
+        }
         return send(s.history)
+      }
       case 'children':
         return send(
           [...db.sessions.values()].filter((c) => c.info.parentID === key).map((c) => c.info),

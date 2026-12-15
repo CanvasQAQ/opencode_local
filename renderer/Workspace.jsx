@@ -1,3 +1,4 @@
+import ServerActions from './ServerActions'
 import { useEffect, useState, useRef } from 'react'
 import {
   FolderPlus,
@@ -57,8 +58,7 @@ function ProjectPicker({ add, close, initialDirectory }) {
   async function browse(value, open = false, updatePath = true) {
     const key = ++rev.current
     const dir = clean(value)
-    if (!value.startsWith('/') || dir.split('/').some((x) => x === '..' || x === '.'))
-      return setError('请输入 Linux 绝对路径')
+    if (!value.startsWith('/')) return setError('请输入 Linux 绝对路径')
     setLoading(true)
     setError('')
     setFolders([])
@@ -87,9 +87,7 @@ function ProjectPicker({ add, close, initialDirectory }) {
   }
   useEffect(() => {
     remote()('/project')
-      .then((rows) =>
-        setProjects([...new Set(rows.map((x) => x.worktree).filter((p) => p && p !== '/'))]),
-      )
+      .then((rows) => setProjects([...new Set(rows.map((x) => x.worktree).filter(Boolean))]))
       .catch(() => {})
     remote()('/path')
       .then((info) => {
@@ -403,8 +401,31 @@ function Project({
   approval,
   openQuickSettings,
 }) {
-  const { api, d, refresh, reconcile, update } = useDirectory(directory, id, online, report)
-  useQuickApproval({ api, d, online, directory, ...approval, reconcile })
+  const { api, d, refresh, reconcile, update, reloadConfig } = useDirectory(
+    directory,
+    id,
+    online,
+    report,
+  )
+  useQuickApproval({ api, d, online, directory, ...approval, reconcile, update })
+  const [operation, manage] = useState(null)
+  const [linkedFile, link] = useState(null)
+  const [panelVersion, bumpPanel] = useState(0)
+  function changed(action, response) {
+    if (!alive.current) return
+    if (action === '创建会话' && response?.id) {
+      if (!d.session.some((s) => s.id === response.id)) d.session.push(response)
+      go(response.id)
+      manage(null)
+    }
+    if (action === '新建终端') {
+      setTab('terminal')
+      manage(null)
+    }
+    bumpPanel((n) => n + 1)
+    reloadConfig()
+    reconcile()
+  }
   const [tab, setTab] = useState(''),
     [query, filter] = useState(''),
     [archive, archived] = useState(false),
@@ -557,11 +578,13 @@ function Project({
     }
     const cmd = job.text.match(/^\/([^\s]+)(?:\s+([\s\S]*))?$/)
     if (queued) draft.paused = true
-    if (cmd && !d.commands.some((c) => c.name === cmd[1])) return report('服务端未提供此命令')
     const model = d.models.find((m) => m.key === job.model)
-    if (job.model && !model) return report('已选模型不可用，请重新选择')
-    if (job.agent && !d.agent.some((a) => a.name === job.agent))
-      return report('已选 Agent 不可用，请重新选择')
+    const split = job.model?.indexOf('/')
+    const ref = model
+      ? { modelID: model.id, providerID: model.providerID }
+      : split > 0
+        ? { providerID: job.model.slice(0, split), modelID: job.model.slice(split + 1) }
+        : undefined
     if (queued) draft.queue.shift()
     setSending(true)
     report('')
@@ -583,7 +606,7 @@ function Project({
         agent: job.agent || undefined,
         variant: job.variant || undefined,
       }
-      if (model) body.model = cmd ? model.key : { modelID: model.id, providerID: model.providerID }
+      if (job.model) body.model = cmd ? job.model : ref
       if (cmd)
         Object.assign(body, {
           command: cmd[1],
@@ -648,7 +671,7 @@ function Project({
   ])
   function edit(text, parts, retry) {
     const files = parts
-      .filter((p) => p.type === 'file' && /^(data:|file:\/\/\/)/.test(p.url))
+      .filter((p) => p.type === 'file')
       .map(({ url, mime, filename }) => ({
         type: 'file',
         url,
@@ -805,7 +828,15 @@ function Project({
           >
             快速批准{approval.rules.enabled ? ' · 开' : ''}
           </button>
-          <Icon icon={RotateCw} title="刷新" onClick={() => reconcile()} />
+          <Icon icon={Server} title="服务端操作" disabled={!online} onClick={() => manage({})} />
+          <Icon
+            icon={RotateCw}
+            title="刷新"
+            onClick={() => {
+              reloadConfig()
+              reconcile()
+            }}
+          />
           {[
             [FolderTree, '文件', 'files'],
             [FileDiff, '变更', 'changes'],
@@ -817,11 +848,26 @@ function Project({
               title={title}
               icon={Glyph}
               active={tab === name}
-              onClick={() => setTab(tab === name ? '' : name)}
+              onClick={() => {
+                if (tab === name) link(null)
+                setTab(tab === name ? '' : name)
+              }}
             />
           ))}
         </div>
-        <Transcript {...{ d, session: current, action, edit, navigate }} />
+        <Transcript
+          {...{ d, session: current, action, edit, navigate, manage }}
+          openFile={(file) => {
+            link(file)
+            setTab('files')
+          }}
+        />
+        {operation && online && (
+          <ServerActions
+            {...{ seed: operation, api, d, draft, directory, sessionID: id, changed }}
+            close={() => manage(null)}
+          />
+        )}
         <footer className="page">
           {!!children.length && (
             <div className="chips">
@@ -852,7 +898,7 @@ function Project({
           {requests.slice(0, 1).map((item) => (
             <Approval
               key={item.id}
-              {...{ item, api, report, reconcile }}
+              {...{ item, api, report, reconcile, directory, attempts: approval.attempts }}
               onRule={() => openQuickSettings(item)}
             />
           ))}
@@ -894,9 +940,12 @@ function Project({
       </main>
       {tab && (
         <Inspector
-          {...{ api, directory, sessionID: id, tab, online }}
+          {...{ api, directory, sessionID: id, tab, online, linkedFile, manage, panelVersion }}
           onTab={setTab}
-          onClose={() => setTab('')}
+          onClose={() => {
+            setTab('')
+            link(null)
+          }}
           revision={d.revision}
           onMention={(...args) => composer.current.mention(...args)}
         />
