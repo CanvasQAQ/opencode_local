@@ -7,7 +7,11 @@ const permission = (permission, patterns, command) => ({
   metadata: { command },
 })
 test('quick approval is opt-in, directory scoped and requires all requested patterns to match', () => {
-  const rules = normalizeRules({ enabled: true, directories: ['/work/shared'] })
+  const rules = normalizeRules({
+    enabled: true,
+    allExternalDirectories: false,
+    directories: ['/work/shared'],
+  })
   assert.equal(
     matchApproval(permission('external_directory', ['/work/shared/src/**']), normalizeRules()),
     null,
@@ -68,7 +72,11 @@ test('custom commands match the entire command and validate stored settings', ()
 })
 
 test('development defaults and opt out, scoped external paths', () => {
-  const rules = normalizeRules({ enabled: true, directories: ['/shared', '/more'] })
+  const rules = normalizeRules({
+    enabled: true,
+    allExternalDirectories: false,
+    directories: ['/shared', '/more'],
+  })
   for (const command of [
     'rg "foo bar" src',
     'cat README.md',
@@ -134,4 +142,25 @@ test('manual review wins over exact matches, prefixes and development defaults',
   assert.ok(
     matchApproval(permission('bash', [], 'custom ok'), { ...rules, commands: ['custom *'] }),
   )
+})
+
+test('all external directory prompts default to once without widening separate command or file rules', () => {
+  for (const directories of [[], ['/previous']]) {
+    const rules = normalizeRules({ enabled: true, directories, development: false })
+    assert.equal(rules.allExternalDirectories, true)
+    for (const patterns of [
+      undefined,
+      [],
+      ['*'],
+      ['/other/**', '../another'],
+      ['/path with spaces/*'],
+    ]) {
+      const request = permission('external_directory', patterns)
+      assert.equal(matchApproval(request, rules).kind, 'directory')
+      assert.equal(matchApproval(request, { ...rules, enabled: false }), null)
+      assert.equal(matchApproval({ ...request, questions: [] }, rules), null)
+    }
+    assert.equal(matchApproval(permission('bash', [], 'git reset --hard'), rules), null)
+    assert.equal(matchApproval(permission('write', ['/other/a']), rules), null)
+  }
 })

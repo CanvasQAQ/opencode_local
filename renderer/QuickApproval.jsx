@@ -76,7 +76,7 @@ export default function QuickApproval({ rules, seed, save, close, records }) {
     directories: [
       ...new Set([
         ...(rules.directories || []),
-        ...(seed?.permission === 'external_directory'
+        ...(seed?.permission === 'external_directory' && !rules.allExternalDirectories
           ? (seed.patterns || []).map(directoryRoot).filter(Boolean)
           : []),
       ]),
@@ -152,16 +152,26 @@ export default function QuickApproval({ rules, seed, save, close, records }) {
               查看、搜索、创建和编辑文件，Git
               查询，构建、测试与包管理。脚本和别名可能间接执行危险操作。
             </small>
-            <label>
-              自动批准的外部目录
-              <textarea
-                aria-label="自动批准的外部目录"
-                rows={3}
-                placeholder="每行一个绝对路径，包含其子目录"
-                value={form.directories}
-                onChange={(e) => field('directories', e.target.value)}
+            <label className="choice">
+              <input
+                type="checkbox"
+                checked={form.allExternalDirectories}
+                onChange={(e) => field('allExternalDirectories', e.target.checked)}
               />
+              自动批准所有外部目录
             </label>
+            {!form.allExternalDirectories && (
+              <label>
+                自动批准的外部目录
+                <textarea
+                  aria-label="自动批准的外部目录"
+                  rows={3}
+                  placeholder="每行一个绝对路径，包含其子目录"
+                  value={form.directories}
+                  onChange={(e) => field('directories', e.target.value)}
+                />
+              </label>
+            )}
             <label className="choice">
               <input
                 type="checkbox"

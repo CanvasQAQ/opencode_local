@@ -25,6 +25,7 @@ function normalizeRules(value = {}) {
   return {
     enabled: value.enabled === true,
     development: value.development !== false,
+    allExternalDirectories: value.allExternalDirectories !== false,
     reviewCommands: lines(value.reviewCommands || []),
     readOnlyCommands: value.readOnlyCommands === true,
     directories: directories.map(directoryRoot),
@@ -125,6 +126,8 @@ function within(root, path) {
 function matchApproval(item, rules, directory) {
   if (!rules?.enabled || item.questions) return null
   const patterns = Array.isArray(item.patterns) ? item.patterns : []
+  if (item.permission === 'external_directory' && rules.allExternalDirectories !== false)
+    return { kind: 'directory', label: patterns.join(', ') || '全部外部目录' }
   const shell = ['bash', 'shell'].includes(item.permission)
   const raw =
     item.metadata?.command ??
