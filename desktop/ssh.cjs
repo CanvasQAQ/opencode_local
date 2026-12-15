@@ -1,7 +1,6 @@
 'use strict'
 
 const { spawn } = require('node:child_process')
-const { randomBytes } = require('node:crypto')
 const { EventEmitter } = require('node:events')
 const http = require('node:http')
 const net = require('node:net')
@@ -20,6 +19,8 @@ const SSH_OPTIONS = [
   '-a',
   ...[
     'BatchMode=yes',
+    'IgnoreUnknown=StdinNull',
+    'StdinNull=no',
     'StrictHostKeyChecking=yes',
     'UpdateHostKeys=no',
     'ControlMaster=no',
@@ -55,22 +56,13 @@ function port(value) {
 
 function profileOf(input) {
   if (!input || typeof input.host !== 'string') throw fail('请输入 SSH 主机。')
-  const { user = '', password = '', username = '', prefix = '' } = input
+  const { user = '', prefix = '' } = input
   const host = input.host.trim()
   if (!/^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,252}$/.test(host) && !net.isIPv6(host))
     throw fail('请输入有效的 SSH 主机名、地址或别名。')
   if (typeof user !== 'string' || (user && !/^[\p{L}\p{N}_][\p{L}\p{N}_.@-]{0,127}$/u.test(user)))
     throw fail('SSH 用户名格式无效。')
-  if (
-    typeof username !== 'string' ||
-    /[:\x00-\x1f\x7f]/.test(username) ||
-    username.length > 128 ||
-    typeof password !== 'string' ||
-    /[\x00\r\n]/.test(password) ||
-    password.length > 2048
-  )
-    throw fail('服务认证信息格式无效。')
-  const startService = input.startService === true
+  const startService = input.startService !== false
   if (
     startService &&
     prefix &&
@@ -84,19 +76,10 @@ function profileOf(input) {
   return {
     host,
     user,
-    username: username || 'opencode',
-    password,
     port: port(input.port ?? 4096),
-    sshPort: input.sshPort == null || input.sshPort === '' ? null : port(input.sshPort),
     startService,
     prefix: startService ? prefix : '',
   }
-}
-
-function auth(username, password) {
-  return password
-    ? { Authorization: 'Basic ' + Buffer.from(username + ':' + password).toString('base64') }
-    : {}
 }
 
 async function freePort() {
@@ -129,7 +112,7 @@ function probe(origin, headers, signal) {
         if (response.statusCode !== 200) {
           reject(
             [401, 403].includes(response.statusCode)
-              ? fail('服务认证失败，请检查 OpenCode 用户名和密码。')
+              ? fail('服务启用了访问认证，当前连接方式不支持该服务。')
               : fail('指定端口未返回有效的 OpenCode 健康状态。'),
           )
           response.destroy()
@@ -165,18 +148,22 @@ function probe(origin, headers, signal) {
   })
 }
 
-// The command sent to the SSH client contains no profile values. Read literal
-// lines from stdin; never evaluate user data as shell code. A dedicated SSH
-// session owns only the newly launched process. EOF closes it on disconnect.
-// Wait for the child as well, so a failing wrapper is noticed immediately.
-const START = `sh -c '
+// Keep the remote command short for Windows OpenSSH. The validated assignments
+// and constant script travel through stdin, which stays open for the ownership guard.
+const START = `{
 set -eu
-IFS= read -r launcher
-IFS= read -r port
-IFS= read -r OPENCODE_SERVER_USERNAME
-IFS= read -r OPENCODE_SERVER_PASSWORD
-export OPENCODE_SERVER_USERNAME OPENCODE_SERVER_PASSWORD
-bin=$(command -v "$launcher") || exit 101
+login_shell=\${SHELL:-/bin/sh}
+case "$login_shell" in
+  /*)
+    if [ -x "$login_shell" ]; then
+      if login_output=$("$login_shell" -lc 'printf "%s\\n" "$PATH"' </dev/null 2>/dev/null); then
+        login_path=$(printf '%s\\n' "$login_output" | tail -n 1)
+        if [ -n "$login_path" ]; then PATH=$login_path; export PATH; fi
+      fi
+    fi
+    ;;
+esac
+bin=$(command -v "$launcher" 2>/dev/null) || exit 101
 case "$bin" in /*) test -x "$bin" || exit 101 ;; *) exit 101 ;; esac
 group=no
 if command -v setsid >/dev/null 2>&1; then
@@ -199,9 +186,11 @@ exec 3<&0
 guard=$!
 trap "kill -TERM $guard 2>/dev/null || :" EXIT
 trap "stop_service; exit 0" HUP INT TERM
-wait "$pid" || :
-exit 102
-'`
+status=0
+wait "$pid" || status=$?
+exit "$status"
+}
+`
 
 function classifySSH(line) {
   if (/host key verification failed|host identification has changed/i.test(line))
@@ -210,20 +199,20 @@ function classifySSH(line) {
     return fail('SSH 认证失败，请检查用户名、密钥和 SSH agent。')
   if (/administratively prohibited|port forwarding failed/i.test(line))
     return fail('SSH 端口转发被拒绝，请检查该主机的转发设置。')
-  if (/could not resolve hostname/i.test(line)) return fail('无法解析 SSH 主机，请检查主机名或 SSH 别名。')
+  if (/could not resolve hostname/i.test(line))
+    return fail('无法解析 SSH 主机，请检查主机名或 SSH 别名。')
   return null
 }
 
 function ssh(session, flags, command, { onOutput, onDiagnostic } = {}) {
-  const { host, user, sshPort } = session.profile
+  const { host, user } = session.profile
   session.signal.throwIfAborted()
   const args = [...SSH_OPTIONS, ...flags]
-  if (sshPort) args.push('-p', String(sshPort))
   if (user) args.push('-l', user)
   args.push('--', host)
   if (command) args.push(command)
   const child = session.spawn(SSH, args, {
-    stdio: [command ? 'pipe' : 'ignore', onOutput ? 'pipe' : 'ignore', 'pipe'],
+    stdio: ['pipe', onOutput ? 'pipe' : 'ignore', 'pipe'],
     shell: false,
     windowsHide: true,
     env: { ...process.env, LC_ALL: 'C' },
@@ -254,7 +243,8 @@ function ssh(session, flags, command, { onOutput, onDiagnostic } = {}) {
     })
   }
   child.once('error', (error) => {
-    diagnostic = error.code === 'ENOENT' ? fail('未找到系统 OpenSSH 客户端。') : fail('无法启动系统 SSH。')
+    diagnostic =
+      error.code === 'ENOENT' ? fail('未找到系统 OpenSSH 客户端。') : fail('无法启动系统 SSH。')
   })
   const closed = new Promise((resolve) =>
     child.once('close', (code) => {
@@ -315,7 +305,8 @@ async function tunnel(session, local) {
         // listener creation and entry into the client loop both follow it.
         if (line.includes('Local forwarding listening on ' + LOOPBACK + ' port ' + local + '.'))
           binding = true
-        if (binding && /channel \d+: new port-listener|Entering interactive session\./.test(line)) listening()
+        if (binding && /channel \d+: new port-listener|Entering interactive session\./.test(line))
+          listening()
         if (/open failed: connect failed: connection refused/i.test(line)) session.refusals++
         if (/open failed: administratively prohibited/i.test(line)) session.fail(classifySSH(line))
       },
@@ -330,9 +321,9 @@ async function tunnel(session, local) {
 async function open(session) {
   const local = await session.freePort()
   await tunnel(session, local)
-  const { username, password, prefix, startService, port } = session.profile
+  const { prefix, startService, port } = session.profile
   const origin = 'http://' + LOOPBACK + ':' + local
-  let headers = auth(username, password)
+  const headers = {}
   const check = () => probe(origin, headers, session.signal)
   let version = await check()
   if (!version && startService) {
@@ -346,11 +337,13 @@ async function open(session) {
       await pause(150, null, { signal: session.signal })
       if (session.refusals === count) throw unavailable()
       if (!prefix) throw missingLauncher()
-      const secret = password || randomBytes(32).toString('base64url')
-      headers = auth(username, secret)
-      const launcher = ssh(session, ['-o', 'ClearAllForwardings=yes'], START)
-      launcher.closed.then(({ diagnostic }) => session.fail(diagnostic || missingLauncher()))
-      launcher.child.stdin.write([prefix, port, username, secret, ''].join('\n'))
+      const launcher = ssh(session, ['-o', 'ClearAllForwardings=yes'], 'sh -s')
+      session.launcher = launcher.child
+      launcher.closed.then(({ code, diagnostic }) => {
+        if (diagnostic || (code !== 0 && code !== 102))
+          session.fail(diagnostic || missingLauncher())
+      })
+      launcher.child.stdin.write("launcher='" + prefix + "'\nport=" + port + '\n' + START)
       const deadline = Date.now() + 35000
       while (!version && Date.now() < deadline) {
         await pause(400, null, { signal: session.signal })
@@ -393,9 +386,8 @@ function dispose(session) {
             clearTimeout(kill)
             resolve()
           })
-          if (child.stdin)
-            child.stdin.end() // let the remote ownership guard run
-          else child.kill()
+          child.stdin?.end()
+          if (child !== session.launcher) child.kill()
         }),
     ),
   )

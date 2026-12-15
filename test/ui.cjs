@@ -12,10 +12,15 @@ const profile = {
   id: 'mock',
   auto: true,
   host: 'test.example',
-  username: 'opencode',
+  prefix: 'fixture-prefix',
+  startService: true,
   user: '',
   port: 4096,
-  workspace: { projects: ['/work/demo'], directory: '/work/demo', sessionID: 'ses_demo' },
+  workspace: {
+    projects: ['/work/demo-link'],
+    directory: '/work/demo-link',
+    sessionID: 'ses_demo',
+  },
 }
 
 async function run() {
@@ -37,7 +42,11 @@ async function run() {
     await once(decoy, 'listening')
     const env = { ...process.env, CHAMBER_TEST_DATA: data }
     delete env.ELECTRON_RUN_AS_NODE
-    app = await _electron.launch({ args: [path.join(__dirname, 'fake-main.cjs')], env, timeout: 20000 })
+    app = await _electron.launch({
+      args: [path.join(__dirname, 'fake-main.cjs')],
+      env,
+      timeout: 20000,
+    })
     page = await app.firstWindow({ timeout: 15000 })
     page.setDefaultTimeout(9000)
     const errors = []
@@ -53,12 +62,19 @@ async function run() {
     await visible('已有回复')
     await input.waitFor()
     await page.screenshot({ path: path.join(output, 'workspace.png') })
-    console.log('✓ Restored workspace and message history')
+    await page.waitForFunction(
+      () =>
+        document.querySelector('select[aria-label="Agent"]')?.value === 'build' &&
+        document.querySelector('select[aria-label="模型"]')?.value === 'demo/code',
+    )
+    console.log('✓ Restored workspace and selected named Agent and model defaults')
     // Only use local fixtures. A second, untrusted loopback origin must never
     // receive a request, even with CORS checks disabled for this fetch.
     const denied = await page.evaluate(async (port) => {
       try {
-        await fetch('http://127.0.0.1:' + port + '/untrusted', { mode: 'no-cors' })
+        await fetch('http://127.0.0.1:' + port + '/untrusted', {
+          mode: 'no-cors',
+        })
         return false
       } catch {
         return true
@@ -101,7 +117,9 @@ async function run() {
     await button('关闭面板').click()
     await page.getByLabel('模型', exact).selectOption('demo/code')
     await page.getByLabel('推理强度', exact).selectOption('high')
-    const sent = page.waitForRequest((r) => r.url().includes('/prompt_async') && r.method() === 'POST')
+    const sent = page.waitForRequest(
+      (r) => r.url().includes('/prompt_async') && r.method() === 'POST',
+    )
     await send('检查引用')
     const payload = (await sent).postDataJSON()
     assert.deepEqual(payload.model, { providerID: 'demo', modelID: 'code' })
@@ -115,6 +133,20 @@ async function run() {
     await page.getByLabel('会话名称', exact).fill('更名测试')
     await button('保存').click()
     await button('更名测试').waitFor()
+    await button('添加项目').click()
+    await page.getByLabel('项目路径', exact).fill('/work/demo-link')
+    await button('打开此目录').click()
+    await page.getByRole('dialog', { name: '添加项目' }).waitFor({ state: 'hidden' })
+    await button('更名测试').click()
+    await visible('已有回复')
+    assert.equal(await page.getByText('服务器返回了不同的目录，请检查项目路径', exact).count(), 0)
+    await page.waitForFunction(async () => {
+      const p = (await window.desktop.read()).profiles[0]
+      return (
+        p.workspace.directory === '/work/demo' && !p.workspace.projects.includes('/work/demo-link')
+      )
+    })
+    await button('更名测试').click()
     await button('添加项目').click()
     await page.getByLabel('项目路径', exact).fill('/work/other')
     await button('打开此目录').click()
@@ -168,7 +200,9 @@ async function run() {
     await button('停止生成').waitFor({ state: 'hidden' })
     assert.equal(hits, 0)
     assert.equal(await page.locator('.markdown img').count(), 0)
-    console.log('✓ Sent a configured slash command and queued prompt, blocked remote Markdown images')
+    console.log(
+      '✓ Sent a configured slash command and queued prompt, blocked remote Markdown images',
+    )
     await button('终端').click()
     const connection = page.waitForEvent('websocket')
     await button('新建终端').click()
@@ -183,9 +217,19 @@ async function run() {
     console.log('✓ Opened and closed the fixture terminal through the authenticated WebSocket')
     await button('断开连接').click()
     await button('高级设置').click()
-    await page.getByLabel('服务未运行时自动启动').check()
-    await page.getByLabel('启动前缀').fill('fixture-prefix')
-    await page.screenshot({ path: path.join(output, 'connection.png'), scale: 'css' })
+    assert.equal(await page.getByLabel('启动前缀', exact).inputValue(), 'fixture-prefix')
+    assert.equal(await page.getByLabel('启动前缀', exact).evaluate((el) => el.type), 'text')
+    assert.equal(await page.getByLabel('服务未运行时自动启动').isChecked(), true)
+    for (const label of ['服务用户名', '服务密码', 'SSH 端口'])
+      assert.equal(await page.getByLabel(label, exact).count(), 0)
+    await button('新建连接').click()
+    await button('高级设置').click()
+    assert.equal(await page.getByLabel('服务未运行时自动启动').isChecked(), true)
+    assert.equal(await page.getByLabel('启动应用时自动连接').isChecked(), true)
+    await page.screenshot({
+      path: path.join(output, 'connection.png'),
+      scale: 'css',
+    })
     assert.deepEqual(errors, [])
   } catch (error) {
     console.error(error)

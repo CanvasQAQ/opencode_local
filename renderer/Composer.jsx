@@ -6,7 +6,7 @@ import { mentionServerQuery, rankFileMentionResults } from '@/components/chat/fi
 import { toServerFileUrl } from '@/components/chat/composer/attachments/filePaths'
 import { buildUserMessageHistorySnapshot } from '@/sync/user-message-history'
 import { Icon } from './Messages'
-import { leaf } from './sync'
+import { defaultsFor, leaf } from './sync'
 
 const readFile = (f) =>
   new Promise((resolve, reject) => {
@@ -22,7 +22,14 @@ const readFile = (f) =>
     reader.readAsDataURL(f)
   })
 export function draftOf(drafts, key) {
-  return (drafts[key] ??= { text: '', files: [], agent: '', model: '', variant: '', queue: [] })
+  return (drafts[key] ??= {
+    text: '',
+    files: [],
+    agent: '',
+    model: '',
+    variant: '',
+    queue: [],
+  })
 }
 export default function Composer({
   api,
@@ -47,6 +54,18 @@ export default function Composer({
     [dismissed, dismiss] = useState(false)
 
   const { text, files, model, variant, agent, queue } = draft
+  useEffect(() => {
+    if (!d.configReady || (sessionID && !d.loaded[sessionID])) return
+    const defaults = defaultsFor(d, sessionID, draft.agent)
+    let changed = false
+    for (const key of ['agent', 'model']) {
+      if (!draft[key] && defaults[key]) {
+        draft[key] = defaults[key]
+        changed = true
+      }
+    }
+    if (changed) update()
+  }, [d.configReady, d.loaded[sessionID], d.agent, d.models, d.defaults, sessionID, draft])
   const selected = d.models.find((m) => m.key === model)
   const variants = modelVariantNames(selected)
   const set = (delta) => {
@@ -72,7 +91,9 @@ export default function Composer({
   const mention = (path, selection) => {
     const cleanText = at ? text.slice(0, text.lastIndexOf('@')) : text
     if (selection) {
-      set({ text: cleanText + '\n' + path + '\n```\n' + selection + '\n```\n' })
+      set({
+        text: cleanText + '\n' + path + '\n```\n' + selection + '\n```\n',
+      })
     } else {
       const url = toServerFileUrl((directory === '/' ? '' : directory) + '/' + path)
       const file = {
@@ -81,7 +102,10 @@ export default function Composer({
         mime: path.endsWith('/') ? 'application/x-directory' : 'text/plain',
         url,
       }
-      set({ files: files.some((f) => f.url === url) ? files : [...files, file], text: cleanText })
+      set({
+        files: files.some((f) => f.url === url) ? files : [...files, file],
+        text: cleanText,
+      })
     }
     input.current?.focus()
   }
@@ -99,7 +123,10 @@ export default function Composer({
           if (valid)
             setHits(
               rankFileMentionResults(
-                names.map((relativePath) => ({ relativePath, name: leaf(relativePath) })),
+                names.map((relativePath) => ({
+                  relativePath,
+                  name: leaf(relativePath),
+                })),
                 [],
                 at[1],
                 12,
@@ -150,7 +177,8 @@ export default function Composer({
   async function attach(list) {
     try {
       if (!list.length) return
-      if (list.reduce((n, f) => n + f.size, 0) > 12 * 1024 * 1024) throw Error('一次最多添加 12 MB 的文件')
+      if (list.reduce((n, f) => n + f.size, 0) > 12 * 1024 * 1024)
+        throw Error('一次最多添加 12 MB 的文件')
       const added = await Promise.all(list.map(readFile))
       set({ files: [...draft.files, ...added] })
     } catch (e) {
@@ -170,7 +198,11 @@ export default function Composer({
         <div className="row waiting" key={i}>
           <Clock3 size={13} />
           <span>{item.text || '附件'}</span>
-          <Icon title="移出队列" icon={X} onClick={() => set({ queue: queue.filter((x) => x !== item) })} />
+          <Icon
+            title="移出队列"
+            icon={X}
+            onClick={() => set({ queue: queue.filter((x) => x !== item) })}
+          />
         </div>
       ))}
       {menu.length > 0 && (
@@ -234,7 +266,11 @@ export default function Composer({
         />
         <Icon title="添加附件" icon={Paperclip} onClick={() => picker.current.click()} />
         <select aria-label="Agent" value={agent} onChange={(e) => set({ agent: e.target.value })}>
-          <option value="">默认 Agent</option>
+          {!agent && (
+            <option value="" disabled>
+              {d.configReady ? '选择 Agent' : '加载 Agent…'}
+            </option>
+          )}
           {agent && !d.agent.some((a) => a.name === agent) && (
             <option value={agent} disabled>
               原 Agent 不可用
@@ -246,8 +282,16 @@ export default function Composer({
               <option key={a.name}>{a.name}</option>
             ))}
         </select>
-        <select aria-label="模型" value={model} onChange={(e) => set({ model: e.target.value, variant: '' })}>
-          <option value="">服务端默认</option>
+        <select
+          aria-label="模型"
+          value={model}
+          onChange={(e) => set({ model: e.target.value, variant: '' })}
+        >
+          {!model && (
+            <option value="" disabled>
+              {d.configReady ? '选择模型' : '加载模型…'}
+            </option>
+          )}
           {model && !selected && (
             <option value={model} disabled>
               原模型不可用
@@ -260,7 +304,11 @@ export default function Composer({
           ))}
         </select>
         {!!variants.length && (
-          <select aria-label="推理强度" value={variant} onChange={(e) => set({ variant: e.target.value })}>
+          <select
+            aria-label="推理强度"
+            value={variant}
+            onChange={(e) => set({ variant: e.target.value })}
+          >
             <option value="">默认强度</option>
             {variants.map((v) => (
               <option key={v}>{v}</option>

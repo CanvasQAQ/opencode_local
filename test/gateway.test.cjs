@@ -36,12 +36,23 @@ async function setup(t, respond = () => true, options = {}) {
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(result))
   })
   const origin = await serve(t, upstream)
-  const gateway = createGateway({ origin, headers: { Authorization: 'Basic server-secret' }, ...options })
+  const gateway = createGateway({
+    origin,
+    headers: { Authorization: 'Basic server-secret' },
+    ...options,
+  })
   const local = http.createServer(gateway.handle)
   local.on('upgrade', gateway.upgrade)
   const url = await serve(t, local)
   t.after(gateway.close)
-  return { fetch: (path, init) => fetch(url + '/api' + path, init), requests, url, origin, upstream, gateway }
+  return {
+    fetch: (path, init) => fetch(url + '/api' + path, init),
+    requests,
+    url,
+    origin,
+    upstream,
+    gateway,
+  }
 }
 
 test('only accepts an explicit ssh loopback port', () => {
@@ -60,7 +71,7 @@ test('rejects non-API routes, mutations, sharing, policy overrides and untrusted
   const { fetch, requests } = await setup(t)
   for (const [path, init] of [
     ['/'],
-    ['/config'],
+    ['/config', { ...post({ model: 'unsafe' }), method: 'PATCH' }],
     ['/global/upgrade', post({})],
     ['/session/s/share', post({})],
     ['/provider/auth'],
@@ -70,15 +81,27 @@ test('rejects non-API routes, mutations, sharing, policy overrides and untrusted
     ['/session/s/prompt_async', post({ system: 'bypass', parts: [] })],
     [
       '/session/s/prompt_async',
-      post({ parts: [{ type: 'file', mime: 'text/plain', url: 'https://example.invalid' }] }),
+      post({
+        parts: [{ type: 'file', mime: 'text/plain', url: 'https://example.invalid' }],
+      }),
     ],
     [
       '/session/s/prompt_async?directory=/code',
-      post({ parts: [{ type: 'file', mime: 'text/plain', url: 'file:///etc/passwd' }] }),
+      post({
+        parts: [{ type: 'file', mime: 'text/plain', url: 'file:///etc/passwd' }],
+      }),
     ],
     [
       '/session/s/prompt_async?directory=/code',
-      post({ parts: [{ type: 'file', mime: 'text/plain', url: 'file:///code/%2E%2E/secret' }] }),
+      post({
+        parts: [
+          {
+            type: 'file',
+            mime: 'text/plain',
+            url: 'file:///code/%2E%2E/secret',
+          },
+        ],
+      }),
     ],
     ['/permission/p/reply', post({ reply: 'always' })],
     ['/pty', post({ env: { MODE: 'unsafe' } })],
@@ -121,12 +144,17 @@ test('forwards validated directory context and server credentials only, includin
     agent: 'build',
     parts: [
       { type: 'text', text: '你好' },
-      { type: 'file', mime: 'text/plain', url: 'file://' + encodeURI(dir + '/test') },
+      {
+        type: 'file',
+        mime: 'text/plain',
+        url: 'file://' + encodeURI(dir + '/test'),
+      },
       { type: 'file', mime: 'image/png', url: 'data:image/png;base64,AQ==' },
     ],
   }
   assert.equal(
-    (await fetch('/session/s/prompt_async?directory=' + encodeURIComponent(dir), post(prompt))).status,
+    (await fetch('/session/s/prompt_async?directory=' + encodeURIComponent(dir), post(prompt)))
+      .status,
     204,
   )
   assert.deepEqual(requests[1].body, prompt)
@@ -146,7 +174,10 @@ test('uses configured models only, enforces model and variant per directory, red
                 primary: {
                   api: { url: 'secret' },
                   headers: { key: 'secret' },
-                  variants: { high: { token: 'secret' }, unsafe: { disabled: true } },
+                  variants: {
+                    high: { token: 'secret' },
+                    unsafe: { disabled: true },
+                  },
                 },
                 other: { name: 'hidden' },
               },
@@ -160,17 +191,34 @@ test('uses configured models only, enforces model and variant per directory, red
   assert.equal(requests[0].url, '/config/providers?directory=%2Fone')
   assert.doesNotMatch(JSON.stringify(data), /secret|hidden/)
   assert.deepEqual(data.connected, ['p'])
-  const prompt = { parts: [], model: { providerID: 'p', modelID: 'primary' }, variant: 'high' }
+  const prompt = {
+    parts: [],
+    model: { providerID: 'p', modelID: 'primary' },
+    variant: 'high',
+  }
   const send = (directory, body = prompt) =>
     fetch('/session/s/prompt_async?directory=' + directory, post(body))
   assert.equal((await send('/one')).status, 200)
   assert.equal((await send('/two')).status, 403)
   assert.equal((await send('/one', { ...prompt, variant: 'unknown' })).status, 403)
   assert.equal((await send('/one', { ...prompt, variant: 'unsafe' })).status, 403)
-  assert.equal((await send('/one', { ...prompt, model: { providerID: 'p', modelID: 'other' } })).status, 403)
+  assert.equal(
+    (
+      await send('/one', {
+        ...prompt,
+        model: { providerID: 'p', modelID: 'other' },
+      })
+    ).status,
+    403,
+  )
   assert.equal((await fetch('/session/s/summarize?directory=/one', post(prompt.model))).status, 200)
   assert.equal(
-    (await fetch('/session/s/summarize?directory=/one', post({ providerID: 'p', modelID: 'other' }))).status,
+    (
+      await fetch(
+        '/session/s/summarize?directory=/one',
+        post({ providerID: 'p', modelID: 'other' }),
+      )
+    ).status,
     403,
   )
 })
@@ -179,7 +227,8 @@ test('trusted mode is explicit, only configured models are available; command te
   const { fetch } = await setup(
     t,
     (req) => {
-      if (req.url === '/command') return [{ name: 'share' }, { name: 'review', template: 'private' }]
+      if (req.url === '/command')
+        return [{ name: 'share' }, { name: 'review', template: 'private' }]
       if (req.url === '/agent')
         return [
           { name: 'plan', prompt: 'private', permission: [], options: {} },
@@ -187,7 +236,10 @@ test('trusted mode is explicit, only configured models are available; command te
         ]
       if (req.url === '/skill') return [{ name: 'local', content: 'private' }]
       if (req.url === '/config/providers')
-        return { providers: [{ id: 'ai', models: { 'it/second': {} } }], default: {} }
+        return {
+          providers: [{ id: 'ai', models: { 'it/second': {} } }],
+          default: {},
+        }
       return true
     },
     { trustConfiguredModels: true },
@@ -200,16 +252,59 @@ test('trusted mode is explicit, only configured models are available; command te
     fetch('/session/s/command', post({ command, arguments: '', model: 'ai/it/second' }))
   assert.equal((await run('review')).status, 200)
   assert.ok(
-    (await fetch('/session/s/summarize', post({ providerID: 'ai/it', modelID: 'second' }))).status >= 400,
+    (await fetch('/session/s/summarize', post({ providerID: 'ai/it', modelID: 'second' })))
+      .status >= 400,
   )
   assert.equal((await run('share')).status, 403)
   assert.equal((await run('unknown')).status, 403)
 })
 
+test('exposes only selected defaults and agent model references without configuration secrets', async (t) => {
+  const { fetch, requests } = await setup(t, (req) =>
+    req.url.startsWith('/config')
+      ? {
+          default_agent: 'review',
+          model: 'local/code',
+          provider: { token: 'secret' },
+          mcp: { url: 'secret' },
+          instructions: ['secret'],
+          permission: { edit: 'allow' },
+        }
+      : [
+          {
+            name: 'review',
+            mode: 'primary',
+            model: { providerID: 'local', modelID: 'code', key: 'secret' },
+            prompt: 'secret',
+            options: { secret: true },
+          },
+        ],
+  )
+  assert.deepEqual(await (await fetch('/config?directory=/demo')).json(), {
+    default_agent: 'review',
+    model: 'local/code',
+  })
+  assert.deepEqual(await (await fetch('/agent?directory=/demo')).json(), [
+    {
+      name: 'review',
+      mode: 'primary',
+      model: { providerID: 'local', modelID: 'code' },
+    },
+  ])
+  assert.equal(requests[0].url, '/config?directory=%2Fdemo')
+  const count = requests.length
+  assert.equal(
+    (await fetch('/config', { ...post({ model: 'other' }), method: 'PATCH' })).status,
+    403,
+  )
+  assert.equal(requests.length, count)
+})
+
 test('blocks redirects, html, response credentials and untrusted upstream errors', async (t) => {
   const { fetch, requests } = await setup(t, (req, res) => {
     if (req.url === '/path') return res.writeHead(302, { Location: '/session' }).end()
-    if (req.url === '/session') return res.writeHead(200, { 'content-type': 'text/html' }).end('secret')
+    if (req.url === '/session')
+      return res.writeHead(200, { 'content-type': 'text/html' }).end('secret')
     return res.writeHead(401, { 'WWW-Authenticate': 'Basic', 'set-cookie': 'secret' }).end('secret')
   })
   for (const [path, status] of [
@@ -244,7 +339,8 @@ test(
     const reader = response.body.getReader()
     const decoder = new TextDecoder()
     let raw = ''
-    while (!raw.includes('你好')) raw += decoder.decode((await reader.read()).value, { stream: true })
+    while (!raw.includes('你好'))
+      raw += decoder.decode((await reader.read()).value, { stream: true })
     assert.doesNotMatch(raw, /private/)
     gateway.close()
     assert.equal((await fetch('/session')).status, 503)
@@ -273,7 +369,9 @@ test(
     const bad = new WebSocket(url.replace('http:', 'ws:') + '/api/session/connect')
     await once(bad, 'error')
     assert.equal(received, undefined)
-    const ws = new WebSocket(url.replace('http:', 'ws:') + '/api/pty/abc/connect?directory=/code&cursor=0')
+    const ws = new WebSocket(
+      url.replace('http:', 'ws:') + '/api/pty/abc/connect?directory=/code&cursor=0',
+    )
     const [message] = await once(ws, 'message')
     assert.equal(message.data, 'ok')
     assert.equal(received.headers.authorization, 'Basic server-secret')
@@ -296,7 +394,10 @@ test(
       fixture.close()
     })
     async function api(path, init, directory = '/work/demo') {
-      const response = await fetch(base + '/api' + path + '?directory=' + encodeURIComponent(directory), init)
+      const response = await fetch(
+        base + '/api' + path + '?directory=' + encodeURIComponent(directory),
+        init,
+      )
       assert.ok(response.ok, path + ' ' + response.status)
       if (response.status !== 204) return response.json()
     }
@@ -319,7 +420,8 @@ test(
     const { id } = await api('/session', post({ title: '测试' }))
     assert.equal((await next('session.created')).info.id, id)
     const session = '/session/' + id
-    const prompt = (text) => api(session + '/prompt_async', post({ parts: [{ type: 'text', text }] }))
+    const prompt = (text) =>
+      api(session + '/prompt_async', post({ parts: [{ type: 'text', text }] }))
     await prompt('hello')
     assert.equal((await next('message.part.delta')).delta, '收到：')
     assert.equal((await next('message.part.delta')).delta, 'hello')

@@ -12,6 +12,19 @@ const healthy = { healthy: true, version: '1.19.6' }
 const ready =
   'debug1: Local forwarding listening on 127.0.0.1 port 57890.\r\ndebug1: channel 0: new port-listener [port listener]\r\n'
 
+// Older Windows clients parse unknown options only after IgnoreUnknown is seen.
+function legacyOptionError(args) {
+  const ignored = new Set()
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] !== '-o') continue
+    const [name, value] = args[++i].split('=')
+    if (name.toLowerCase() === 'ignoreunknown')
+      for (const option of value.toLowerCase().split(',')) ignored.add(option)
+    if (name.toLowerCase() === 'stdinnull' && !ignored.has('stdinnull'))
+      return 'Bad configuration option: stdinnull'
+  }
+}
+
 // Simulates the OpenSSH pipes and HTTP peer. Does not touch a user SSH
 // configuration, bind a socket, start a server, or use a real host.
 function harness(t, options = {}) {
@@ -40,6 +53,12 @@ function harness(t, options = {}) {
     proc.stdin?.on('end', () => proc.kill())
     launches.push(proc)
     process.nextTick(() => {
+      const legacyError = options.legacy && legacyOptionError(args)
+      if (legacyError) {
+        proc.stderr.write(legacyError + '\n')
+        proc.kill(255)
+        return
+      }
       if (args.includes('-G')) {
         proc.stdout.write(options.config || 'hostname example.invalid\n')
         proc.kill(0)
@@ -61,7 +80,9 @@ function harness(t, options = {}) {
         req.emit('error', Object.assign(Error('private'), { code: 'ECONNRESET' }))
         return
       }
-      const res = Object.assign(new PassThrough(), { statusCode: next.status || 200 })
+      const res = Object.assign(new PassThrough(), {
+        statusCode: next.status || 200,
+      })
       reply(res)
       res.end(JSON.stringify(next.body))
     })
@@ -73,32 +94,45 @@ function harness(t, options = {}) {
 }
 
 test('strict host checking, loopback-only tunnel and existing service reuse', async (t) => {
-  const { connection, launches, requests } = harness(t)
+  const { connection, launches, requests } = harness(t, { legacy: true })
   const profile = {
     ...target,
     user: 'me',
-    sshPort: '2222',
     startService: true,
-    username: 'alice',
-    password: 'a:b',
   }
   const [a, b] = await Promise.all([connection.connect(profile), connection.connect(profile)])
   assert.equal(a, b)
   assert.equal(a.version, '1.19.6')
   assert.equal(a.origin, 'http://127.0.0.1:57890')
-  assert.deepEqual(a.headers, { Authorization: 'Basic ' + Buffer.from('alice:a:b').toString('base64') })
+  assert.deepEqual(a.headers, {})
   assert.equal(requests.length, 1)
   assert.equal(requests[0].url, a.origin + '/global/health')
   assert.equal(requests[0].config.agent, false)
   assert.equal(launches.length, 2)
   const { args, opts } = launches[1]
   assert.equal(opts.shell, false)
+  assert.equal(opts.windowsHide, true)
   assert.ok(args.includes('StrictHostKeyChecking=yes'))
+  assert.ok(args.includes('StdinNull=no'))
+  assert.ok(args.indexOf('IgnoreUnknown=StdinNull') < args.indexOf('StdinNull=no'))
+  assert.equal(legacyOptionError(args), undefined)
+  const withoutIgnore = args.filter(
+    (arg, i) =>
+      arg !== 'IgnoreUnknown=StdinNull' &&
+      !(arg === '-o' && args[i + 1] === 'IgnoreUnknown=StdinNull'),
+  )
+  assert.match(legacyOptionError(withoutIgnore), /Bad configuration option/)
+  assert.match(
+    legacyOptionError(['-o', 'StdinNull=no', '-o', 'IgnoreUnknown=StdinNull']),
+    /Bad configuration option/,
+  )
   assert.ok(args.includes('ControlPath=none'))
   assert.ok(args.includes('-a'))
   assert.ok(args.includes('-N'))
   assert.ok(args.includes('127.0.0.1:57890:127.0.0.1:4096'))
-  assert.deepEqual(args.slice(-6), ['-p', '2222', '-l', 'me', '--', 'example.invalid'])
+  assert.deepEqual(args.slice(-4), ['-l', 'me', '--', 'example.invalid'])
+  assert.equal(opts.stdio[0], 'pipe')
+  assert.equal(launches[0].opts.stdio[0], 'pipe')
   assert.ok(!args.join(' ').includes('a:b'))
   await connection.disconnect()
   assert.ok(launches.every((proc) => proc.stopped))
@@ -139,19 +173,15 @@ test('reject untrusted arguments before any command or request', async (t) => {
   ]) {
     await assert.rejects(connection.connect({ ...target, startService: true, prefix }), /前缀/)
   }
-  for (const patch of [
-    { port: 0 },
-    { sshPort: 65536 },
-    { user: '-l' },
-    { password: 'a\nb' },
-    { username: 'a:b' },
-  ])
+  for (const patch of [{ port: 0 }, { user: '-l' }])
     await assert.rejects(connection.connect({ ...target, ...patch }))
   assert.equal(launches.length, 0)
 })
 
 test('block additional forwards inherited from system or user configuration', async (t) => {
-  const { connection, launches } = harness(t, { config: 'remoteforward [*]:4444 [localhost]:4096\n' })
+  const { connection, launches } = harness(t, {
+    config: 'remoteforward [*]:4444 [localhost]:4096\n',
+  })
   await assert.rejects(connection.connect(target), /额外转发/)
   assert.equal(launches.length, 1)
 })
@@ -188,34 +218,52 @@ test('reject unexpected protocol, authentication failure, redirects and resets w
       /服务|版本|协议|端口/,
     )
   assert.equal(requests.length, replies.length)
-  assert.ok(launches.every((proc) => !proc.stdin && proc.stopped))
+  assert.ok(launches.every((proc) => proc.stopped))
 })
 
-test('start only after two port refusals, using a private prefix and an ephemeral password', async (t) => {
+test('start only after two port refusals, passing launcher arguments through open stdin without HTTP auth', async (t) => {
   const { connection, launches, requests } = harness(t, {
     replies: [{ reset: true, refused: true }, { reset: true, refused: true }, { body: healthy }],
   })
-  const result = await connection.connect({ ...target, startService: true, prefix: '/opt/test/xxx' })
+  const result = await connection.connect({
+    ...target,
+    prefix: '/opt/test/xxx',
+  })
   assert.equal(launches.length, 3)
   const launcher = launches[2]
-  const [program, port, user, password] = launcher.data.split('\n')
-  assert.deepEqual([program, port, user], ['/opt/test/xxx', '4096', 'opencode'])
-  assert.ok(password.length >= 32)
-  assert.equal(
-    result.headers.Authorization,
-    'Basic ' + Buffer.from('opencode:' + password).toString('base64'),
-  )
-  assert.equal(result.headers, requests[2].config.headers)
-  assert.ok(launcher.args.includes('ClearAllForwardings=yes'))
+  assert.equal(launcher.args.at(-1), 'sh -s')
+  assert.ok(launcher.data.startsWith("launcher='/opt/test/xxx'\nport=4096\n"))
   assert.ok(
-    launcher.args.at(-1).includes('"$@" opencode serve --hostname 127.0.0.1 --port "$port" --no-mdns'),
+    launcher.data.includes('"$@" opencode serve --hostname 127.0.0.1 --port "$port" --no-mdns'),
   )
-  for (const proc of launches) {
-    assert.ok(!proc.args.join(' ').includes(program))
-    assert.ok(!proc.args.join(' ').includes(password))
-  }
+  assert.equal(launcher.stdin.writableEnded, false)
+  assert.deepEqual(result.headers, {})
+  assert.ok(requests.every(({ config }) => !config.headers.Authorization))
+  assert.ok(!launcher.data.includes('OPENCODE_SERVER_PASSWORD'))
+  assert.ok(launcher.args.includes('ClearAllForwardings=yes'))
+  assert.ok(launches.every((proc) => !proc.args.join(' ').includes('/opt/test/xxx')))
   await connection.disconnect()
   assert.ok(launches.every((proc) => proc.stopped))
+})
+
+test('launcher exit 102 keeps polling readiness and preserves the forwarding connection', async (t) => {
+  const { connection, launches, requests } = harness(t, {
+    replies: [
+      { reset: true, refused: true },
+      { reset: true, refused: true },
+      { reset: true, refused: true },
+      { body: healthy },
+    ],
+    service(proc) {
+      proc.kill(102)
+    },
+  })
+  let offline = 0
+  connection.on('offline', () => offline++)
+  await connection.connect({ ...target, prefix: 'test-launcher' })
+  assert.equal(requests.length, 4)
+  assert.equal(launches[1].stopped, false)
+  assert.equal(offline, 0)
 })
 
 test('do not retry a failed launcher with a standard binary or surface raw error text', async (t) => {
@@ -230,7 +278,11 @@ test('do not retry a failed launcher with a standard binary or surface raw error
     },
   })
   await assert.rejects(
-    connection.connect({ ...target, startService: true, prefix: 'private-xxx' }),
+    connection.connect({
+      ...target,
+      startService: true,
+      prefix: 'private-xxx',
+    }),
     (e) => /启动入口/.test(e.message) && !/private/.test(e.message),
   )
   assert.equal(launches.length, 3)
@@ -260,7 +312,7 @@ test('disconnect cancels pending connect without emitting offline', async (t) =>
 })
 
 test(
-  'POSIX launch guard keeps arguments literal and releases only its child on EOF',
+  'POSIX stdin script resolves login-shell PATH and releases only its attached child on EOF',
   { skip: process.platform === 'win32', timeout: 7000 },
   async (t) => {
     const fs = require('node:fs')
@@ -274,11 +326,7 @@ test(
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
     fs.writeFileSync(
       wrapper,
-      [
-        '#!/bin/sh',
-        'printf "%s\\n" "$@" "$OPENCODE_SERVER_USERNAME" "$OPENCODE_SERVER_PASSWORD" > received',
-        'exec sleep 10',
-      ].join('\n'),
+      ['#!/bin/sh', 'printf "%s\\n" "$@" > received', 'exec sleep 10'].join('\n'),
       { mode: 0o700 },
     )
     const { connection, launches } = harness(t, {
@@ -287,14 +335,19 @@ test(
         { reset: true, refused: true },
       ],
     })
-    const password = 'fake$(unused)\'";!*'
-    await connection.connect({ ...target, startService: true, prefix: 'xxx', password })
+    await connection.connect({ ...target, prefix: 'xxx' })
     const launcher = launches[2]
     // Execute the same constant command under a local test shell. The mock
     // command writes arguments to an isolated, short-lived test directory.
-    const shell = spawn('/bin/sh', ['-c', launcher.args.at(-1)], {
+    const loginShell = path.join(dir, 'login-shell')
+    fs.writeFileSync(
+      loginShell,
+      '#!/bin/sh\nprintf "%s\\n" "$@" > login-args\nprintf "%s\\n" "' + dir + ':/bin:/usr/bin"\n',
+      { mode: 0o700 },
+    )
+    const shell = spawn('/bin/sh', ['-s'], {
       cwd: dir,
-      env: { PATH: dir + ':/bin:/usr/bin' },
+      env: { PATH: '/bin:/usr/bin', SHELL: loginShell },
       stdio: ['pipe', 'ignore', 'ignore'],
     })
     t.after(() => shell.stdin.end())
@@ -309,12 +362,73 @@ test(
       '--port',
       '4096',
       '--no-mdns',
-      'opencode',
-      password,
     ])
+    assert.match(fs.readFileSync(path.join(dir, 'login-args'), 'utf8'), /^-lc\nprintf/)
     assert.equal(shell.exitCode, null)
     shell.stdin.end()
     const [code] = await closed
+    assert.equal(code, 143)
+
+    // A failing login shell must not replace an otherwise usable SSH PATH.
+    fs.writeFileSync(loginShell, '#!/bin/sh\nprintf "startup failed\\n"\nexit 1\n', { mode: 0o700 })
+    fs.unlinkSync(result)
+    const fallback = spawn('/bin/sh', ['-s'], {
+      cwd: dir,
+      env: { PATH: dir + ':/bin:/usr/bin', SHELL: loginShell },
+      stdio: ['pipe', 'ignore', 'ignore'],
+    })
+    t.after(() => fallback.stdin.end())
+    const fallbackClosed = once(fallback, 'close')
+    fallback.stdin.write(launcher.data)
+    for (let i = 0; i < 100 && !fs.existsSync(result); i++) await pause(20)
+    assert.ok(fs.existsSync(result))
+    assert.equal(fallback.exitCode, null)
+    fallback.stdin.end()
+    assert.equal((await fallbackClosed)[0], 143)
+  },
+)
+
+test(
+  'POSIX launcher may exit 102 while its detached service remains running',
+  { skip: process.platform === 'win32', timeout: 6000 },
+  async (t) => {
+    const fs = require('node:fs')
+    const os = require('node:os')
+    const path = require('node:path')
+    const { spawn } = require('node:child_process')
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chamber-detached-'))
+    const wrapper = path.join(dir, 'launcher')
+    let childPID
+    t.after(() => {
+      if (childPID) {
+        try {
+          process.kill(childPID, 'SIGTERM')
+        } catch {}
+      }
+      fs.rmSync(dir, { recursive: true, force: true })
+    })
+    fs.writeFileSync(wrapper, '#!/bin/sh\nsleep 20 &\nprintf "%s\\n" "$!" > detached\nexit 102\n', {
+      mode: 0o700,
+    })
+    const { connection, launches } = harness(t, {
+      replies: [
+        { reset: true, refused: true },
+        { reset: true, refused: true },
+      ],
+    })
+    await connection.connect({ ...target, prefix: wrapper })
+    const shell = spawn('/bin/sh', ['-s'], {
+      cwd: dir,
+      env: { PATH: '/bin:/usr/bin' },
+      stdio: ['pipe', 'ignore', 'ignore'],
+    })
+    t.after(() => shell.kill())
+    const closed = once(shell, 'close')
+    shell.stdin.write(launches[2].data)
+    const [code] = await closed
     assert.equal(code, 102)
+    childPID = Number(fs.readFileSync(path.join(dir, 'detached'), 'utf8'))
+    assert.ok(childPID > 0)
+    assert.doesNotThrow(() => process.kill(childPID, 0))
   },
 )

@@ -16,10 +16,32 @@ function createStore(dir, safe) {
     fs.writeFileSync(file + '.tmp', JSON.stringify(db), { mode: 0o600 })
     fs.renameSync(file + '.tmp', file)
   }
+  // Recover prefixes saved by earlier versions. Keep an unreadable encrypted
+  // record until the user replaces it, so a temporary keychain error is reversible.
+  let migrated = false
+  db.profiles = db.profiles.map((p) => {
+    const { username, password, sshPort, hasSecret, clearSecrets, ...profile } = p
+    if (['username', 'password', 'sshPort', 'hasSecret', 'clearSecrets'].some((key) => key in p))
+      migrated = true
+    if (profile.secret) {
+      try {
+        const previous = JSON.parse(safe.decryptString(Buffer.from(profile.secret, 'base64')))
+        if (profile.prefix === undefined) profile.prefix = String(previous.prefix || '')
+        delete profile.secret
+        migrated = true
+      } catch {}
+    }
+    return profile
+  })
+  if (migrated) save()
   function read() {
     return {
       theme: db.theme,
-      profiles: db.profiles.map(({ secret, ...p }) => ({ ...p, hasSecret: !!secret })),
+      profiles: db.profiles.map(({ secret, ...p }) => ({
+        ...p,
+        prefix: p.prefix || '',
+        ...(secret ? { prefixUnavailable: true } : {}),
+      })),
     }
   }
   function prepare(raw) {
@@ -32,37 +54,28 @@ function createStore(dir, safe) {
     const account = {
       host: value('host').trim(),
       user: value('user').trim(),
-      sshPort: raw.sshPort ? Number(raw.sshPort) : undefined,
       port: Number(raw.port || 4096),
-      username: value('username').trim() || 'opencode',
     }
     const same = existing && Object.entries(account).every(([k, v]) => existing[k] === v)
-    let saved = {}
-    if (same && existing.secret && !raw.clearSecrets) {
-      try {
-        saved = JSON.parse(safe.decryptString(Buffer.from(existing.secret, 'base64')))
-      } catch {
-        throw Error('无法解锁已保存的设置，请清除后重新填写')
-      }
-    }
     const profile = {
       ...account,
       id: same ? existing.id : randomUUID(),
-      auto: raw.auto === true,
-      startService: raw.startService === true,
+      prefix: value('prefix', 512).trim(),
+      auto: raw.auto !== false,
+      startService: raw.startService !== false,
       trustConfiguredModels: raw.trustConfiguredModels === true,
       workspace: same ? existing.workspace : { projects: [], directory: '', sessionID: '' },
     }
-    const credentials = {
-      prefix: profile.startService ? value('prefix', 1024).trim() || saved.prefix || '' : '',
-      password: value('password', 4096) || saved.password || '',
+    if (profile.startService && !profile.prefix)
+      throw Error(existing?.secret ? '无法读取以前的启动前缀，请重新填写' : '请填写启动前缀')
+    return {
+      profile,
+      connection: {
+        ...account,
+        prefix: profile.prefix,
+        startService: profile.startService,
+      },
     }
-    if (profile.startService && !credentials.prefix) throw Error('请填写启动前缀')
-    if (credentials.prefix || credentials.password) {
-      if (!safe.isEncryptionAvailable()) throw Error('系统凭据存储不可用，无法安全保存')
-      profile.secret = safe.encryptString(JSON.stringify(credentials)).toString('base64')
-    }
-    return { profile, connection: { ...account, ...credentials, startService: profile.startService } }
   }
   function remember(profile) {
     db.profiles = [profile, ...db.profiles.filter((p) => p.id !== profile.id)].slice(0, 30)

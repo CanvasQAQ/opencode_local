@@ -34,7 +34,10 @@ const diff = [
     patch: '@@ -1 +1 @@\n-# Demo\n+# Demo project\n',
   },
 ]
-const files = { 'README.md': '# Demo project\n', 'src/index.js': 'export const hello = "Hello, world!"\n' }
+const files = {
+  'README.md': '# Demo project\n',
+  'src/index.js': 'export const hello = "Hello, world!"\n',
+}
 
 async function startFixture() {
   const requests = [],
@@ -52,7 +55,13 @@ async function startFixture() {
     }
   }
   function init(directory) {
-    const db = { sessions: new Map(), status: {}, permission: [], question: [], ptys: new Map() }
+    const db = {
+      sessions: new Map(),
+      status: {},
+      permission: [],
+      question: [],
+      ptys: new Map(),
+    }
     projects.set(directory, db)
     return db
   }
@@ -90,12 +99,22 @@ async function startFixture() {
         path: { cwd: directory, root: directory },
         mode: 'build',
         cost: 0,
-        tokens: { total: 128, input: 100, output: 28, reasoning: 0, cache: { read: 0, write: 0 } },
+        tokens: {
+          total: 128,
+          input: 100,
+          output: 28,
+          reasoning: 0,
+          cache: { read: 0, write: 0 },
+        },
       })
     const part = { id: id('prt'), type: 'text', sessionID, messageID, text }
     s.history.push({ info, parts: [part] })
     emit(directory, 'message.updated', { sessionID, info })
-    emit(directory, 'message.part.updated', { sessionID, part, time: Date.now() })
+    emit(directory, 'message.part.updated', {
+      sessionID,
+      part,
+      time: Date.now(),
+    })
     return { info, part }
   }
   function state(s, type) {
@@ -124,7 +143,11 @@ async function startFixture() {
         timers.delete(timer)
         info.time.completed = Date.now()
         info.finish = 'stop'
-        emit(directory, 'message.part.updated', { sessionID, part, time: Date.now() })
+        emit(directory, 'message.part.updated', {
+          sessionID,
+          part,
+          time: Date.now(),
+        })
         emit(directory, 'message.updated', { sessionID, info })
         state(s, 'idle')
       }
@@ -161,7 +184,10 @@ async function startFixture() {
           {
             header: '语言',
             question: '选择语言',
-            options: ['中文', '英文'].map((label) => ({ label, description: label })),
+            options: ['中文', '英文'].map((label) => ({
+              label,
+              description: label,
+            })),
           },
         ],
       }
@@ -181,7 +207,8 @@ async function startFixture() {
     const url = new URL(req.url, 'http://127.0.0.1')
     const path = url.pathname,
       query = url.searchParams,
-      directory = query.get('directory') || home
+      requestedDirectory = query.get('directory') || home,
+      directory = requestedDirectory === '/work/demo-link' ? home : requestedDirectory
     const db = projects.get(directory) || init(directory)
     const method = req.method
     const chunks = []
@@ -210,11 +237,23 @@ async function startFixture() {
           config: home + '/.config',
         })
       case '/project/current':
-        return send({ id: 'test', worktree: directory, vcs: 'git', sandboxes: [] })
+        return send({
+          id: 'test',
+          worktree: directory,
+          vcs: 'git',
+          sandboxes: [],
+        })
       case '/project':
         return send(
-          [...projects.keys()].map((worktree) => ({ id: worktree, worktree, vcs: 'git', sandboxes: [] })),
+          [...projects.keys()].map((worktree) => ({
+            id: worktree,
+            worktree,
+            vcs: 'git',
+            sandboxes: [],
+          })),
         )
+      case '/config':
+        return send({ default_agent: 'build', model: 'demo/code' })
       case '/agent':
         return send([
           { name: 'build', mode: 'primary' },
@@ -223,11 +262,25 @@ async function startFixture() {
       case '/config/providers':
         return send(providers)
       case '/command':
-        return send([{ name: 'review', description: '检查变更', template: 'demo', hints: [] }])
+        return send([
+          {
+            name: 'review',
+            description: '检查变更',
+            template: 'demo',
+            hints: [],
+          },
+        ])
       case '/skill':
         return send([{ name: 'lint', description: '检查格式' }])
       case '/lsp':
-        return send([{ id: 'js', name: 'TypeScript', root: directory, status: 'connected' }])
+        return send([
+          {
+            id: 'js',
+            name: 'TypeScript',
+            root: directory,
+            status: 'connected',
+          },
+        ])
       case '/formatter':
         return send([{ name: 'Prettier', extensions: ['js'], enabled: true }])
       case '/mcp':
@@ -258,17 +311,26 @@ async function startFixture() {
         return send({ type: 'text', content: files[query.get('path')] || '' })
       case '/find/file':
         return send(
-          Object.keys(files).filter((p) => p.toLowerCase().includes(query.get('query').toLowerCase())),
+          Object.keys(files).filter((p) =>
+            p.toLowerCase().includes(query.get('query').toLowerCase()),
+          ),
         )
       case '/find':
         return send([
-          { path: { text: 'src/index.js' }, lines: { text: files['src/index.js'] }, line_number: 1 },
+          {
+            path: { text: 'src/index.js' },
+            lines: { text: files['src/index.js'] },
+            line_number: 1,
+          },
         ])
       case '/find/symbol':
         return send([
           {
             name: 'hello',
-            location: { uri: 'file://' + directory + '/src/index.js', range: { start: { line: 0 } } },
+            location: {
+              uri: 'file://' + directory + '/src/index.js',
+              range: { start: { line: 0 } },
+            },
           },
         ])
       case '/vcs':
@@ -281,11 +343,18 @@ async function startFixture() {
       case '/experimental/session':
       case '/session':
         return send(
-          method === 'POST' ? session(directory, body).info : [...db.sessions.values()].map((s) => s.info),
+          method === 'POST'
+            ? session(directory, body).info
+            : [...db.sessions.values()].map((s) => s.info),
         )
       case '/pty': {
         if (method === 'GET') return send([...db.ptys.values()])
-        const pty = { id: id('pty'), title: 'Test', cwd: directory, status: 'running' }
+        const pty = {
+          id: id('pty'),
+          title: 'Test',
+          cwd: directory,
+          status: 'running',
+        }
         db.ptys.set(pty.id, pty)
         return send(pty)
       }
@@ -303,7 +372,10 @@ async function startFixture() {
         sessionID: ask.sessionID,
         ...body,
       })
-      finish(db.sessions.get(ask.sessionID), body.reply || body.answers?.flat().join(',') || 'reject')
+      finish(
+        db.sessions.get(ask.sessionID),
+        body.reply || body.answers?.flat().join(',') || 'reject',
+      )
       return send(true)
     }
     const s = db.sessions.get(key)
@@ -312,9 +384,18 @@ async function startFixture() {
       case 'message':
         return send(s.history)
       case 'children':
-        return send([...db.sessions.values()].filter((c) => c.info.parentID === key).map((c) => c.info))
+        return send(
+          [...db.sessions.values()].filter((c) => c.info.parentID === key).map((c) => c.info),
+        )
       case 'todo':
-        return send([{ id: 'one', content: '确认变更', priority: 'high', status: 'pending' }])
+        return send([
+          {
+            id: 'one',
+            content: '确认变更',
+            priority: 'high',
+            status: 'pending',
+          },
+        ])
       case 'diff':
         return send(diff)
       case 'command':

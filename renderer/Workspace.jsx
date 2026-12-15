@@ -28,10 +28,22 @@ import {
   Settings2,
   ListChecks,
 } from 'lucide-react'
-import { clean, leaf, post, remote, useDirectory } from './sync'
+import { clean, defaultsFor, leaf, post, remote, useDirectory } from './sync'
 import { Approval, Icon, Transcript } from './Messages'
 import Composer, { draftOf } from './Composer'
 import Inspector from './Inspector'
+
+function canonicalPath(info) {
+  const value = info?.directory
+  if (
+    typeof value !== 'string' ||
+    !value.startsWith('/') ||
+    /[\x00-\x1f\x7f]/.test(value) ||
+    value.split('/').some((part) => part === '.' || part === '..')
+  )
+    throw Error('服务端未返回有效的项目路径')
+  return clean(value)
+}
 
 function ProjectPicker({ add, close }) {
   const [path, setPath] = useState(''),
@@ -50,18 +62,20 @@ function ProjectPicker({ add, close }) {
     setFolders([])
     try {
       const api = remote(dir)
-      const [info, files] = await Promise.all([api('/path'), api('/file?path=.')])
+      const info = await api('/path')
+      const data = canonicalPath(info)
+      const files = await remote(data)('/file?path=.')
       if (rev.current !== key) return
       if (!info.directory || !Array.isArray(files)) throw Error('远端目录不可用')
-      const data = clean(info.directory)
-      if (data !== dir) throw Error('服务器返回了不同的目录，请检查项目路径')
       if (open) {
         add(data)
         return
       }
       setPath(data)
       setFolders(
-        files.filter((f) => f.type === 'directory').map((f) => (data === '/' ? '' : data) + '/' + f.name),
+        files
+          .filter((f) => f.type === 'directory')
+          .map((f) => (data === '/' ? '' : data) + '/' + f.name),
       )
     } catch (e) {
       if (rev.current === key) setError(e.message)
@@ -71,7 +85,9 @@ function ProjectPicker({ add, close }) {
   }
   useEffect(() => {
     remote()('/project')
-      .then((rows) => setProjects([...new Set(rows.map((x) => x.worktree).filter((p) => p && p !== '/'))]))
+      .then((rows) =>
+        setProjects([...new Set(rows.map((x) => x.worktree).filter((p) => p && p !== '/'))]),
+      )
       .catch(() => {})
     remote()('/path')
       .then((info) => {
@@ -136,7 +152,11 @@ function ProjectPicker({ add, close }) {
         </div>
         <div className="row end">
           <button onClick={close}>取消</button>
-          <button className="primary" disabled={loading || !path} onClick={() => browse(path, true)}>
+          <button
+            className="primary"
+            disabled={loading || !path}
+            onClick={() => browse(path, true)}
+          >
             打开此目录
           </button>
         </div>
@@ -147,6 +167,7 @@ function ProjectPicker({ add, close }) {
 export default function Workspace({ status, profile, theme, onTheme, onDisconnect, onConnect }) {
   const [ctx, setCtx] = useState(profile.workspace)
   const [picker, showPicker] = useState(false)
+  const [verifiedDirectory, verifyDirectory] = useState('')
   const [collapsed, collapse] = useState(false)
   const [error, report] = useState('')
   const drafts = useRef(Object.create(null))
@@ -159,15 +180,58 @@ export default function Workspace({ status, profile, theme, onTheme, onDisconnec
   useEffect(() => {
     window.desktop.workspace({ ...ctx, id: profile.id }).then((r) => r?.error && report(r.error))
   }, [ctx])
-  function select(path) {
-    patch({
-      directory: path,
-      projects: projects.includes(path) ? projects : [...projects, path],
-      sessionID: '',
-    })
-    showPicker(false)
-    report('')
+  const selection = useRef(0)
+  async function select(path) {
+    const request = ++selection.current
+    try {
+      const resolved = canonicalPath(await remote(path)('/path'))
+      if (request !== selection.current) return
+      verifyDirectory(resolved)
+      setCtx((current) => ({
+        ...current,
+        directory: resolved,
+        projects: [
+          ...new Set([...current.projects.map((p) => (p === path ? resolved : p)), resolved]),
+        ],
+        sessionID: '',
+      }))
+      showPicker(false)
+      report('')
+    } catch (error) {
+      if (request === selection.current) report(error.message)
+    }
   }
+  useEffect(() => {
+    if (!online || !directory) return
+    let active = true
+    remote(directory)('/path')
+      .then((info) => {
+        if (!active) return
+        const resolved = canonicalPath(info)
+        verifyDirectory(resolved)
+        if (resolved === directory) return
+        for (const key of Object.keys(drafts.current)) {
+          if (!key.startsWith(directory + '\0')) continue
+          const replacement = resolved + key.slice(directory.length)
+          if (!drafts.current[replacement]) drafts.current[replacement] = drafts.current[key]
+        }
+        setCtx((current) =>
+          current.directory !== directory
+            ? current
+            : {
+                ...current,
+                directory: resolved,
+                projects: [
+                  ...new Set(current.projects.map((p) => (p === directory ? resolved : p))),
+                ],
+              },
+        )
+      })
+      .catch((error) => active && report(error.message))
+    return () => {
+      active = false
+    }
+  }, [online, directory])
   function remove(path) {
     if (!confirm('从列表移除 ' + path + '？远程文件和会话将保留。')) return
     const remaining = projects.filter((x) => x !== path)
@@ -178,7 +242,11 @@ export default function Workspace({ status, profile, theme, onTheme, onDisconnec
   }
   useEffect(() => {
     function beforeClose(event) {
-      if (Object.values(drafts.current).some((item) => item.text || item.queue.length || item.files.length))
+      if (
+        Object.values(drafts.current).some(
+          (item) => item.text || item.queue.length || item.files.length,
+        )
+      )
         event.preventDefault()
     }
     addEventListener('beforeunload', beforeClose)
@@ -204,14 +272,21 @@ export default function Workspace({ status, profile, theme, onTheme, onDisconnec
       <div className="row sectionTitle">
         <small>项目</small>
         <div className="spacer" />
-        <Icon icon={FolderPlus} title="添加项目" disabled={!online} onClick={() => showPicker(true)} />
+        <Icon
+          icon={FolderPlus}
+          title="添加项目"
+          disabled={!online}
+          onClick={() => showPicker(true)}
+        />
       </div>
       <div className="projects">
         {projects.map((path) => (
           <div key={path} className={'row item ' + (path === directory ? 'selected' : '')}>
             <button title={path} onClick={() => path !== directory && select(path)}>
               <Folder size={15} />
-              <span>{projects.filter((p) => leaf(p) === leaf(path)).length > 1 ? path : leaf(path)}</span>
+              <span>
+                {projects.filter((p) => leaf(p) === leaf(path)).length > 1 ? path : leaf(path)}
+              </span>
             </button>
             <Icon title="移除项目" icon={X} onClick={() => remove(path)} />
           </div>
@@ -231,10 +306,18 @@ export default function Workspace({ status, profile, theme, onTheme, onDisconnec
   )
   return (
     <div className="workspace">
-      {directory ? (
+      {directory && verifiedDirectory === directory ? (
         <Project
           key={directory}
-          {...{ directory, sessionID, online, side, report, collapsed, collapse }}
+          {...{
+            directory,
+            sessionID,
+            online,
+            side,
+            report,
+            collapsed,
+            collapse,
+          }}
           drafts={drafts.current}
           navigate={(id) => patch({ sessionID: id })}
         />
@@ -242,8 +325,12 @@ export default function Workspace({ status, profile, theme, onTheme, onDisconnec
         <>
           {side(null)}
           <div className="first">
-            <FolderPlus size={38} strokeWidth={1.2} />
-            <h2>打开远程项目</h2>
+            {directory ? (
+              <LoaderCircle className="spin" size={32} />
+            ) : (
+              <FolderPlus size={38} strokeWidth={1.2} />
+            )}
+            <h2>{directory ? '正在打开项目' : '打开远程项目'}</h2>
             <button className="primary" onClick={() => showPicker(true)}>
               添加项目
             </button>
@@ -267,7 +354,17 @@ export default function Workspace({ status, profile, theme, onTheme, onDisconnec
     </div>
   )
 }
-function Project({ directory, sessionID: id, navigate, online, drafts, side, report, collapsed, collapse }) {
+function Project({
+  directory,
+  sessionID: id,
+  navigate,
+  online,
+  drafts,
+  side,
+  report,
+  collapsed,
+  collapse,
+}) {
   const { api, d, refresh, reconcile, update } = useDirectory(directory, id, online, report)
   const [tab, setTab] = useState(''),
     [query, filter] = useState(''),
@@ -284,8 +381,7 @@ function Project({ directory, sessionID: id, navigate, online, drafts, side, rep
   sid.current = id
   const prefix = directory + '\0'
   const draft = draftOf(drafts, prefix + id)
-  const canSubmit =
-    online && d.ready && (d.configReady || !(draft.model || draft.agent || draft.text.startsWith('/')))
+  const canSubmit = online && d.ready && d.configReady
   const current = d.session.find((s) => s.id === id)
   const busy = !!id && (pending === id || ['busy', 'retry'].includes(d.session_status[id]?.type))
   const todos = d.todo[id] || []
@@ -366,10 +462,20 @@ function Project({ directory, sessionID: id, navigate, online, drafts, side, rep
         return
       } else if (name === 'summarize') {
         const last = d.message[id]?.findLast((m) => m.role === 'user' && m.model)?.model
-        const model = d.models.find((m) => m.key === (draft.model || last?.providerID + '/' + last?.modelID))
-        if (!model) throw Error('压缩需要已授权的模型，请先在输入栏选择')
+        const model = d.models.find(
+          (m) =>
+            m.key ===
+            (draft.model ||
+              defaultsFor(d, id, draft.agent).model ||
+              last?.providerID + '/' + last?.modelID),
+        )
+        if (!model) throw Error('请先在输入栏选择压缩使用的模型')
         if (!confirm('压缩当前会话上下文？')) return
-        await post(api, url + '/summarize', { modelID: model.id, providerID: model.providerID, auto: false })
+        await post(api, url + '/summarize', {
+          modelID: model.id,
+          providerID: model.providerID,
+          auto: false,
+        })
       } else if (name === 'abort') {
         draft.paused = true
         setPending('')
@@ -434,9 +540,17 @@ function Project({ directory, sessionID: id, navigate, online, drafts, side, rep
         delete drafts[prefix]
         if (!sid.current) go(target)
       }
-      const body = { agent: job.agent || undefined, variant: job.variant || undefined }
+      const body = {
+        agent: job.agent || undefined,
+        variant: job.variant || undefined,
+      }
       if (model) body.model = cmd ? model.key : { modelID: model.id, providerID: model.providerID }
-      if (cmd) Object.assign(body, { command: cmd[1], arguments: cmd[2] || '', parts: job.files })
+      if (cmd)
+        Object.assign(body, {
+          command: cmd[1],
+          arguments: cmd[2] || '',
+          parts: job.files,
+        })
       else body.parts = [...(job.text ? [{ type: 'text', text: job.text }] : []), ...job.files]
       setPending(target)
       await post(api, '/session/' + target + (cmd ? '/command' : '/prompt_async'), body)
@@ -496,9 +610,20 @@ function Project({ directory, sessionID: id, navigate, online, drafts, side, rep
   function edit(text, parts, retry) {
     const files = parts
       .filter((p) => p.type === 'file' && /^(data:|file:\/\/\/)/.test(p.url))
-      .map(({ url, mime, filename }) => ({ type: 'file', url, mime, filename }))
+      .map(({ url, mime, filename }) => ({
+        type: 'file',
+        url,
+        mime,
+        filename,
+      }))
     if (retry)
-      return submit(null, { text, files, agent: draft.agent, model: draft.model, variant: draft.variant })
+      return submit(null, {
+        text,
+        files,
+        agent: draft.agent,
+        model: draft.model,
+        variant: draft.variant,
+      })
     if ((draft.text || draft.files.length) && !confirm('替换当前草稿？')) return
     Object.assign(draft, { text, files })
     update()
@@ -506,7 +631,9 @@ function Project({ directory, sessionID: id, navigate, online, drafts, side, rep
   }
   const sessions = d.session
     .filter(
-      (s) => !!s.time?.archived === archive && (s.title || '').toLowerCase().includes(query.toLowerCase()),
+      (s) =>
+        !!s.time?.archived === archive &&
+        (s.title || '').toLowerCase().includes(query.toLowerCase()),
     )
     .sort((a, b) => b.time.updated - a.time.updated)
   const list = (
@@ -537,7 +664,12 @@ function Project({ directory, sessionID: id, navigate, online, drafts, side, rep
       </div>
       <div className="search row">
         <Search size={14} />
-        <input ref={search} placeholder="搜索会话" value={query} onChange={(e) => filter(e.target.value)} />
+        <input
+          ref={search}
+          placeholder="搜索会话"
+          value={query}
+          onChange={(e) => filter(e.target.value)}
+        />
       </div>
       <div className="sessions">
         {sessions.map((s) => (
@@ -593,7 +725,12 @@ function Project({ directory, sessionID: id, navigate, online, drafts, side, rep
             </b>
           )}
           {current && (
-            <Icon icon={Ellipsis} title="会话操作" active={options} onClick={() => menu(!options)} />
+            <Icon
+              icon={Ellipsis}
+              title="会话操作"
+              active={options}
+              onClick={() => menu(!options)}
+            />
           )}
           {options && current && (
             <>

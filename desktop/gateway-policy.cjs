@@ -7,7 +7,7 @@ const { posix } = require('node:path')
 const routes = [
   [
     'GET',
-    /^\/(global\/health|global\/event|event|path|project|project\/current|agent|provider|config\/providers|command|skill|mcp|lsp|formatter|permission|question|file\/status|vcs|vcs\/status|experimental\/worktree)$/,
+    /^\/(global\/health|global\/event|event|path|project|project\/current|agent|provider|config|config\/providers|command|skill|mcp|lsp|formatter|permission|question|file\/status|vcs|vcs\/status|experimental\/worktree)$/,
   ],
   ['GET', /^\/project\/[\w-]+\/directories$/],
   ['GET', /^\/file(\/content)?$/, 'path'],
@@ -23,7 +23,10 @@ const routes = [
   ['POST', /^\/session$/],
   ['PATCH', /^\/session\/[\w-]+$/],
   ['DELETE', /^\/session\/[\w-]+(\/message\/[\w-]+)?$/],
-  ['POST', /^\/session\/[\w-]+\/(message|prompt_async|abort|fork|summarize|command|revert|unrevert)$/],
+  [
+    'POST',
+    /^\/session\/[\w-]+\/(message|prompt_async|abort|fork|summarize|command|revert|unrevert)$/,
+  ],
   ['POST', /^\/permission\/[\w-]+\/reply$/],
   ['POST', /^\/question\/[\w-]+\/(reply|reject)$/],
   ['GET', /^\/pty(\/[\w-]+)?$/],
@@ -47,7 +50,10 @@ const isLabel = (s) => isString(s) && s.length > 0 && s.length <= 512 && !/[\x00
 const isObject = (o) => !!o && typeof o === 'object' && !Array.isArray(o)
 const isID = (s) => isLabel(s) && /^[\w-]+$/.test(s)
 const keys = (obj, fields) =>
-  check(isObject(obj) && Object.keys(obj).every((k) => fields.split(' ').includes(k) && k !== ''), 403)
+  check(
+    isObject(obj) && Object.keys(obj).every((k) => fields.split(' ').includes(k) && k !== ''),
+    403,
+  )
 function safePath(path, directory) {
   check(isString(path) && path.length > 0 && path.length <= 4096 && !/[\x00-\x1f\x7f\\]/.test(path))
   check(!path.split('/').includes('..'), 403)
@@ -99,7 +105,11 @@ function parseRoute(req, websocket = false) {
   // The /provider route includes a public catalog. Resolve the UI's request
   // against the connected server's configured provider list instead.
   const target = path === '/provider' ? '/config/providers' : path
-  return { path, directory, remote: target + (query.size ? '?' + query.toString() : '') }
+  return {
+    path,
+    directory,
+    remote: target + (query.size ? '?' + query.toString() : ''),
+  }
 }
 
 function validateParts(parts, directory, filesOnly = false) {
@@ -160,7 +170,8 @@ function validateBody({ path, directory }, body, policy) {
     if (body.time !== undefined) {
       keys(body.time, 'archived')
       check(
-        body.time.archived == null || (Number.isSafeInteger(body.time.archived) && body.time.archived >= 0),
+        body.time.archived == null ||
+          (Number.isSafeInteger(body.time.archived) && body.time.archived >= 0),
       )
     }
   } else if (path.startsWith('/session/')) {
@@ -199,7 +210,8 @@ function validateBody({ path, directory }, body, policy) {
   } else if (path.startsWith('/question/') && action === 'reply') {
     keys(body, 'answers')
     check(
-      Array.isArray(body.answers) && body.answers.every((row) => Array.isArray(row) && row.every(isString)),
+      Array.isArray(body.answers) &&
+        body.answers.every((row) => Array.isArray(row) && row.every(isString)),
     )
   } else if (path === '/pty') {
     keys(body, 'title cwd')
@@ -210,7 +222,9 @@ function validateBody({ path, directory }, body, policy) {
     if (body.title !== undefined) check(isLabel(body.title))
     if (body.size !== undefined) {
       keys(body.size, 'rows cols')
-      check([body.size.rows, body.size.cols].every((n) => Number.isInteger(n) && n > 0 && n <= 4096))
+      check(
+        [body.size.rows, body.size.cols].every((n) => Number.isInteger(n) && n > 0 && n <= 4096),
+      )
     }
   } else keys(body, '')
 }
@@ -253,23 +267,44 @@ function publicProviders(data, policy, trustConfiguredModels, legacy) {
       }
     }
     if (Object.keys(models).length) {
-      providers.push({ id: provider.id, name: provider.name || provider.id, models })
+      providers.push({
+        id: provider.id,
+        name: provider.name || provider.id,
+        models,
+      })
       if (models[defaultID]) defaults[provider.id] = defaultID
     }
   }
   policy.models = allowed
   return legacy
-    ? { all: providers, default: defaults, connected: providers.map((p) => p.id) }
+    ? {
+        all: providers,
+        default: defaults,
+        connected: providers.map((p) => p.id),
+      }
     : { providers, default: defaults }
 }
 
 function publicData(path, data, policy, trustConfiguredModels) {
   switch (path) {
+    case '/config':
+      return Object.fromEntries(
+        ['default_agent', 'model']
+          .filter((key) => isLabel(data?.[key]))
+          .map((key) => [key, data[key]]),
+      )
     case '/provider':
     case '/config/providers':
       return publicProviders(data, policy, trustConfiguredModels, path === '/provider')
     case '/agent':
-      return data.filter((a) => !a.hidden).map((a) => pick(a, 'name description mode native color'))
+      return data
+        .filter((a) => !a.hidden)
+        .map((a) => ({
+          ...pick(a, 'name description mode native color'),
+          ...(isObject(a.model) && isLabel(a.model.providerID) && isLabel(a.model.modelID)
+            ? { model: pick(a.model, 'providerID modelID') }
+            : {}),
+        }))
     case '/command': {
       const commands = data
         .filter((c) => isLabel(c.name) && !blockedCommands.test(c.name))

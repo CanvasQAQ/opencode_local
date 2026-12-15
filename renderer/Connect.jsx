@@ -20,20 +20,16 @@ const modes = [
   ['light', '浅色', Sun],
   ['dark', '深色', Moon],
 ]
-const accountFields = ['host', 'user', 'sshPort', 'port', 'username']
+const accountFields = ['host', 'user', 'port']
 const initial = (p = {}) => ({
   id: p.id,
   host: p.host ?? '',
   user: p.user ?? '',
-  sshPort: p.sshPort ?? '',
   port: p.port ?? 4096,
-  username: p.username ?? 'opencode',
-  password: '',
-  prefix: '',
-  startService: !!p.startService,
+  prefix: p.prefix ?? '',
+  startService: p.startService !== false,
   trustConfiguredModels: !!p.trustConfiguredModels,
-  auto: !!p.auto,
-  clearSecrets: false,
+  auto: p.auto !== false,
 })
 
 function Mark() {
@@ -70,7 +66,6 @@ export default function Connect({
   const [remove, ask] = useState(null)
   const busy = phase === 'connecting' || phase === 'reconnecting'
   const saved = profiles.find((p) => p.id === form.id)
-  const retained = saved?.hasSecret && !form.clearSecrets
   const reset = (p, edit = false) => {
     set(initial(p))
     ask(null)
@@ -79,21 +74,15 @@ export default function Connect({
   function update(name, value) {
     set((prev) => {
       const next = { ...prev, [name]: value }
-      // Switching destination must never carry typed or stored credentials.
-      if (accountFields.includes(name)) {
-        next.prefix = ''
-        next.password = ''
-        next.clearSecrets = true
-        if (saved) {
-          next.auto = false
-          next.trustConfiguredModels = false
-        }
-      }
-      if (name === 'startService' && !value) next.prefix = ''
+      if (saved && accountFields.includes(name)) next.trustConfiguredModels = false
       return next
     })
   }
-  const input = (name) => ({ name, value: form[name], onChange: (e) => update(name, e.target.value) })
+  const input = (name) => ({
+    name,
+    value: form[name],
+    onChange: (e) => update(name, e.target.value),
+  })
   const toggle = (name, label) => (
     <label className="con-check">
       <input
@@ -108,9 +97,10 @@ export default function Connect({
   const submit = (event) => {
     event.preventDefault()
     if (busy) return
-    if (form.startService && !form.prefix.trim() && !(retained && saved?.startService)) {
-      expand(true)
-      requestAnimationFrame(() => document.querySelector('.con-page input[name="prefix"]')?.reportValidity())
+    if (form.startService && !form.prefix.trim()) {
+      requestAnimationFrame(() =>
+        document.querySelector('.con-page input[name="prefix"]')?.reportValidity(),
+      )
       return
     }
     ask(null)
@@ -142,7 +132,12 @@ export default function Connect({
           <section className="con-recents">
             <div className="con-caption">
               最近连接
-              <button aria-label="新建连接" title="新建连接" disabled={busy} onClick={() => reset()}>
+              <button
+                aria-label="新建连接"
+                title="新建连接"
+                disabled={busy}
+                onClick={() => reset()}
+              >
                 <Plus size={16} />
               </button>
             </div>
@@ -150,7 +145,10 @@ export default function Connect({
               {profiles.map((p) => {
                 const title = (p.user ? p.user + '@' : '') + p.host
                 return (
-                  <div key={p.id} className={'con-entry' + (p.id === form.id ? ' con-current' : '')}>
+                  <div
+                    key={p.id}
+                    className={'con-entry' + (p.id === form.id ? ' con-current' : '')}
+                  >
                     {remove === p.id ? (
                       <>
                         <span className="con-name" role="alert" title={title}>
@@ -230,13 +228,38 @@ export default function Connect({
             <div className="con-pair">
               <label>
                 SSH 用户名
-                <input {...input('user')} maxLength={128} spellCheck={false} placeholder="使用 SSH 配置" />
+                <input
+                  {...input('user')}
+                  maxLength={128}
+                  spellCheck={false}
+                  placeholder="使用 SSH 配置"
+                />
               </label>
               <label>
                 服务端口
-                <input {...input('port')} aria-label="服务端口" type="number" min="1" max="65535" required />
+                <input
+                  {...input('port')}
+                  aria-label="服务端口"
+                  type="number"
+                  min="1"
+                  max="65535"
+                  required
+                />
               </label>
             </div>
+            <label>
+              启动前缀
+              <input
+                {...input('prefix')}
+                autoComplete="off"
+                spellCheck={false}
+                maxLength={512}
+                required={form.startService}
+                pattern="\S+"
+                title="仅填写一个程序名或绝对路径"
+                placeholder="程序名或绝对路径"
+              />
+            </label>
             <button
               type="button"
               className="con-details"
@@ -248,53 +271,7 @@ export default function Connect({
             </button>
             {advanced && (
               <div className="con-settings">
-                <div className="con-pair">
-                  <label>
-                    服务用户名
-                    <input {...input('username')} maxLength={128} spellCheck={false} placeholder="opencode" />
-                  </label>
-                  <label>
-                    SSH 端口
-                    <input {...input('sshPort')} type="number" min="1" max="65535" placeholder="默认" />
-                  </label>
-                </div>
-                <label>
-                  服务密码
-                  <input
-                    {...input('password')}
-                    autoComplete="new-password"
-                    maxLength={2048}
-                    type="password"
-                    placeholder={retained ? '留空保留原设置' : '可选，非 SSH 密码'}
-                  />
-                </label>
                 {toggle('startService', '服务未运行时自动启动')}
-                {form.startService && (
-                  <label>
-                    启动前缀
-                    <input
-                      {...input('prefix')}
-                      autoComplete="new-password"
-                      type="password"
-                      maxLength={512}
-                      required={!(retained && saved?.startService)}
-                      pattern="\S+"
-                      title="仅填写一个程序名或绝对路径"
-                      placeholder={
-                        retained && saved?.startService ? '留空保留原设置' : '仅填程序名或绝对路径'
-                      }
-                    />
-                  </label>
-                )}
-                {retained && (
-                  <button
-                    type="button"
-                    className="con-clear"
-                    onClick={() => set({ ...form, clearSecrets: true, prefix: '', password: '' })}
-                  >
-                    清除已保存的密码和前缀
-                  </button>
-                )}
                 {toggle('trustConfiguredModels', '使用服务端完整模型列表')}
                 {toggle('auto', '启动应用时自动连接')}
               </div>

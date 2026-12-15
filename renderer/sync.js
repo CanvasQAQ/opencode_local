@@ -36,6 +36,32 @@ export function remote(directory) {
   }
 }
 export const post = (api, path, body = {}) => api(path, { method: 'POST', body })
+export function defaultsFor(d, sessionID, agentName) {
+  const agents = d.agent.filter((a) => a.mode !== 'subagent')
+  const last = d.message[sessionID]?.findLast((m) => m.role === 'user')
+  const session = d.session.find((s) => s.id === sessionID)
+  const knownAgent = (name) => agents.find((a) => a.name === name)
+  const agent =
+    knownAgent(agentName) ||
+    knownAgent(last?.agent) ||
+    knownAgent(session?.agent) ||
+    knownAgent(d.defaults?.default_agent) ||
+    knownAgent('build') ||
+    (agents.length === 1 ? agents[0] : undefined)
+  const keyOf = (model) => model && model.providerID + '/' + (model.modelID || model.id)
+  const knownModel = (key) => d.models.find((m) => m.key === key)
+  const providerDefaults = [
+    ...new Set(Object.entries(d.providerDefaults || {}).map(([p, m]) => p + '/' + m)),
+  ]
+  const model =
+    knownModel(keyOf(last?.model)) ||
+    knownModel(keyOf(session?.model)) ||
+    knownModel(keyOf(agent?.model)) ||
+    knownModel(d.defaults?.model) ||
+    (providerDefaults.length === 1 ? knownModel(providerDefaults[0]) : undefined) ||
+    (d.models.length === 1 ? d.models[0] : undefined)
+  return { agent: agent?.name || '', model: model?.key || '' }
+}
 const initial = () => ({
   session: [],
   sessionTotal: 0,
@@ -51,6 +77,8 @@ const initial = () => ({
   commands: [],
   skills: [],
   models: [],
+  defaults: {},
+  providerDefaults: {},
   ready: false,
   live: false,
   revision: 0,
@@ -80,13 +108,16 @@ export function useDirectory(directory, sessionID, online, report) {
       try {
         const inclusive = await api('/experimental/session?archived=true&limit=2000')
         const seen = new Set(rows.map((s) => s.id))
-        for (const s of inclusive) if (!seen.has(s.id) && s.time?.archived !== undefined) rows.push(s)
+        for (const s of inclusive)
+          if (!seen.has(s.id) && s.time?.archived !== undefined) rows.push(s)
       } catch {
         if (!rows.some((s) => s.time?.archived)) report('服务端未提供完整的归档列表')
       }
     }
     if (k !== seq.current.list) return
-    d.session = rows.filter((s) => s.directory && clean(s.directory) === clean(directory)).sort(byId)
+    d.session = rows
+      .filter((s) => s.directory && clean(s.directory) === clean(directory))
+      .sort(byId)
     d.sessionTotal = d.session.length
     d.ready = true
     update()
@@ -111,7 +142,8 @@ export function useDirectory(directory, sessionID, online, report) {
       const result = await api(path)
       if (seq.current[key] === i) {
         d[key] = transform(result)
-        if (key === 'session_status') for (const s of d.session) d.session_status[s.id] ??= { type: 'idle' }
+        if (key === 'session_status')
+          for (const s of d.session) d.session_status[s.id] ??= { type: 'idle' }
         update()
       }
     }
@@ -170,9 +202,15 @@ export function useDirectory(directory, sessionID, online, report) {
         if (event.type.startsWith('permission.')) seq.current.permission++
         if (event.type.startsWith('question.')) seq.current.question++
         if (event.type.startsWith('session.')) seq.current.session_status++
-        const result = applyDirectoryEvent(d, event, { onRefresh: recoverSoon })
+        const result = applyDirectoryEvent(d, event, {
+          onRefresh: recoverSoon,
+        })
         if (result?.materialization) recoverSoon()
-        if (event.type === 'session.idle' || p.status?.type === 'idle' || event.type === 'session.error') {
+        if (
+          event.type === 'session.idle' ||
+          p.status?.type === 'idle' ||
+          event.type === 'session.error'
+        ) {
           d.revision++
           recoverSoon()
         }
@@ -191,21 +229,27 @@ export function useDirectory(directory, sessionID, online, report) {
       ['skills', '/skill'],
       ['agent', '/agent'],
       ['models', '/config/providers'],
+      ['defaults', '/config'],
     ].map(([name, path]) =>
       api(path, { signal: AbortSignal.timeout(12000) })
         .then((items) => {
           if (!active) return
+          if (name === 'models') d.providerDefaults = items.default || {}
           d[name] =
             name === 'models'
               ? items.providers.flatMap((p) =>
-                  Object.values(p.models).map((m) => ({ ...m, providerID: p.id, key: p.id + '/' + m.id })),
+                  Object.values(p.models).map((m) => ({
+                    ...m,
+                    providerID: p.id,
+                    key: p.id + '/' + m.id,
+                  })),
                 )
               : items
           update()
         })
         .catch(() => {
           if (!active) return
-          d[name] = []
+          d[name] = name === 'defaults' ? {} : []
           update()
         }),
     )
