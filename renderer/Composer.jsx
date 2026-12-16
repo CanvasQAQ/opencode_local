@@ -1,3 +1,4 @@
+import Usage from './Usage'
 import { Button } from '@/components/ui/button'
 import { useEffect, useRef, useState, useLayoutEffect } from 'react'
 import {
@@ -249,13 +250,6 @@ export default function Composer({
       report(e.message)
     }
   }
-  const tokens = d.message[sessionID]?.findLast((m) => m.role === 'assistant' && m.tokens)?.tokens
-  const total =
-    tokens &&
-    (tokens.total ||
-      ['input', 'output', 'reasoning'].reduce((n, k) => n + (tokens[k] || 0), 0) +
-        (tokens.cache?.read || 0) +
-        (tokens.cache?.write || 0))
   return (
     <div className="composer">
       {queue.map((item, i) => (
@@ -418,12 +412,10 @@ export default function Composer({
           </select>
         )}
         <div className="spacer" />
-        {!!total && (
-          <button className="tokens" title="压缩上下文" onClick={compact}>
-            {total.toLocaleString()}
-            {selected?.limit?.context ? ' / ' + selected.limit.context.toLocaleString() : ''}
-          </button>
-        )}
+        <Usage
+          {...{ d, sessionID, selected, compact }}
+          disabled={!online || busy || sending || !sessionID}
+        />
         {busy && <Icon icon={Square} title="停止生成" onClick={stop} disabled={!online} />}
         <Button
           size="icon"

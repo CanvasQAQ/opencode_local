@@ -18,6 +18,7 @@ const providers = {
           id: 'code',
           name: '示例模型',
           limit: { context: 64000, output: 8192 },
+          cost: { input: 2, output: 5 },
           variants: { low: {}, high: {} },
           capabilities: { reasoning: true, attachment: true },
         },
@@ -175,6 +176,9 @@ async function startFixture() {
         '未匹配命令',
         '危险命令',
         '开发命令',
+        '组合请求',
+        '变更参数',
+        '组合危险',
       ].includes(text)
     ) {
       const ask = {
@@ -200,6 +204,14 @@ async function startFixture() {
         ask.permission = 'bash'
         ask.metadata.command = text === '危险命令' ? 'git reset --hard' : 'npm test'
         ask.patterns = [ask.metadata.command]
+      }
+      if (['组合请求', '变更参数', '组合危险'].includes(text)) {
+        ask.permission = 'bash'
+        ask.patterns = [
+          'env CI=1 sample-tool check --file ' + (text === '变更参数' ? 'b' : 'a'),
+          text === '组合危险' ? 'git reset --hard' : 'git status --short',
+        ]
+        ask.metadata.command = ask.patterns.join(' &&\n  ')
       }
       if (text === '未匹配命令') {
         ask.permission = 'bash'

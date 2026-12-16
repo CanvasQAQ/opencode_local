@@ -1,0 +1,57 @@
+.usageTrigger {
+  anchor-name: --usage-trigger;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  padding-inline: 6px;
+}
+.usageTrigger span {
+  padding-left: 7px;
+  border-left: 1px solid var(--border);
+}
+.usagePopup {
+  position: fixed;
+  position-anchor: --usage-trigger;
+  inset: auto;
+  right: clamp(10px, anchor(right), 100vw - 270px);
+  bottom: calc(anchor(top) + 8px);
+  margin: 0;
+  width: 258px;
+  padding: 15px;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  border-radius: 13px;
+  font-variant-numeric: tabular-nums;
+  max-height: 60vh;
+  overflow: auto;
+}
+.usagePopup p,
+.usagePopup small {
+  display: block;
+  font-size: 12px;
+  margin: 4px 0 0;
+  color: var(--muted);
+}
+.usagePopup dl {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+.usagePopup dl:empty {
+  display: none;
+}
+.usagePopup dl div {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 5px;
+}
+.usagePopup dt {
+  color: var(--muted);
+}
+.usagePopup button {
+  width: 100%;
+  margin-top: 13px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+}

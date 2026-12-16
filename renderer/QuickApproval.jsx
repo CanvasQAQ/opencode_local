@@ -1,9 +1,10 @@
 import { Button } from '@/components/ui/button'
 import runner from './approval-runner.cjs'
 import { useLayoutEffect, useRef, useState } from 'react'
-import { X } from 'lucide-react'
+import { X, ChevronRight, Plus, ShieldCheck } from 'lucide-react'
+import './approval.css'
 import ruleFunctions from '../desktop/approval-rules.cjs'
-const { normalizeRules, directoryRoot } = ruleFunctions
+const { normalizeRules, directoryRoot, commandSuggestions, matchApproval } = ruleFunctions
 
 export function useQuickApproval({
   api,
@@ -69,48 +70,91 @@ export function useQuickApproval({
   )
 }
 
+const lines = (value) =>
+  value
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+const merge = (items) => [...new Set(items)].join('\n')
+function readForm(form) {
+  return normalizeRules({
+    ...form,
+    directories: lines(form.directories),
+    commands: lines(form.commands),
+    reviewCommands: lines(form.reviewCommands),
+  })
+}
+
+function Toggle({ label, detail, checked, change }) {
+  return (
+    <label className="ruleToggle">
+      <span>
+        {label}
+        {detail && <small>{detail}</small>}
+      </span>
+      <input
+        type="checkbox"
+        aria-label={label}
+        checked={checked}
+        onChange={(e) => change(e.target.checked)}
+      />
+    </label>
+  )
+}
+
 export default function QuickApproval({ rules, seed, save, close, records }) {
-  const [form, setForm] = useState(() => ({
-    ...normalizeRules(rules),
-    enabled: seed ? true : rules.enabled === true,
-    reviewCommands: (rules.reviewCommands || []).join('\n'),
-    directories: [
-      ...new Set([
+  const shell = ['bash', 'shell'].includes(seed?.permission)
+  const original = shell ? seed.metadata?.command || '' : ''
+  const [sample, setSample] = useState(original)
+  const [form, setForm] = useState(() => {
+    const suggestion = commandSuggestions(original)
+    return {
+      ...normalizeRules(rules),
+      enabled: !!seed || rules.enabled,
+      reviewCommands: merge(rules.reviewCommands || []),
+      directories: merge([
         ...(rules.directories || []),
         ...(seed?.permission === 'external_directory' && !rules.allExternalDirectories
           ? (seed.patterns || []).map(directoryRoot).filter(Boolean)
           : []),
       ]),
-    ].join('\n'),
-    commands: [
-      ...new Set([
+      commands: merge([
         ...(rules.commands || []),
-        ...(['bash', 'shell'].includes(seed?.permission) &&
-        seed.metadata?.command &&
-        !/[\r\n]/.test(seed.metadata.command)
-          ? [seed.metadata.command]
-          : []),
+        ...(suggestion && !suggestion.compound ? suggestion.exact : []),
       ]),
-    ].join('\n'),
-  }))
+    }
+  })
+  const dialog = useRef()
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
+  const [tab, setTab] = useState(shell ? '命令' : '常规')
   const field = (key, value) => setForm((p) => ({ ...p, [key]: value }))
-  const lines = (value) =>
-    value
-      .split('\n')
-      .map((s) => s.trim())
-      .filter(Boolean)
+  const toggle = (key, label, detail) => (
+    <Toggle {...{ label, detail }} checked={form[key]} change={(v) => field(key, v)} />
+  )
+  const area = (key, label, hint, rows = 3) => (
+    <label className="ruleField">
+      {label}
+      <textarea
+        aria-label={label}
+        rows={rows}
+        spellCheck={false}
+        placeholder={hint}
+        value={form[key]}
+        onChange={(e) => field(key, e.target.value)}
+      />
+    </label>
+  )
+  useLayoutEffect(() => {
+    const el = dialog.current
+    el.showModal()
+    return () => el.close()
+  }, [])
   async function submit(event) {
     event.preventDefault()
     setError('')
     try {
-      const value = normalizeRules({
-        ...form,
-        directories: lines(form.directories),
-        commands: lines(form.commands),
-        reviewCommands: lines(form.reviewCommands),
-      })
+      const value = readForm(form)
       setSaving(true)
       await save(value)
       close()
@@ -120,123 +164,177 @@ export default function QuickApproval({ rules, seed, save, close, records }) {
       setSaving(false)
     }
   }
+  const suggestion = commandSuggestions(sample)
+  const prefixes = suggestion?.prefixes.filter((p) => !lines(form.commands).includes(p)) || []
+  function preview() {
+    if (!suggestion) return '含敏感操作或暂不支持的语法，需手动确认'
+    if (!form.enabled) return '快速批准已关闭'
+    if (suggestion.compound && !form.compound) return '需开启「逐条检查组合命令」'
+    try {
+      const request =
+        original && sample === original
+          ? seed
+          : { permission: 'bash', patterns: [sample], metadata: { command: sample } }
+      const current = readForm(form)
+      if (matchApproval(request, current)) return '匹配，保存后可自动批准'
+      const missing = suggestion.exact.find(
+        (command) =>
+          !matchApproval(
+            { permission: 'bash', patterns: [command], metadata: { command } },
+            current,
+          ),
+      )
+      return missing ? '需手动确认 · ' + missing : '未全部匹配，需手动确认'
+    } catch (e) {
+      return e.message
+    }
+  }
+  function add(prefix) {
+    const old = lines(form.commands)
+    const exact = suggestion.exact.filter(
+      (c) => c === prefix.slice(0, -2) || c.startsWith(prefix.slice(0, -1)),
+    )
+    const remove =
+      original === sample && !suggestion.compound && !(rules.commands || []).includes(original)
+    field('commands', merge([...old.filter((c) => !remove || !exact.includes(c)), prefix]))
+  }
   return (
-    <div className="overlay" onKeyDown={(e) => e.key === 'Escape' && close()}>
-      <section className="quick-settings" role="dialog" aria-label="快速批准">
+    <dialog
+      className="approvalSettings"
+      ref={dialog}
+      aria-label="快速批准"
+      onCancel={close}
+      onKeyDown={(e) => e.stopPropagation()}
+    >
+      <form onSubmit={submit}>
         <header className="row">
+          <ShieldCheck size={18} />
           <h3>快速批准</h3>
           <div className="spacer" />
+          {toggle('enabled', '启用快速批准')}
           <button type="button" className="icon" aria-label="关闭快速批准" onClick={close}>
             <X size={16} />
           </button>
         </header>
-        <form onSubmit={submit}>
-          <div className="quick-body">
-            <label className="choice">
-              <input
-                type="checkbox"
-                checked={form.enabled}
-                onChange={(e) => field('enabled', e.target.checked)}
-              />
-              启用快速批准
-            </label>
-            <p>规则仅用于此连接。匹配后自动回复“允许一次”，未匹配的请求保留手动确认。</p>
-            <label className="choice">
-              <input
-                type="checkbox"
-                checked={form.development}
-                onChange={(e) => field('development', e.target.checked)}
-              />
-              自动批准常用开发操作
-            </label>
-            <small>
-              查看、搜索、创建和编辑文件，Git
-              查询，构建、测试与包管理。脚本和别名可能间接执行危险操作。
-            </small>
-            <label className="choice">
-              <input
-                type="checkbox"
-                checked={form.allExternalDirectories}
-                onChange={(e) => field('allExternalDirectories', e.target.checked)}
-              />
-              自动批准所有外部目录
-            </label>
-            {!form.allExternalDirectories && (
-              <label>
-                自动批准的外部目录
+        <nav aria-label="快速批准设置">
+          {['常规', '命令', '记录'].map((name) => (
+            <button
+              key={name}
+              type="button"
+              aria-pressed={tab === name}
+              onClick={() => setTab(name)}
+            >
+              {name}
+            </button>
+          ))}
+        </nav>
+        <div className="rulesBody" key={tab}>
+          {tab === '常规' && (
+            <>
+              {toggle(
+                'development',
+                '自动批准常用开发操作',
+                '文件读写、Git 查询、构建、测试和包管理。脚本和别名可能有副作用。',
+              )}
+              {toggle(
+                'readOnlyCommands',
+                '自动批准常用查询命令',
+                '仅匹配 pwd、ls 和部分 Git 查询参数。',
+              )}
+              {toggle(
+                'allExternalDirectories',
+                '自动批准所有外部目录',
+                '关闭后仅允许指定目录及其子目录。',
+              )}
+              {!form.allExternalDirectories &&
+                area('directories', '自动批准的外部目录', '每行一个绝对路径')}
+              <button type="button" className="ruleLink" onClick={() => setTab('命令')}>
+                命令前缀与多行匹配
+                <ChevronRight size={15} />
+              </button>
+            </>
+          )}
+          {tab === '命令' && (
+            <>
+              {toggle(
+                'compound',
+                '逐条检查组合命令',
+                '支持换行、续行、&& 和常用 env 前缀。每条都匹配才批准。',
+              )}
+              <details className="ruleBuilder" open={!!original}>
+                <summary>从命令提取规则</summary>
                 <textarea
-                  aria-label="自动批准的外部目录"
+                  aria-label="待检查的命令"
                   rows={3}
-                  placeholder="每行一个绝对路径，包含其子目录"
-                  value={form.directories}
-                  onChange={(e) => field('directories', e.target.value)}
+                  value={sample}
+                  spellCheck={false}
+                  placeholder={'env CI=1 npm run test -- src/a\ngit status --short'}
+                  onChange={(e) => setSample(e.target.value)}
                 />
-              </label>
-            )}
-            <label className="choice">
-              <input
-                type="checkbox"
-                checked={form.readOnlyCommands}
-                onChange={(e) => field('readOnlyCommands', e.target.checked)}
-              />
-              自动批准常用查询命令
-            </label>
-            <small>
-              pwd、ls 和 git status、diff、log、branch 的常用查询参数。组合命令仍需确认。
-            </small>
-            <label>
-              自动批准的完整命令
-              <textarea
-                aria-label="自动批准的完整命令"
-                rows={3}
-                placeholder="每行一条，完整匹配"
-                value={form.commands}
-                onChange={(e) => field('commands', e.target.value)}
-              />
-            </label>
-            <label>
-              始终审核的命令
-              <textarea
-                aria-label="始终审核的命令"
-                rows={3}
-                placeholder="每行一条，如 npm install *"
-                value={form.reviewCommands}
-                onChange={(e) => field('reviewCommands', e.target.value)}
-              />
-            </label>
-            <small>
-              命令默认完整匹配，末尾加空格和 *
-              可匹配后续参数。始终审核、高危操作和复杂命令优先交给你确认。
-            </small>
-            {!!records.length && (
-              <details>
-                <summary>本次运行记录（{records.length}）</summary>
-                <ul>
-                  {records.map((r, i) => (
-                    <li key={i}>
-                      {r.permission} · {r.state}
-                      {r.rule ? ' · ' + r.rule : ''}
-                    </li>
+                {!!sample.trim() && <small role="status">{preview()}</small>}
+                <div className="ruleChoices">
+                  {prefixes.map((prefix) => (
+                    <button
+                      type="button"
+                      key={prefix}
+                      title={'添加前缀 ' + prefix}
+                      onClick={() => add(prefix)}
+                    >
+                      <Plus size={13} />
+                      <code>{prefix}</code>
+                    </button>
                   ))}
-                </ul>
+                  {suggestion &&
+                    suggestion.exact.some((s) => !lines(form.commands).includes(s)) && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          field('commands', merge([...lines(form.commands), ...suggestion.exact]))
+                        }
+                      >
+                        添加精确规则
+                      </button>
+                    )}
+                </div>
               </details>
-            )}
-            {error && (
-              <p className="error" role="alert">
-                {error}
-              </p>
-            )}
+              {area('commands', '自动批准的命令', 'npm run test *\nexample-tool check *')}
+              <small>每行一条。末尾加空格和 * 匹配可变参数，否则完整匹配。</small>
+              {area('reviewCommands', '始终审核的命令', 'npm install *', 2)}
+              <small>始终审核优先。删除、重定向、管道和命令替换保留手动确认。</small>
+            </>
+          )}
+          {tab === '记录' &&
+            (!records.length ? (
+              <p className="dim">本次运行还没有批准记录</p>
+            ) : (
+              [...records].reverse().map((r, i) => (
+                <div className="ruleRecord" key={i}>
+                  <div className="row">
+                    {r.permission}
+                    <div className="spacer" />
+                    {r.state}
+                  </div>
+                  {r.rule && <code>{r.rule}</code>}
+                </div>
+              ))
+            ))}
+        </div>
+        {error && (
+          <div className="error" role="alert">
+            {error}
           </div>
-          <footer className="row end">
-            <Button variant="ghost" type="button" onClick={close}>
-              取消
-            </Button>
-            <Button type="submit" disabled={saving}>
-              保存规则
-            </Button>
-          </footer>
-        </form>
-      </section>
-    </div>
+        )}
+        <footer className="row">
+          <small>仅此连接 · 匹配后回复「允许一次」</small>
+          <div className="spacer" />
+          <Button variant="ghost" type="button" onClick={close}>
+            取消
+          </Button>
+          <Button type="submit" disabled={saving}>
+            保存规则
+          </Button>
+        </footer>
+      </form>
+    </dialog>
   )
 }

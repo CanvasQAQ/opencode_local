@@ -1,0 +1,153 @@
+.approvalSettings {
+  width: min(548px, 94vw);
+  border: 1px solid var(--border);
+  padding: 0;
+  background: var(--bg);
+  color: var(--text);
+  border-radius: 16px;
+  box-shadow: 0 18px 64px #0002;
+  font-size: 13px;
+}
+.approvalSettings::backdrop {
+  background: #12110e38;
+}
+.approvalSettings form {
+  display: flex;
+  flex-direction: column;
+  max-height: min(680px, 90vh);
+}
+.approvalSettings header {
+  padding: 17px 17px 12px 23px;
+  gap: 10px;
+}
+.approvalSettings header .ruleToggle {
+  font-size: 0;
+  gap: 0;
+}
+.approvalSettings header svg {
+  stroke-width: 1.7;
+}
+.approvalSettings nav {
+  display: flex;
+  gap: 20px;
+  padding: 0 24px;
+  border-bottom: 1px solid var(--border);
+}
+.approvalSettings nav button {
+  color: var(--muted);
+  border-radius: 0;
+  padding: 8px 2px 10px;
+  border-bottom: 2px solid transparent;
+}
+.approvalSettings nav button[aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--text);
+  font-weight: 600;
+}
+.rulesBody {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 24px 18px;
+  min-height: min(290px, 45vh);
+}
+.ruleToggle {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  justify-content: space-between;
+  cursor: pointer;
+}
+.rulesBody .ruleToggle,
+.ruleRecord {
+  padding-block: 15px;
+  border-bottom: 1px solid var(--border);
+}
+.ruleToggle small,
+.ruleRecord code,
+.rulesBody > small,
+.ruleBuilder small {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.approvalSettings .ruleToggle input {
+  appearance: none;
+  flex: none;
+  width: 34px;
+  height: 20px;
+  border-radius: 20px;
+  border: none;
+  background: color-mix(in srgb, var(--muted) 45%, var(--bg));
+  padding: 3px;
+  margin: 0;
+  cursor: pointer;
+}
+.ruleToggle input::after {
+  content: '';
+  display: block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: white;
+}
+.approvalSettings .ruleToggle input:checked {
+  background: var(--accent);
+}
+.ruleToggle input:checked::after {
+  transform: translateX(14px);
+}
+.ruleField,
+.ruleBuilder {
+  display: block;
+  margin-top: 14px;
+}
+.ruleBuilder summary,
+.ruleLink {
+  color: var(--primary-text);
+  font-weight: 500;
+}
+.ruleLink {
+  margin-top: 12px;
+  padding-left: 0;
+}
+.rulesBody textarea {
+  display: block;
+  width: 100%;
+  min-height: 54px;
+  margin-top: 7px;
+  background: var(--elevated);
+  color: inherit;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  font:
+    12px/1.6 Menlo,
+    Consolas,
+    monospace;
+  padding: 9px 11px;
+  resize: vertical;
+}
+.ruleChoices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 7px;
+}
+.ruleChoices button {
+  border: 1px solid var(--border);
+  font-size: 12px;
+  padding: 4px 8px;
+  max-width: 100%;
+}
+.ruleChoices code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.approvalSettings footer {
+  border-top: 1px solid var(--border);
+  padding: 13px 22px;
+}
+.approvalSettings .error {
+  padding: 6px 24px;
+}

@@ -56,6 +56,7 @@ async function run() {
     const visible = (text) => page.getByText(text, exact).first().waitFor()
     const input = page.getByLabel('消息', exact)
     async function send(text) {
+      await page.getByRole('dialog', { name: '快速批准' }).waitFor({ state: 'hidden' })
       await input.fill(text)
       await input.press('Enter')
     }
@@ -78,6 +79,19 @@ async function run() {
         document.querySelector('select[aria-label="Agent"]')?.value === 'build' &&
         document.querySelector('select[aria-label="模型"]')?.value === 'demo/code',
     )
+    await button('上下文与费用').click()
+    const details = page.getByLabel('用量详情')
+    await details.waitFor()
+    assert.match(await details.innerText(), /128 \/ 64,000 tokens/)
+    assert.match(await details.innerText(), /会话估算费用/)
+    await button('压缩上下文').waitFor()
+    const popupBox = await details.boundingBox()
+    const triggerBox = await button('上下文与费用').boundingBox()
+    assert.ok(Math.abs(popupBox.x + popupBox.width - triggerBox.x - triggerBox.width) < 2)
+    assert.ok(Math.abs(popupBox.y + popupBox.height - triggerBox.y + 8) < 2)
+    await page.screenshot({ path: path.join(output, 'usage.png'), scale: 'css' })
+    await page.keyboard.press('Escape')
+    await details.waitFor({ state: 'hidden' })
     console.log('✓ Restored workspace and selected named Agent and model defaults')
     // Only use local fixtures. A second, untrusted loopback origin must never
     // receive a request, even with CORS checks disabled for this fetch.
@@ -238,6 +252,7 @@ async function run() {
     assert.equal(await allDirs.isChecked(), true)
     assert.equal(await dirList.count(), 0)
     await page.getByLabel('自动批准常用查询命令', exact).check()
+    await page.screenshot({ path: path.join(output, 'approval-settings.png'), scale: 'css' })
     await button('保存规则').click()
     const auto = page.waitForRequest(
       (r) => r.url().includes('/permission/') && r.method() === 'POST',
@@ -249,7 +264,14 @@ async function run() {
     await button('拒绝').click()
     await button('停止生成').waitFor({ state: 'hidden' })
     await button('快速批准 · 开').click()
+    await button('命令').click()
+    await page.getByText('从命令提取规则', exact).click()
+    await page.getByLabel('待检查的命令', exact).fill('env CI=1 npm test\ngit status')
+    await visible('需开启「逐条检查组合命令」')
+    await page.getByLabel('逐条检查组合命令', exact).check()
     await page.getByLabel('始终审核的命令', exact).fill('npm test')
+    await visible('需手动确认 · npm test')
+    await page.getByLabel('逐条检查组合命令', exact).uncheck()
     await button('保存规则').click()
     await send('开发命令')
     await button('拒绝').click()
@@ -287,12 +309,28 @@ async function run() {
     )
     await send('未匹配命令')
     await button('添加快速规则').click()
-    assert.equal(
-      await page.getByLabel('自动批准的完整命令', exact).inputValue(),
-      'example-tool check',
-    )
+    assert.equal(await page.getByLabel('自动批准的命令', exact).inputValue(), 'example-tool check')
     await button('保存规则').click()
     await visible('收到：once')
+    await button('停止生成').waitFor({ state: 'hidden' })
+    await button('快速批准 · 开').click()
+    await button('取消').click()
+    await send('组合请求')
+    await button('添加快速规则').click()
+    await page.getByLabel('逐条检查组合命令', exact).check()
+    await button('sample-tool check *').click()
+    await visible('匹配，保存后可自动批准')
+    await page.screenshot({ path: path.join(output, 'approval-prefix.png'), scale: 'css' })
+    await button('保存规则').click()
+    await button('停止生成').waitFor({ state: 'hidden' })
+    const repeated = page.waitForRequest(
+      (r) => r.url().includes('/permission/') && r.method() === 'POST',
+    )
+    await send('变更参数')
+    assert.equal((await repeated).postDataJSON().reply, 'once')
+    await button('停止生成').waitFor({ state: 'hidden' })
+    await send('组合危险')
+    await button('拒绝').click()
     await button('停止生成').waitFor({ state: 'hidden' })
     await button('快速批准 · 开').click()
     await page.getByLabel('启用快速批准', exact).uncheck()

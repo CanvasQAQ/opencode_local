@@ -164,3 +164,110 @@ test('all external directory prompts default to once without widening separate c
     assert.equal(matchApproval(permission('write', ['/other/a']), rules), null)
   }
 })
+
+test('opt-in env and compound approvals require every invocation and server pattern', () => {
+  const rules = normalizeRules({
+    enabled: true,
+    compound: true,
+    commands: ['example-tool check *'],
+    reviewCommands: ['npm install *'],
+  })
+  const steps = ['env CI=1 NODE_ENV=test example-tool check --file a.js', 'git status --short']
+  const script = steps.join(' &&\n  ') + '\nNO_COLOR=1 npm run build'
+  for (const raw of [
+    script,
+    '/usr/bin/env LANG=C git status',
+    'env CI="true" NODE_ENV=test npm test',
+    'env -- CI=true npm test',
+    'CI=1 npm test',
+    'env NO_COLOR=1 npm run build \\\n  -- --mode test',
+  ]) {
+    const request = permission('bash', [raw], raw)
+    assert.equal(matchApproval(request, { ...rules, compound: false }), null)
+    assert.equal(matchApproval(request, rules)?.kind, 'compound', raw)
+  }
+  assert.ok(matchApproval(permission('shell', [...steps, 'npm run build'], script), rules))
+  for (const patterns of [
+    [...steps, 'rm a'],
+    ['unknown'],
+    ['npm install x'],
+    ['git log'],
+    ['npm *'],
+  ])
+    assert.equal(matchApproval(permission('bash', patterns, script), rules), null)
+  for (const command of [
+    'env',
+    'env *',
+    'env -S "npm test"',
+    'env PATH=/tmp npm test',
+    'LD_PRELOAD=x git status',
+    'env GIT_CONFIG_COUNT=1 git status',
+    'env NODE_OPTIONS=foo npm test',
+    'env CI=1 sh -c pwd',
+    'env CI=1 env rm file',
+    'env CI=1 npm install x',
+    'git status\nunknown',
+    'git status && rm file',
+    'git status\n git push --force',
+    'git status\ncat <<EOF\nrm file\nEOF',
+    'npm test | cat',
+    'git status > file',
+    'npm test; ls',
+    'npm test &&',
+    'git status\ncat $(pwd)',
+    'env CI=1 git reset --hard',
+    "cat 'one\ntwo'",
+    'git status\nexample-tool checker',
+    'git status\nenv CI=1 example-tool check --exec=rm',
+  ])
+    assert.equal(
+      matchApproval(permission('bash', [command], command), {
+        ...rules,
+        commands: [...rules.commands, 'env *'],
+      }),
+      null,
+      command,
+    )
+  assert.equal(
+    matchApproval(permission('bash', [script], script), {
+      ...rules,
+      reviewCommands: ['git status *'],
+    }),
+    null,
+  )
+})
+
+test('suggestions strip env values and never suggest a broad interpreter rule', () => {
+  const { commandSuggestions } = require('../desktop/approval-rules.cjs')
+  assert.deepEqual(
+    commandSuggestions('env CI=1 npm run lint -- src/a\nexample-tool check --name b'),
+    {
+      exact: ['npm run lint -- src/a', 'example-tool check --name b'],
+      prefixes: ['npm run lint *', 'example-tool check *'],
+      compound: true,
+    },
+  )
+  assert.deepEqual(commandSuggestions('python3 script.py').prefixes, [])
+  assert.deepEqual(commandSuggestions('ls *').exact, [])
+  assert.equal(commandSuggestions('env SECRET=value npm test'), null)
+  assert.equal(commandSuggestions('npm test\nrm file'), null)
+})
+
+test('env preserves quoted whitespace and never bypasses an env review rule', () => {
+  const rules = normalizeRules({
+    enabled: true,
+    development: false,
+    compound: true,
+    commands: ['example-tool "a b"'],
+  })
+  const check = (raw, options = rules) => matchApproval(permission('bash', [raw], raw), options)
+  assert.ok(check('env CI=1 example-tool "a b"'))
+  assert.equal(check('env CI=1 example-tool "a  b"'), null)
+  assert.equal(
+    check('CI=1 /usr/bin/env example-tool "a b"', {
+      ...rules,
+      reviewCommands: ['env *'],
+    }),
+    null,
+  )
+})

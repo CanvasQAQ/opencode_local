@@ -25,6 +25,7 @@ function normalizeRules(value = {}) {
   return {
     enabled: value.enabled === true,
     development: value.development !== false,
+    compound: value.compound === true,
     allExternalDirectories: value.allExternalDirectories !== false,
     reviewCommands: lines(value.reviewCommands || []),
     readOnlyCommands: value.readOnlyCommands === true,
@@ -120,6 +121,120 @@ function listed(list, command) {
       : command === rule,
   )
 }
+// Only strip a small set of inert settings. Shell startup, search paths, loaders,
+// Git configuration and env's option language must never become transparent.
+const setting =
+  /^(?:CI|NO_COLOR|FORCE_COLOR|TERM|COLORTERM|LANG|LC_ALL|LC_CTYPE|LC_MESSAGES|TZ|NODE_ENV|PYTHONUNBUFFERED|PYTHONDONTWRITEBYTECODE|PYTHONUTF8|CARGO_TERM_COLOR|RUST_BACKTRACE|CMAKE_BUILD_TYPE|OMP_NUM_THREADS)=(['"]?)[a-zA-Z0-9_./:@,+-]*\1$/
+const basename = (value) => value.split('/').pop()
+
+function invocation(source) {
+  let command = source.trim()
+  const tokens = [...command.matchAll(/[^ ]+/g)]
+  let i = 0
+  while (setting.test(tokens[i]?.[0])) i++
+  const env = ['env', '/usr/bin/env', '/bin/env'].includes(tokens[i]?.[0])
+  if (env) {
+    i++
+    if (tokens[i]?.[0] === '--') i++
+    while (setting.test(tokens[i]?.[0])) i++
+  }
+  if (!tokens[i]) return null
+  const wrapped = i > 0
+  if (wrapped) command = command.slice(tokens[i].index)
+  const words = parseCommand(command)
+  if (!words?.length || !/^[a-zA-Z0-9_./+@-]+$/.test(words[0]) || words[0].startsWith('-'))
+    return null
+  const program = basename(words[0])
+  if (!program || program === 'env' || requiresReview(words)) return null
+  const variants = [source.trim(), command, words.join(' '), [program, ...words.slice(1)].join(' ')]
+  if (env) variants.push('env ' + command)
+  if (program === 'git') {
+    const args = words.slice(1)
+    while (args[0] === '-C' && args.length > 2) args.splice(0, 2)
+    variants.push(['git', ...args].join(' '))
+  }
+  return { command, words, variants, wrapped }
+}
+
+// Deliberately accept a small shell subset. Each segment must independently
+// parse, including balanced quotes. Never evaluate or expand any shell text.
+function commandSteps(raw) {
+  if (typeof raw !== 'string' || !raw.trim() || raw.length > 32768 || /[\r#]/.test(raw)) return null
+  const joined = raw.trim().replace(/(?<= )\\\n */g, '')
+  if (/\\/.test(joined)) return null
+  const segments = joined.split(/&&[ \t\n]*|\n+/)
+  if (segments.length > 100) return null
+  const steps = segments.map(invocation)
+  if (steps.some((step) => !step)) return null
+  return steps
+}
+
+function matchesStep(step, rules) {
+  const { command, words, variants } = step
+  if (variants.some((v) => listed(rules.reviewCommands || [], v))) return null
+  if (listed(rules.commands, command)) return 'command'
+  if (rules.readOnlyCommands && readOnlyCommand(command)) return 'readOnly'
+  if (rules.development && developmentCommand(words)) return 'development'
+  return null
+}
+
+function shellApproval(raw, patterns, rules) {
+  const steps = commandSteps(raw)
+  if (!steps || listed(rules.reviewCommands || [], raw.trim())) return null
+  const grouped =
+    steps.length > 1 || steps[0].wrapped || raw.trim().includes('\n') || patterns.length > 1
+  if (grouped && !rules.compound) return null
+  const kinds = steps.map((step) => matchesStep(step, rules))
+  if (kinds.some((kind) => !kind)) return null
+  for (const pattern of patterns) {
+    if (pattern === raw) continue
+    const parts = commandSteps(pattern)
+    if (
+      !parts ||
+      parts.some(
+        (part) => !matchesStep(part, rules) || !steps.some((s) => s.command === part.command),
+      )
+    )
+      return null
+  }
+  return { kind: grouped ? 'compound' : kinds[0], label: steps.map((s) => s.command).join(' · ') }
+}
+
+// Offer literal, token-bounded prefixes. Avoid suggesting unrestricted
+// interpreters or forwarding tools, and never persist env assignments.
+function commandSuggestions(raw) {
+  const steps = commandSteps(raw)
+  if (!steps) return null
+  const prefixes = new Set()
+  for (const { command, words } of steps) {
+    const first = basename(words[0])
+    const sub = words[1]
+    let length = 1
+    if (
+      /^(?:python[\d.]*|node|ruby|perl|php|deno|lua|npx|ssh|docker|kubectl|command|time|timeout|nice|busybox)$/.test(
+        first,
+      )
+    ) {
+      if (
+        !/^python[\d.]*$/.test(first) ||
+        sub !== '-m' ||
+        !/^(pytest|unittest|pip)$/.test(words[2])
+      )
+        continue
+      length = 3
+    } else if (sub && /^[a-zA-Z][\w-]*$/.test(sub) && !common.has(first)) {
+      length = sub === 'run' && /^[a-zA-Z][\w:-]*$/.test(words[2] || '') ? 3 : 2
+    } else if (Object.hasOwn(tasks, first)) continue
+    const prefix = words.slice(0, length).join(' ')
+    if (command === prefix || command.startsWith(prefix + ' ')) prefixes.add(prefix + ' *')
+  }
+  return {
+    exact: [...new Set(steps.map((s) => s.command).filter((c) => !c.endsWith(' *')))],
+    prefixes: [...prefixes],
+    compound: steps.length > 1 || steps[0].wrapped || raw.trim().includes('\n'),
+  }
+}
+
 function within(root, path) {
   return root === '/' || path === root || path.startsWith(root + '/')
 }
@@ -132,33 +247,10 @@ function matchApproval(item, rules, directory) {
   const raw =
     item.metadata?.command ??
     (shell && patterns.length === 1 && !/[*?\[\]]/.test(patterns[0]) ? patterns[0] : null)
+  if (shell) return shellApproval(raw, patterns, rules)
   if (raw != null) {
-    if (typeof raw !== 'string') return null
-    const command = raw.trim()
-    const words = parseCommand(command)
-    if (requiresReview(words)) return null
-    const canonical = words.join(' ')
-    const simple = [words[0].split('/').pop(), ...words.slice(1)].join(' ')
-    const variants = [command, canonical, simple]
-    if (words[0].split('/').pop() === 'git') {
-      const args = words.slice(1)
-      while (args[0] === '-C' && args.length > 2) args.splice(0, 2)
-      variants.push(['git', ...args].join(' '))
-    }
-    if (variants.some((c) => listed(rules.reviewCommands || [], c))) return null
-    if (shell) {
-      if (
-        patterns.length > 1 ||
-        patterns.some((p) => p !== command && requiresReview(parseCommand(p)))
-      )
-        return null
-      if (listed(rules.commands, command)) return { kind: 'command', label: command }
-      if (rules.readOnlyCommands && readOnlyCommand(command))
-        return { kind: 'readOnly', label: command }
-      if (rules.development && developmentCommand(words))
-        return { kind: 'development', label: command }
-      return null
-    }
+    const step = typeof raw === 'string' && invocation(raw)
+    if (!step || step.variants.some((c) => listed(rules.reviewCommands || [], c))) return null
   }
   if (!patterns.length) return null
   if (item.permission === 'external_directory') {
@@ -187,4 +279,10 @@ function matchApproval(item, rules, directory) {
     return null
   return { kind: 'file', label: patterns.join(', ') }
 }
-module.exports = { normalizeRules, matchApproval, directoryRoot, readOnlyCommand }
+module.exports = {
+  commandSuggestions,
+  normalizeRules,
+  matchApproval,
+  directoryRoot,
+  readOnlyCommand,
+}
