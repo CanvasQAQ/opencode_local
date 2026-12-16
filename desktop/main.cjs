@@ -5,6 +5,7 @@ const { SshConnection } = require('./ssh.cjs')
 const { createStore } = require('./store.cjs')
 const { startServer } = require('./server.cjs')
 const { createGateway } = require('./gateway.cjs')
+const { checkImage, saveImage } = require('./chat-image.cjs')
 
 // Keep existing profiles, plugins and the single-instance lock together on upgrades.
 const previousName = 'Chamber Local'
@@ -182,6 +183,19 @@ async function start() {
     ]),
   )
   win.setMenuBarVisibility(false)
+  function currentGateway(directory) {
+    const workspace = store.read().profiles.find((p) => p.id === desired?.profile.id)?.workspace
+    if (!gateway || !workspace?.directory || workspace.directory !== directory)
+      throw Error('当前项目已变化，请重新选择文件')
+    return gateway
+  }
+  async function destination(name) {
+    const result = await dialog.showSaveDialog(win, {
+      title: '下载文件',
+      defaultPath: path.join(app.getPath('downloads'), name),
+    })
+    return result.canceled ? null : result.filePath
+  }
   ipcMain.handle('local', async (event, action, data) => {
     if (
       event.sender !== wc ||
@@ -198,6 +212,23 @@ async function start() {
         case 'workspace':
           if (desired && data.id === desired.profile.id) store.workspace(data.id, data)
           return
+        case 'download':
+          return await currentGateway(data.directory).download(
+            data.directory,
+            data.file,
+            destination,
+          )
+        case 'previewImage': {
+          const active = currentGateway(data.directory)
+          const image = await active.previewImage(data.directory, data.file)
+          if (active !== currentGateway(data.directory)) throw Error('连接已变化，请重试')
+          return image
+        }
+        case 'saveImage':
+          return await saveImage(data.filename, data.dataUrl, destination)
+        case 'checkImage':
+          checkImage(data)
+          return { ok: true }
         case 'approvalRules':
           if (desired?.profile.id !== data.id) throw Error('连接已变化，请重新打开设置')
           return store.approvalRules(data.id, data.rules)
@@ -216,12 +247,13 @@ async function start() {
           return disconnect()
       }
     } catch (error) {
+      if (!error.code && /^[\u4e00-\u9fff]/.test(error.message)) return { error: error.message }
+      if (action === 'previewImage' || action === 'checkImage')
+        return { error: '图片读取失败，请检查连接和文件' }
+      if (action === 'saveImage') return { error: '保存图片失败，请检查本地保存位置' }
+      if (action === 'download') return { error: '下载失败，请检查连接和本地保存位置' }
       return {
-        error: error.code
-          ? '无法读写本地设置'
-          : /^[\u4e00-\u9fff]/.test(error.message)
-            ? error.message
-            : '无法更新连接设置',
+        error: error.code ? '无法读写本地设置' : '无法更新连接设置',
       }
     }
   })

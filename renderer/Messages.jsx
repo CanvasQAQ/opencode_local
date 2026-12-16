@@ -1,7 +1,7 @@
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import runner from './approval-runner.cjs'
-import { memo, useLayoutEffect, useRef, useState, useMemo } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import {
   Ellipsis,
   GitFork,
@@ -15,12 +15,12 @@ import {
   Terminal,
   LoaderCircle,
 } from 'lucide-react'
-import { renderMarkdownSync } from '@/components/chat/markdown/markdownCore'
+import ChatFiles, { ChatText, ChatAttachment } from './ChatFiles'
 import { messagesBefore } from '@/sync/message-ordering'
 import { getVisiblePermissionPatterns } from '@/components/chat/permissionCardPatterns'
-import hljs from 'highlight.js/lib/common'
 import 'katex/dist/katex.min.css'
 import { post } from './sync'
+import { copyFragment } from './message-copy'
 export function Icon({ icon: Glyph, title, active, ...rest }) {
   return (
     <Button
@@ -36,109 +36,79 @@ export function Icon({ icon: Glyph, title, active, ...rest }) {
     </Button>
   )
 }
-const Markdown = memo(function Markdown({ text }) {
-  const html = useMemo(() => {
-    const template = document.createElement('template')
-    template.innerHTML = renderMarkdownSync(text, 'label')
-    const root = template.content
-    root
-      .querySelectorAll('img,video,iframe,audio,source,object,embed,link,form,style')
-      .forEach((el) => el.remove())
-    root.querySelectorAll('[href],[src],[srcset]').forEach((el) => {
-      const href = el.getAttribute('href')
-      if (
-        el.tagName === 'A' &&
-        href &&
-        !/^(?:#|\/\/|[a-z][\w+.-]*:)/i.test(href.replace(/^file:\/\/\//i, '/'))
-      ) {
-        try {
-          const [path, hash] = href.replace(/^file:\/\/\//i, '/').split('#')
-          const button = document.createElement('button')
-          button.className = 'file-link'
-          button.dataset.path = decodeURIComponent(path)
-          button.dataset.line = hash?.match(/^L?(\d+)/)?.[1] || ''
-          button.textContent = el.textContent
-          el.replaceWith(button)
-        } catch {}
-      }
-      el.removeAttribute('href')
-      el.removeAttribute('src')
-      el.removeAttribute('srcset')
-      el.removeAttribute('target')
-    })
-    root.querySelectorAll('pre code').forEach((el) => {
-      const lang = el.className.match(/language-([\w+-]+)/)?.[1]
-      if (lang && hljs.getLanguage(lang) && el.textContent.length < 80000)
-        el.innerHTML = hljs.highlight(el.textContent, {
-          language: lang,
-          ignoreIllegals: true,
-        }).value
-      const btn = document.createElement('button')
-      btn.className = 'copyCode'
-      btn.textContent = '复制'
-      el.parentNode.prepend(btn)
-    })
-    return template.innerHTML
-  }, [text])
+function ToolBlock({ label, children }) {
+  if (!children) return null
   return (
-    <div
-      className="markdown"
-      dangerouslySetInnerHTML={{ __html: html }}
-      onClick={(e) => {
-        const btn = e.target.closest('.copyCode')
-        if (btn)
-          navigator.clipboard
-            .writeText(btn.parentNode.querySelector('code').textContent)
-            .then(() => {
-              btn.textContent = '已复制'
-              setTimeout(() => (btn.textContent = '复制'), 1400)
-            })
-            .catch(() => (btn.textContent = '无法复制'))
-      }}
-    />
+    <div className="copy-block">
+      <pre>{children}</pre>
+      <button type="button" className="copy-fragment" aria-label={label} title={label} />
+    </div>
   )
-})
-function Part({ part, user, navigate }) {
+}
+function Part({ part, user, navigate, turn, complete }) {
   if (part.type === 'text' && !part.ignored && !part.synthetic)
-    return user ? <div className="userText">{part.text}</div> : <Markdown text={part.text || ''} />
+    return <ChatText text={part.text || ''} user={user} turn={turn} preview={!user && complete} />
   if (part.type === 'reasoning' && part.text)
     return (
       <details>
         <summary>思考过程</summary>
-        <Markdown text={part.text} />
+        <ChatText text={part.text} turn={turn} />
       </details>
     )
-  if (part.type === 'file') return <span className="fileLabel">{part.filename || part.mime}</span>
+  if (part.type === 'file') return <ChatAttachment part={part} turn={turn} />
   if (part.type === 'agent') return <span className="fileLabel">@{part.name}</span>
   if (part.type === 'compaction') return <small>已压缩上下文</small>
   if (part.type === 'tool') {
     const s = part.state || {},
       sub = s.metadata?.sessionId || s.metadata?.sessionID
     return (
-      <details className="tool">
-        <summary>
-          <Terminal size={14} />
-          <span>
-            {part.tool}　{s.title || s.input?.command || s.input?.filePath || ''}
-          </span>
-          <small>
-            {{ completed: '完成', running: '运行中', error: '失败', pending: '等待' }[s.status] ||
-              s.status}
-          </small>
-        </summary>
-        {sub && (
-          <button onClick={() => navigate(sub)}>
-            打开子会话 <ChevronRight size={13} />
-          </button>
-        )}
-        <pre>{JSON.stringify(s.input, null, 2)}</pre>
-        {(s.output || s.error) && <pre>{String(s.error || s.output)}</pre>}
-      </details>
+      <>
+        <details className="tool">
+          <summary>
+            <Terminal size={14} />
+            <span>
+              {part.tool}　{s.title || s.input?.command || s.input?.filePath || ''}
+            </span>
+            <small>
+              {{ completed: '完成', running: '运行中', error: '失败', pending: '等待' }[s.status] ||
+                s.status}
+            </small>
+          </summary>
+          {sub && (
+            <button onClick={() => navigate(sub)}>
+              打开子会话 <ChevronRight size={13} />
+            </button>
+          )}
+          <ToolBlock label="复制工具输入">{JSON.stringify(s.input, null, 2)}</ToolBlock>
+          {(s.output || s.error) && (
+            <ToolBlock label={s.error ? '复制工具错误' : '复制工具输出'}>
+              {String(s.error || s.output)}
+            </ToolBlock>
+          )}
+        </details>
+        {Array.isArray(s.attachments) &&
+          s.attachments.map((file, i) =>
+            file?.url || file?.source?.path ? (
+              <ChatAttachment key={file.id || i} part={file} turn={turn} />
+            ) : null,
+          )}
+      </>
     )
   }
   return null
 }
-export function Transcript({ d, session, action, edit, navigate, manage, openFile }) {
+export function Transcript({
+  d,
+  session,
+  action,
+  edit,
+  navigate,
+  manage,
+  openFile,
+  directory,
+  online,
+  onMention,
+}) {
   const id = session?.id
   const rows = messagesBefore(d.message[id] || [], session?.revert?.messageID)
   const ref = useRef(),
@@ -148,6 +118,12 @@ export function Transcript({ d, session, action, edit, navigate, manage, openFil
   useLayoutEffect(() => {
     sticky.current = true
     setLimit(75)
+    const el = ref.current
+    const observer = new ResizeObserver(() => {
+      if (sticky.current) el.scrollTop = el.scrollHeight
+    })
+    observer.observe(el.querySelector('.page'))
+    return () => observer.disconnect()
   }, [id])
   useLayoutEffect(() => {
     const el = ref.current
@@ -157,8 +133,8 @@ export function Transcript({ d, session, action, edit, navigate, manage, openFil
     <div
       className="transcript"
       onClick={(e) => {
-        const file = e.target.closest('button.file-link')?.dataset
-        if (file?.path) openFile({ path: file.path, line: Number(file.line) })
+        const copy = e.target.closest('button.copy-fragment')
+        if (copy) return copyFragment(copy)
       }}
       ref={ref}
       onScroll={(e) => {
@@ -166,93 +142,106 @@ export function Transcript({ d, session, action, edit, navigate, manage, openFil
         sticky.current = el.scrollHeight - el.scrollTop - el.clientHeight < 90
       }}
     >
-      <div className="page">
-        {rows.length > limit && (
-          <button
-            className="more"
-            onClick={() => {
-              const el = ref.current,
-                old = el.scrollHeight
-              setLimit((n) => n + 100)
-              requestAnimationFrame(() => {
-                el.scrollTop += el.scrollHeight - old
-              })
-            }}
-          >
-            展开更早的消息
-          </button>
-        )}
-        {!rows.length && (
-          <div className="empty">{id && !d.loaded[id] ? '正在读取会话…' : '新会话'}</div>
-        )}
-        {rows.slice(-limit).map((m) => {
-          const parts = d.part[m.id] || [],
-            user = m.role === 'user'
-          const text = parts
-            .filter((p) => p.type === 'text' && !p.synthetic)
-            .map((p) => p.text)
-            .join('\n')
-          return (
-            <article key={m.id} className={user ? 'user' : 'assistant'}>
-              <header>
-                {user ? '你' : m.agent || 'OpenCode'}
-                <time>
-                  {m.time?.created
-                    ? new Date(m.time.created).toLocaleTimeString([], {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })
-                    : ''}
-                </time>
-                <div className="row messageActions">
-                  <Icon
-                    title="管理消息"
-                    icon={Ellipsis}
-                    onClick={() => manage({ action: '修改消息片段', messageID: m.id, parts })}
+      <ChatFiles key={id} {...{ directory, online, openFile, onMention }}>
+        <div className="page">
+          {rows.length > limit && (
+            <button
+              className="more"
+              onClick={() => {
+                const el = ref.current,
+                  old = el.scrollHeight
+                setLimit((n) => n + 100)
+                requestAnimationFrame(() => {
+                  el.scrollTop += el.scrollHeight - old
+                })
+              }}
+            >
+              展开更早的消息
+            </button>
+          )}
+          {!rows.length && (
+            <div className="empty">{id && !d.loaded[id] ? '正在读取会话…' : '新会话'}</div>
+          )}
+          {rows.slice(-limit).map((m) => {
+            const parts = d.part[m.id] || [],
+              user = m.role === 'user'
+            const text = parts
+              .filter((p) => p.type === 'text' && !p.synthetic)
+              .map((p) => p.text)
+              .join('\n')
+            return (
+              <article key={m.id} className={user ? 'user' : 'assistant'}>
+                <header>
+                  {user ? '你' : m.agent || 'OpenCode'}
+                  <time>
+                    {m.time?.created
+                      ? new Date(m.time.created).toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })
+                      : ''}
+                  </time>
+                  <div className="row messageActions">
+                    <Icon
+                      title="管理消息"
+                      icon={Ellipsis}
+                      onClick={() => manage({ action: '修改消息片段', messageID: m.id, parts })}
+                    />
+                    {text && (
+                      <Icon
+                        title="复制消息"
+                        icon={copied === m.id ? Check : Clipboard}
+                        onClick={() =>
+                          navigator.clipboard
+                            .writeText(text)
+                            .then(() => {
+                              setCopied(m.id)
+                              setTimeout(() => setCopied(''), 1200)
+                            })
+                            .catch(() => {})
+                        }
+                      />
+                    )}
+                    {user && (
+                      <Icon
+                        title="编辑并重新发送"
+                        icon={Pencil}
+                        onClick={() => edit(text, parts)}
+                      />
+                    )}
+                    {user && (
+                      <Icon
+                        title="重试此消息"
+                        icon={RotateCcw}
+                        onClick={() => edit(text, parts, true)}
+                      />
+                    )}
+                    <Icon title="从此处分叉" icon={GitFork} onClick={() => action('fork', m.id)} />
+                    {user && (
+                      <Icon
+                        title="撤销至此消息"
+                        icon={Undo2}
+                        onClick={() => action('revert', m.id)}
+                      />
+                    )}
+                  </div>
+                </header>
+                {parts.map((p, i) => (
+                  <Part
+                    key={p.id || i}
+                    part={p}
+                    user={user}
+                    navigate={navigate}
+                    turn={m.id}
+                    complete={!!m.time?.completed || d.session_status[id]?.type === 'idle'}
                   />
-                  {text && (
-                    <Icon
-                      title="复制消息"
-                      icon={copied === m.id ? Check : Clipboard}
-                      onClick={() =>
-                        navigator.clipboard
-                          .writeText(text)
-                          .then(() => {
-                            setCopied(m.id)
-                            setTimeout(() => setCopied(''), 1200)
-                          })
-                          .catch(() => {})
-                      }
-                    />
-                  )}
-                  {user && (
-                    <Icon title="编辑并重新发送" icon={Pencil} onClick={() => edit(text, parts)} />
-                  )}
-                  {user && (
-                    <Icon
-                      title="重试此消息"
-                      icon={RotateCcw}
-                      onClick={() => edit(text, parts, true)}
-                    />
-                  )}
-                  <Icon title="从此处分叉" icon={GitFork} onClick={() => action('fork', m.id)} />
-                  {user && (
-                    <Icon
-                      title="撤销至此消息"
-                      icon={Undo2}
-                      onClick={() => action('revert', m.id)}
-                    />
-                  )}
-                </div>
-              </header>
-              {parts.map((p, i) => (
-                <Part key={p.id || i} part={p} user={user} navigate={navigate} />
-              ))}
-              {m.error && <p className="error">{m.error.data?.message || m.error.name}</p>}
-            </article>
-          )
-        })}
-      </div>
+                ))}
+                {m.error && <p className="error">{m.error.data?.message || m.error.name}</p>}
+              </article>
+            )
+          })}
+        </div>
+      </ChatFiles>
     </div>
   )
 }

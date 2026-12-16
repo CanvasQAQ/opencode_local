@@ -3,7 +3,7 @@ import { Input } from '@/components/ui/input'
 import { SessionList, SessionContext } from './SessionList'
 import { referenceHint } from './sessions.mjs'
 import ServerActions from './ServerActions'
-import { useEffect, useState, useRef } from 'react'
+import { useCallback, useEffect, useState, useRef } from 'react'
 import {
   Copy,
   FolderPlus,
@@ -348,6 +348,8 @@ export default function Workspace({ status, profile, theme, onTheme, onDisconnec
             setQuickSeed(item || null)
             showQuickSettings(true)
           }}
+          inspectorWidth={ctx.inspectorWidth}
+          resizeInspector={(inspectorWidth) => patch({ inspectorWidth })}
           navigate={(id) => patch({ sessionID: id })}
         />
       ) : (
@@ -397,6 +399,8 @@ function Project({
   directory,
   sessionID: id,
   navigate,
+  inspectorWidth,
+  resizeInspector,
   online,
   drafts,
   side,
@@ -406,11 +410,20 @@ function Project({
   approval,
   openQuickSettings,
 }) {
+  const prefix = directory + '\0'
+  const pauseQueues = useCallback(
+    (sessionID) => {
+      const affected = sessionID ? [drafts[prefix + sessionID]] : Object.values(drafts)
+      for (const item of affected) if (item?.queue.length) item.paused = true
+    },
+    [prefix, drafts],
+  )
   const { api, d, refresh, reconcile, update, reloadConfig } = useDirectory(
     directory,
     id,
     online,
     report,
+    pauseQueues,
   )
   useQuickApproval({ api, d, online, directory, ...approval, reconcile, update })
   const [context, setContext] = useState(null)
@@ -458,20 +471,24 @@ function Project({
     [query, filter] = useState(''),
     [archive, archived] = useState(false),
     [options, menu] = useState(false)
+  const openFile = useCallback((file) => {
+    link(file)
+    setTab('files')
+  }, [])
   const [renaming, rename] = useState(false),
-    [sending, setSending] = useState(false),
     [showTasks, tasks] = useState(false)
-  const [pending, setPending] = useState('')
   const composer = useRef({}),
     search = useRef(),
     alive = useRef(true)
   const sid = useRef(id)
   sid.current = id
-  const prefix = directory + '\0'
   const draft = draftOf(drafts, prefix + id)
+  const { sending, stopping } = draft
   const canSubmit = online && d.ready && d.configReady
   const current = d.session.find((s) => s.id === id)
-  const busy = !!id && (pending === id || ['busy', 'retry'].includes(d.session_status[id]?.type))
+  const status = d.session_status[id]?.type
+  const busy =
+    !!id && (stopping || d.awaitingStatus.has(id) || status === 'busy' || status === 'retry')
   const todos = d.todo[id] || []
   const requests = [...(d.permission[id] || []), ...(d.question[id] || [])]
   const childRequest =
@@ -494,10 +511,11 @@ function Project({
     [],
   )
   useEffect(() => {
-    if (!online || d.interruption) {
-      for (const item of Object.values(drafts)) if (item.queue.length) item.paused = true
+    if (!online) {
+      pauseQueues()
+      update()
     }
-  }, [online, d.interruption])
+  }, [online, pauseQueues, update])
   useEffect(() => {
     if (d.ready && id && !current && !sending) go('')
   }, [id, current, d.ready, sending])
@@ -530,6 +548,7 @@ function Project({
   async function action(name, value) {
     menu(false)
     if (!id || !online || !alive.current) return
+    if (name === 'abort' && draft.stopping) return
     const url = '/session/' + id
     try {
       if (name === 'delete') {
@@ -568,9 +587,11 @@ function Project({
           auto: false,
         })
       } else if (name === 'abort') {
-        draft.paused = true
-        setPending('')
+        draft.stopping = true
+        draft.paused = draft.queue.length > 0
+        update()
         await post(api, url + '/abort')
+        d.awaitingStatus.delete(id)
       } else if (['revert', 'unrevert'].includes(name)) {
         if (
           !confirm(
@@ -584,10 +605,15 @@ function Project({
       if (alive.current) await reconcile()
     } catch (e) {
       if (alive.current) report(e.message)
+    } finally {
+      if (name === 'abort') {
+        draft.stopping = false
+        update()
+      }
     }
   }
-  async function submit(queued, custom) {
-    if (!online || sending || !alive.current) return
+  async function submit({ enqueue, queued, custom } = {}) {
+    if (!online || draft.sending || draft.stopping || !alive.current) return
     if (!canSubmit) return report('正在恢复会话和服务设置，草稿已保留')
     const job = queued ||
       custom || {
@@ -598,17 +624,14 @@ function Project({
         variant: draft.variant,
       }
     if (!job.text && !job.files.length) return
-    if (busy && !queued) {
+    if (enqueue && (busy || draft.queue.length)) {
       draft.queue.push(job)
-      if (!custom) {
-        draft.text = ''
-        draft.files = []
-      }
+      draft.text = ''
+      draft.files = []
       update()
       return
     }
     const cmd = job.text.match(/^\/([^\s]+)(?:\s+([\s\S]*))?$/)
-    if (queued) draft.paused = true
     const model = d.models.find((m) => m.key === job.model)
     const split = job.model?.indexOf('/')
     const ref = model
@@ -617,9 +640,24 @@ function Project({
         ? { providerID: job.model.slice(0, split), modelID: job.model.slice(split + 1) }
         : undefined
     if (queued) draft.queue.shift()
-    setSending(true)
+    draft.sending = true
+    update()
     report('')
     let target = id
+    let accepted = false
+    function accept() {
+      if (accepted) return
+      accepted = true
+      draft.sending = false
+      if (!queued && !custom && draft.text.trim() === job.text && draft.files === job.files) {
+        draft.text = ''
+        draft.files = []
+      }
+    }
+    // /command can keep its HTTP request open for the entire run.
+    const started = () => {
+      if (cmd) accept()
+    }
     try {
       if (!target) {
         const created = await post(api, '/session', {})
@@ -649,61 +687,56 @@ function Project({
         const hint = referenceHint(job.text, d.session, target, serverPort)
         if (hint) body.parts.push(hint)
       }
-      setPending(target)
+      // Busy sessions accept follow-ups on the same endpoint, without an abort.
+      // Hold local queue delivery until the next status event or a fresh status read.
+      d.awaitingStatus.set(target, started)
+      update()
       await post(api, '/session/' + target + (cmd ? '/command' : '/prompt_async'), body)
-      if (!queued && !custom && draft.text.trim() === job.text && draft.files === job.files) {
-        draft.text = ''
-        draft.files = []
-      }
-      draft.paused = false
-      if (alive.current) {
-        update()
-        setTimeout(() => {
-          if (alive.current) {
-            setPending((prev) => (prev === target ? '' : prev))
-            reconcile()
-          }
+      accept()
+      if (d.awaitingStatus.get(target) === started) {
+        setTimeout(async () => {
+          if (!alive.current || d.awaitingStatus.get(target) !== started) return
+          const previous = d.session_status
+          await reconcile()
+          if (d.awaitingStatus.get(target) !== started) return
+          if (d.session_status === previous) pauseQueues(target)
+          d.awaitingStatus.delete(target)
+          update()
         }, 650)
       }
     } catch (e) {
-      draft.paused = true
-      if (queued) draft.queue.unshift(queued)
-      setPending('')
-      report(e.message + '。请先核对会话记录，再决定是否重试。')
+      if (queued && !accepted) draft.queue.unshift(queued)
+      draft.paused = draft.queue.length > 0
+      if (d.awaitingStatus.get(target) === started) d.awaitingStatus.delete(target)
+      if (alive.current && sid.current === target)
+        report(e.message + '。请先核对会话记录，再决定是否重试。')
     } finally {
-      setSending(false)
+      if (!accepted) draft.sending = false
+      update()
     }
   }
   useEffect(() => {
-    if (draft.queue.length && (!online || !d.live || d.session_status[id]?.type === 'retry'))
+    const next = draft.queue[0]
+    if (!next || draft.paused) return
+    if (!online || !d.live || status === 'retry') {
       draft.paused = true
-    if (
-      id &&
-      online &&
-      d.live &&
-      d.configReady &&
-      !sending &&
-      !busy &&
-      draft.queue.length &&
-      !draft.paused &&
-      d.session_status[id]?.type === 'idle'
-    ) {
-      const timer = setTimeout(() => {
-        if (draft.queue.length) submit(draft.queue[0])
-      }, 300)
-      return () => clearTimeout(timer)
+      update()
+      return
     }
-  }, [
-    online,
-    id,
-    d.live,
-    d.configReady,
-    sending,
-    busy,
-    draft.queue.length,
-    draft.paused,
-    d.session_status[id]?.type,
-  ])
+    if (!id || !canSubmit || sending || busy || status !== 'idle') return
+    const timer = setTimeout(() => {
+      if (
+        sid.current === id &&
+        d.live &&
+        d.session_status[id]?.type === 'idle' &&
+        !d.awaitingStatus.has(id) &&
+        !draft.paused &&
+        draft.queue[0] === next
+      )
+        submit({ queued: next })
+    }, 300)
+    return () => clearTimeout(timer)
+  }, [id, canSubmit, d.live, sending, busy, draft.queue[0], draft.paused, status])
   function edit(text, parts, retry) {
     const files = parts
       .filter((p) => p.type === 'file')
@@ -714,12 +747,8 @@ function Project({
         filename,
       }))
     if (retry)
-      return submit(null, {
-        text,
-        files,
-        agent: draft.agent,
-        model: draft.model,
-        variant: draft.variant,
+      return submit({
+        custom: { text, files, agent: draft.agent, model: draft.model, variant: draft.variant },
       })
     if ((draft.text || draft.files.length) && !confirm('替换当前草稿？')) return
     Object.assign(draft, { text, files })
@@ -899,11 +928,8 @@ function Project({
           ))}
         </div>
         <Transcript
-          {...{ d, session: current, action, edit, navigate, manage }}
-          openFile={(file) => {
-            link(file)
-            setTab('files')
-          }}
+          {...{ d, session: current, action, edit, navigate, manage, directory, online, openFile }}
+          onMention={(path) => composer.current.mention(path)}
         />
         {operation && online && (
           <ServerActions
@@ -939,20 +965,10 @@ function Project({
               onRule={() => openQuickSettings(item)}
             />
           ))}
-          {draft.paused && draft.queue.length > 0 && (
-            <button
-              onClick={() => {
-                draft.paused = false
-                update()
-              }}
-            >
-              继续发送队列
-            </button>
-          )}
           {busy && (
             <div className="running row">
               <LoaderCircle size={14} className="spin" />
-              {d.session_status[id]?.type === 'retry' ? '服务端正在重试' : '正在执行'}
+              {stopping ? '正在停止' : status === 'retry' ? '服务端正在重试' : '正在执行'}
             </div>
           )}
           <Composer
@@ -966,6 +982,7 @@ function Project({
               submit,
               busy,
               sending,
+              stopping,
               report,
               update,
             }}
@@ -977,6 +994,7 @@ function Project({
       </main>
       {tab && (
         <Inspector
+          {...{ inspectorWidth, resizeInspector, collapsed }}
           {...{ api, directory, sessionID: id, tab, online, linkedFile, manage, panelVersion }}
           onTab={setTab}
           onClose={() => {

@@ -85,6 +85,7 @@ const initial = () => ({
   session: [],
   sessionTotal: 0,
   session_status: {},
+  awaitingStatus: new Map(),
   session_diff: {},
   message: {},
   part: {},
@@ -133,7 +134,7 @@ async function pages(api, path, { history = false, archive = false } = {}) {
   }
   return [...result.values()]
 }
-export function useDirectory(directory, sessionID, online, report) {
+export function useDirectory(directory, sessionID, online, report, pauseQueues) {
   const api = useMemo(() => remote(directory), [directory])
   const data = useRef(null)
   if (!data.current) data.current = initial()
@@ -219,7 +220,7 @@ export function useDirectory(directory, sessionID, online, report) {
     }
     stream.onerror = () => {
       d.live = false
-      d.interruption = (d.interruption || 0) + 1
+      pauseQueues()
       update()
     }
     stream.onmessage = ({ data }) => {
@@ -230,9 +231,10 @@ export function useDirectory(directory, sessionID, online, report) {
         const event = packet.payload || packet
         const p = event.properties || {}
         if (p.info?.directory && clean(p.info.directory) !== clean(directory)) return
-        if (event.type === 'session.error' && (!p.sessionID || p.sessionID === selected.current)) {
-          d.interruption = (d.interruption || 0) + 1
-          report(p.error?.data?.message || '服务端执行失败')
+        if (event.type === 'session.error') {
+          pauseQueues(p.sessionID)
+          if (!p.sessionID || p.sessionID === selected.current)
+            report(p.error?.data?.message || '服务端执行失败')
         }
         if (event.type.startsWith('session.') && p.info) {
           seq.current.list++
@@ -245,6 +247,12 @@ export function useDirectory(directory, sessionID, online, report) {
         if (event.type.startsWith('permission.')) seq.current.permission++
         if (event.type.startsWith('question.')) seq.current.question++
         if (event.type.startsWith('session.')) seq.current.session_status++
+        if (['session.status', 'session.idle', 'session.error'].includes(event.type)) {
+          if (p.status?.type === 'retry') pauseQueues(p.sessionID)
+          if (p.status?.type === 'busy' || p.status?.type === 'retry')
+            d.awaitingStatus.get(p.sessionID)?.()
+          d.awaitingStatus.delete(p.sessionID)
+        }
         const result = applyDirectoryEvent(d, event, {
           onRefresh: recoverSoon,
         })
@@ -280,7 +288,7 @@ export function useDirectory(directory, sessionID, online, report) {
       d.live = false
       d.configReady = false
     }
-  }, [online, api])
+  }, [online, api, pauseQueues])
   useEffect(() => {
     if (!online) return
     let active = true

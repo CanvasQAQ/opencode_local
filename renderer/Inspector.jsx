@@ -5,6 +5,9 @@ import {
   ChevronLeft,
   ChevronRight,
   Clipboard,
+  Copy,
+  Download,
+  Ellipsis,
   File,
   FileDiff,
   Folder,
@@ -21,6 +24,8 @@ import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import './inspector.css'
+import ContextMenu from './ContextMenu'
+import Select from './Select'
 
 const encode = encodeURIComponent
 const tabs = { files: '文件', changes: '变更', terminal: '终端', tools: '工具' }
@@ -92,7 +97,7 @@ function IconButton({ label, children, ...props }) {
   )
 }
 
-function FileTree({ api, directory, parent = '.', depth = 0, revision, openFile }) {
+function FileTree({ api, directory, parent = '.', depth = 0, revision, openFile, actions }) {
   const [expanded, set] = useState(new Set())
   const { data, message } = useRead(api, '/file?path=' + encode(parent), revision)
   if (message) return message
@@ -116,6 +121,7 @@ function FileTree({ api, directory, parent = '.', depth = 0, revision, openFile 
       <React.Fragment key={node.path}>
         <button
           title={node.path}
+          {...actions(node.path, isDir)}
           aria-expanded={isDir ? visible : undefined}
           onClick={choose}
           className={'ins-row' + (node.ignored ? ' ins-muted' : '')}
@@ -127,7 +133,7 @@ function FileTree({ api, directory, parent = '.', depth = 0, revision, openFile 
         </button>
         {isDir && visible && (
           <FileTree
-            {...{ api, directory, revision, openFile }}
+            {...{ api, directory, revision, openFile, actions }}
             parent={node.path}
             depth={depth + 1}
           />
@@ -137,7 +143,7 @@ function FileTree({ api, directory, parent = '.', depth = 0, revision, openFile 
   })
 }
 
-function SearchResults({ api, directory, query, mode, revision, openFile }) {
+function SearchResults({ api, directory, query, mode, revision, openFile, actions }) {
   const [limit, extend] = useState(100)
   useEffect(() => extend(100), [query, mode])
   const endpoint = {
@@ -168,7 +174,13 @@ function SearchResults({ api, directory, query, mode, revision, openFile }) {
   return (
     <>
       {matches.map((item, i) => (
-        <button key={i} className="ins-row" title={item.path} onClick={() => openFile(item)}>
+        <button
+          key={i}
+          className="ins-row"
+          title={item.path}
+          {...actions(item.path)}
+          onClick={() => openFile(item)}
+        >
           <File size={15} />
           <span className="ins-clip">
             {item.label || item.path}
@@ -218,9 +230,13 @@ function Source({ content, path, line }) {
   )
 }
 
-function FilePreview({ api, file, back, onMention, revision }) {
+function FilePreview({ api, file, back, onMention, revision, actions }) {
   const { path, line } = file
-  const { data, message } = useRead(api, '/file/content?path=' + encode(path), revision)
+  const slash = path.lastIndexOf('/')
+  const query = path.startsWith('/')
+    ? new URLSearchParams({ directory: path.slice(0, slash) || '/', path: path.slice(slash + 1) })
+    : new URLSearchParams({ path })
+  const { data, message } = useRead(api, '/file/content?' + query, revision)
   const [selection, select] = useState('')
   const [copied, setCopied] = useState('')
   const view = useRef()
@@ -259,7 +275,7 @@ function FilePreview({ api, file, back, onMention, revision }) {
         <IconButton label="返回文件" onClick={back}>
           <ChevronLeft size={17} />
         </IconButton>
-        <span className="ins-clip" title={path}>
+        <span className="ins-clip" title={path} {...actions(path)}>
           {path}
         </span>
         <small role="status">{copied}</small>
@@ -278,6 +294,9 @@ function FilePreview({ api, file, back, onMention, revision }) {
           onClick={() => onMention(path, selection || undefined)}
         >
           <AtSign size={16} />
+        </IconButton>
+        <IconButton label="文件操作" aria-haspopup="dialog" onClick={actions(path).onContextMenu}>
+          <Ellipsis size={16} />
         </IconButton>
       </div>
       <div className="ins-pane" ref={view}>
@@ -302,10 +321,58 @@ function Files({ api, directory, revision, onMention, linkedFile }) {
   const [query, search] = useState('')
   const [mode, setMode] = useState('files')
   const [file, openFile] = useState(null)
+  const [target, menu] = useState(null)
+  const [notice, notify] = useState(null)
+  const [downloading, busy] = useState(false)
+  useEffect(() => {
+    if (!notice || notice.error) return
+    const timer = setTimeout(() => notify(null), 2000)
+    return () => clearTimeout(timer)
+  }, [notice])
+  function actions(path, folder = false) {
+    const show = (e) => {
+      e.preventDefault()
+      const rect = e.currentTarget.getBoundingClientRect()
+      menu({ path, folder, x: e.clientX || rect.left, y: e.clientY || rect.bottom })
+    }
+    return {
+      'data-context': target?.path === path || undefined,
+      onContextMenu: show,
+      onKeyDown(e) {
+        if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) show(e)
+      },
+    }
+  }
+  async function copy(absolute) {
+    menu(null)
+    const path = target.path
+    try {
+      await navigator.clipboard.writeText(
+        absolute && !path.startsWith('/') ? directory.replace(/\/+$/, '') + '/' + path : path,
+      )
+      notify({ text: '已复制路径' })
+    } catch {
+      notify({ text: '无法写入剪贴板', error: true })
+    }
+  }
+  async function download() {
+    menu(null)
+    notify(null)
+    busy(true)
+    try {
+      const result = await window.desktop.download(directory, target.path)
+      if (result?.error) notify({ text: result.error, error: true })
+      if (result?.saved) notify({ text: '已下载 ' + target.path.split('/').pop() })
+    } catch {
+      notify({ text: '下载失败，请重试', error: true })
+    } finally {
+      busy(false)
+    }
+  }
   useEffect(() => {
     if (linkedFile) openFile({ ...linkedFile, path: relative(linkedFile.path, directory) })
   }, [linkedFile])
-  const props = { api, directory, revision, openFile }
+  const props = { api, directory, revision, openFile, actions }
   return (
     <>
       <div className="ins-pane" hidden={!!file}>
@@ -325,11 +392,16 @@ function Files({ api, directory, revision, onMention, linkedFile }) {
                 openFile({ path: relative(query, directory) })
             }}
           />
-          <select aria-label="搜索范围" value={mode} onChange={(e) => setMode(e.target.value)}>
-            <option value="files">文件名</option>
-            <option value="text">内容</option>
-            <option value="symbol">符号</option>
-          </select>
+          <Select
+            label="搜索范围"
+            value={mode}
+            onChange={setMode}
+            options={[
+              { value: 'files', label: '文件名' },
+              { value: 'text', label: '内容' },
+              { value: 'symbol', label: '符号' },
+            ]}
+          />
         </div>
         <div className="ins-scroll" hidden={!!query.trim()}>
           <FileTree {...props} />
@@ -340,7 +412,50 @@ function Files({ api, directory, revision, onMention, linkedFile }) {
           </div>
         )}
       </div>
-      {file && <FilePreview {...{ api, file, onMention, revision }} back={() => openFile(null)} />}
+      {file && (
+        <FilePreview {...{ api, file, onMention, revision, actions }} back={() => openFile(null)} />
+      )}
+      {target && (
+        <ContextMenu target={target} close={() => menu(null)} label="文件快捷操作">
+          <button onClick={() => copy(true)}>
+            <Copy size={14} />
+            复制绝对路径
+          </button>
+          {!target.path.startsWith('/') && (
+            <button onClick={() => copy(false)}>
+              <Clipboard size={14} />
+              复制相对路径
+            </button>
+          )}
+          {!target.folder && (
+            <>
+              <button
+                onClick={() => {
+                  menu(null)
+                  onMention(target.path)
+                }}
+              >
+                <AtSign size={14} />
+                引用到当前对话
+              </button>
+              <button onClick={download} disabled={downloading || target.path.startsWith('/')}>
+                <Download size={14} />
+                下载文件…
+              </button>
+            </>
+          )}
+        </ContextMenu>
+      )}
+      {(notice || downloading) && (
+        <div className="ins-feedback" role={notice?.error ? 'alert' : 'status'}>
+          {notice?.text || '正在下载…'}
+          {notice?.error && (
+            <IconButton label="关闭文件提示" onClick={() => notify(null)}>
+              <X size={14} />
+            </IconButton>
+          )}
+        </div>
+      )}
     </>
   )
 }
@@ -410,11 +525,16 @@ function Changes({ api, revision, sessionID, directory, onMention }) {
       <div className="ins-bar">
         <GitBranch size={15} />
         <span className="ins-clip">{branch || '当前项目'}</span>
-        <select aria-label="变更范围" value={mode} onChange={(e) => set(e.target.value)}>
-          {sessionID && <option value="session">本次会话</option>}
-          <option value="git">工作区</option>
-          <option value="branch">分支对比</option>
-        </select>
+        <Select
+          label="变更范围"
+          value={mode}
+          onChange={set}
+          options={[
+            ...(sessionID ? [{ value: 'session', label: '本次会话' }] : []),
+            { value: 'git', label: '工作区' },
+            { value: 'branch', label: '分支对比' },
+          ]}
+        />
       </div>
       <div className="ins-scroll" key={scope}>
         {message || (!asList(data).length && <p className="ins-note">暂无变更</p>)}
@@ -665,21 +785,18 @@ function Terminals({ api, directory, revision, manage }) {
   return (
     <>
       <div className="ins-bar">
-        <select
+        <Select
           className="ins-clip"
-          aria-label="切换终端"
+          label="切换终端"
           disabled={busy}
           value={current}
-          onChange={(e) => choose(e.target.value)}
-        >
-          <option value="">选择终端</option>
-          {current && !active && <option value={current}>当前终端</option>}
-          {list.map((p, i) => (
-            <option key={p.id} value={p.id}>
-              {p.title || '终端 ' + (i + 1)}
-            </option>
-          ))}
-        </select>
+          onChange={choose}
+          options={[
+            { value: '', label: '选择终端' },
+            ...(current && !active ? [{ value: current, label: '当前终端' }] : []),
+            ...list.map((p, i) => ({ value: p.id, label: p.title || '终端 ' + (i + 1) })),
+          ]}
+        />
         <button disabled={busy} onClick={() => manage({ action: '新建终端' })}>
           自定义
         </button>
@@ -720,7 +837,59 @@ function Terminals({ api, directory, revision, manage }) {
   )
 }
 
+function usePanelWidth(saved, save, collapsed) {
+  const [viewport, setViewport] = useState(window.innerWidth)
+  const [drag, setDrag] = useState(null)
+  const offset = useRef(0)
+  useEffect(() => {
+    const resize = () => setViewport(window.innerWidth)
+    window.addEventListener('resize', resize)
+    return () => window.removeEventListener('resize', resize)
+  }, [])
+  // Leave the chat and the optional session sidebar their CSS minimum widths.
+  const min = 270
+  const max = Math.max(min, viewport - 340 - (collapsed ? 0 : 190))
+  const clamp = (value) => Math.round(Math.max(min, Math.min(max, value)))
+  const width = clamp(drag ?? saved ?? Math.min(viewport * 0.36, 420))
+  const handle = {
+    'aria-valuemin': min,
+    'aria-valuemax': max,
+    'aria-valuenow': width,
+    onPointerDown(e) {
+      if (!e.isPrimary || e.button !== 0) return
+      e.preventDefault()
+      offset.current = width + e.clientX
+      e.currentTarget.setPointerCapture(e.pointerId)
+    },
+    onPointerMove(e) {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) setDrag(clamp(offset.current - e.clientX))
+    },
+    onPointerUp(e) {
+      if (e.currentTarget.hasPointerCapture(e.pointerId) && drag !== null)
+        save(clamp(offset.current - e.clientX))
+    },
+    onLostPointerCapture: () => setDrag(null),
+    onDoubleClick: () => save(undefined),
+    onKeyDown(e) {
+      const sizes = {
+        ArrowLeft: width + 16,
+        ArrowRight: width - 16,
+        Home: min,
+        End: max,
+        Enter: undefined,
+      }
+      if (!Object.hasOwn(sizes, e.key)) return
+      e.preventDefault()
+      save(e.key === 'Enter' ? undefined : clamp(sizes[e.key]))
+    },
+  }
+  return { width, handle }
+}
+
 export default function Inspector({
+  inspectorWidth,
+  resizeInspector,
+  collapsed,
   directory,
   sessionID,
   tab,
@@ -735,6 +904,7 @@ export default function Inspector({
   panelVersion,
 }) {
   const [manual, refresh] = useState(0)
+  const { width, handle } = usePanelWidth(inspectorWidth, resizeInspector, collapsed)
   const [updated, update] = useState(revision)
   const [opened, remember] = useState(() => new Set([tab]))
   const apiRef = useRef(api)
@@ -749,7 +919,16 @@ export default function Inspector({
   }, [revision])
   const stamp = String(updated) + ':' + manual
   return (
-    <aside className="inspector" aria-label="项目检查器">
+    <aside className="inspector" aria-label="项目检查器" style={{ width }}>
+      <div
+        className="ins-resize"
+        role="separator"
+        tabIndex={0}
+        aria-orientation="vertical"
+        aria-label="调整右侧栏宽度"
+        title="拖动调整宽度，双击复原"
+        {...handle}
+      />
       <div className="ins-tabs">
         {Object.entries(tabs).map(([key, title]) => (
           <button key={key} aria-pressed={tab === key} onClick={() => onTab(key)}>

@@ -3,6 +3,7 @@ import { Input } from '@/components/ui/input'
 import { useEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { Icon } from './Messages'
+import Select from './Select'
 import { urlFor } from './sync'
 
 const json = (value) => JSON.stringify(value, null, 2)
@@ -207,66 +208,55 @@ export default function ServerActions({
         </header>
         <form onSubmit={run}>
           <div className="quick-body">
-            <select
-              aria-label="操作类型"
+            <Select
+              label="操作类型"
               disabled={busy}
               value={action}
-              onChange={(e) => choose(e.target.value)}
-            >
-              {Object.keys(actions).map((a) => (
-                <option key={a}>{a}</option>
-              ))}
-            </select>
+              searchable
+              onChange={choose}
+              options={Object.keys(actions)}
+            />
             {custom && (
-              <select
-                aria-label="接口模板"
+              <Select
+                label="接口模板"
                 disabled={busy}
                 value=""
-                onChange={(e) => {
+                placeholder="从 SDK 选择接口"
+                options={__SERVER_ROUTES__}
+                searchable
+                onChange={(template) => {
                   stopStream()
-                  route(e.target.value)
+                  route(template)
                   show('')
                   fail('')
                   setBody('')
                 }}
-              >
-                <option value="" disabled>
-                  从 SDK 选择接口
-                </option>
-                {__SERVER_ROUTES__.map((key) => (
-                  <option key={key}>{key}</option>
-                ))}
-              </select>
+              />
             )}
             {action.includes('片段') && !!seed.parts?.length && (
-              <select
-                aria-label="消息片段"
+              <Select
+                label="消息片段"
                 disabled={busy}
                 value={partID}
-                onChange={(e) => selectPart(e.target.value)}
-              >
-                {seed.parts.map((p, i) => (
-                  <option key={p.id} value={p.id}>
-                    {i + 1} · {p.type} {p.tool}
-                  </option>
-                ))}
-              </select>
+                onChange={selectPart}
+                options={seed.parts.map((p, i) => ({
+                  value: p.id,
+                  label: (i + 1) + ' · ' + p.type + (p.tool ? ' ' + p.tool : ''),
+                }))}
+              />
             )}
             <div className="row">
               {custom ? (
-                <select
-                  aria-label="请求方法"
+                <Select
+                  label="请求方法"
                   disabled={busy}
                   value={method}
-                  onChange={(e) => {
+                  options={['GET', 'POST', 'PUT', 'PATCH', 'DELETE']}
+                  onChange={(method) => {
                     stopStream()
-                    setMethod(e.target.value)
+                    setMethod(method)
                   }}
-                >
-                  {['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map((m) => (
-                    <option key={m}>{m}</option>
-                  ))}
-                </select>
+                />
               ) : (
                 <small>{method}</small>
               )}

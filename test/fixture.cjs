@@ -19,9 +19,17 @@ const providers = {
           name: '示例模型',
           limit: { context: 64000, output: 8192 },
           cost: { input: 2, output: 5 },
-          variants: { low: {}, high: {} },
+          variants: { low: {}, medium: {}, high: {}, xhigh: {} },
           capabilities: { reasoning: true, attachment: true },
         },
+      },
+    },
+    {
+      id: 'local',
+      name: 'Local',
+      models: {
+        fast: { id: 'fast', name: 'Fast' },
+        preview: { id: 'preview', name: 'Preview', variants: { minimal: {}, high: {} } },
       },
     },
   ],
@@ -40,6 +48,8 @@ const files = {
   'README.md': '# Demo project\n',
   'src/index.js': 'export const hello = "Hello, world!"\n',
 }
+const png = () =>
+  require('node:fs').readFileSync(require('node:path').join(__dirname, '../assets/icon.png'))
 
 async function startFixture() {
   const requests = [],
@@ -48,6 +58,7 @@ async function startFixture() {
     timers = new Set(),
     sockets = new Set()
   let seq = 0
+  let missingAttempts = 0
   const id = (prefix) => prefix + '_' + String(++seq).padStart(6, '0')
   function emit(directory, type, properties) {
     for (const [res, sub] of streams) {
@@ -129,6 +140,57 @@ async function startFixture() {
   function finish(s, text) {
     const { directory, id: sessionID } = s.info
     const { info, part } = add(s, 'assistant', '')
+    if (text === '生成一张测试图') {
+      text = [
+        '结果保存在 /tmp/报告 01.png。',
+        '[查看原图](file:///tmp/%E6%8A%A5%E5%91%8A%2001.png)',
+        '源文件 `src/index.js:1`，也可查看 [项目说明](README.md#L1)。',
+      ].join('\n\n')
+    }
+    if (text === '展示附件') {
+      const image = {
+        type: 'file',
+        id: id('prt'),
+        mime: 'image/png',
+        filename: '附件.png',
+        sessionID,
+        messageID: info.id,
+        url: 'data:image/png;base64,' + png().toString('base64'),
+      }
+      const tool = {
+        id: id('prt'),
+        sessionID,
+        messageID: info.id,
+        type: 'tool',
+        tool: 'render',
+        state: {
+          status: 'completed',
+          input: {},
+          output: '完成',
+          attachments: [{ ...image, id: id('prt'), filename: '工具图.png' }],
+        },
+      }
+      for (const extra of [image, tool]) {
+        s.history.at(-1).parts.push(extra)
+        emit(directory, 'message.part.updated', { sessionID, part: extra, time: Date.now() })
+      }
+    }
+    if (text.startsWith('复制片段测试 ')) {
+      const tool = {
+        id: id('prt'),
+        type: 'tool',
+        tool: 'read',
+        sessionID,
+        messageID: info.id,
+        state: {
+          status: 'completed',
+          input: { filePath: 'src/index.js' },
+          output: files['src/index.js'],
+        },
+      }
+      s.history.at(-1).parts.push(tool)
+      emit(directory, 'message.part.updated', { sessionID, part: tool, time: Date.now() })
+    }
     const pieces = ['收到：', text]
     const timer = setInterval(() => {
       const delta = pieces.shift()
@@ -237,7 +299,7 @@ async function startFixture() {
       }
       db.question.push(ask)
       emit(directory, 'question.asked', ask)
-    } else if (text !== '长任务') finish(s, text)
+    } else if (text !== '长任务' && text !== '/review 等待追加') finish(s, text)
   }
 
   init(home)
@@ -245,6 +307,7 @@ async function startFixture() {
   const demo = session(home, { title: '示例会话' }, true)
   add(demo, 'user', '你好')
   const answer = add(demo, 'assistant', '已有回复')
+  answer.info.tokens = { ...answer.info.tokens, total: 23680, input: 23200, output: 480 }
   answer.info.time.completed = Date.now()
   answer.info.finish = 'stop'
   const server = http.createServer(async (req, res) => {
@@ -362,7 +425,26 @@ async function startFixture() {
           })),
         )
       }
+      case '/api/fs/read/src/index.js':
+        if (query.get('location[directory]') !== home) return send({}, 400)
+        return res
+          .writeHead(200, { 'Content-Type': 'application/octet-stream' })
+          .end(files['src/index.js'])
+      case '/api/fs/read/output/chart.png':
+        if (query.get('location[directory]') !== home) return send({}, 400)
+        return res.writeHead(200, { 'Content-Type': 'image/png' }).end(png())
       case '/file/content':
+        if (
+          directory === '/tmp' &&
+          (query.get('path') === '报告 01.png' ||
+            (query.get('path') === 'missing.png' && missingAttempts++ > 0))
+        )
+          return send({
+            type: 'text',
+            encoding: 'base64',
+            mimeType: 'image/png',
+            content: png().toString('base64'),
+          })
         return send({ type: 'text', content: files[query.get('path')] || '' })
       case '/find/file':
         return send(
@@ -475,7 +557,18 @@ async function startFixture() {
         return send(diff)
       case 'command':
       case 'prompt_async':
+        // A real /command can hold its response while the agent is working.
+        // Only the next prompt releases this one, so the UI cannot rely on HTTP completion.
+        if (s.releaseCommand) {
+          s.releaseCommand()
+          delete s.releaseCommand
+        }
         prompt(db, s, body)
+        if (action === 'command' && body.command === 'review' && body.arguments === '等待追加') {
+          const current = s.history.at(-1)
+          s.releaseCommand = () => send(current)
+          return
+        }
         return action === 'command' ? send(s.history.at(-1)) : send(undefined, 204)
       case 'fork': {
         const copy = session(directory, { title: '分支会话' })

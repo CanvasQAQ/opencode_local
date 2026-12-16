@@ -29,8 +29,7 @@ body {
 }
 button,
 input,
-textarea,
-select {
+textarea {
   font: inherit;
   color: inherit;
 }
@@ -54,8 +53,7 @@ button:disabled {
   cursor: default;
   opacity: 0.5;
 }
-input:not([data-slot]),
-select {
+input:not([data-slot]) {
   min-width: 0;
   border: 1px solid var(--border);
   border-radius: 7px;
@@ -250,7 +248,7 @@ strong {
   max-width: 100%;
   color: var(--danger);
 }
-.sessionContext {
+.contextMenu {
   position: fixed;
   inset: auto;
   margin: 0;
@@ -262,17 +260,17 @@ strong {
   border: 1px solid var(--border);
   box-shadow: var(--shadow);
 }
-.sessionContext::backdrop {
+.contextMenu::backdrop {
   background: transparent;
 }
-.sessionContext code {
+.contextMenu code {
   display: block;
   padding: 6px 9px 8px;
   font-size: 11px;
   color: var(--muted);
   overflow-wrap: anywhere;
 }
-.sessionContext button {
+.contextMenu button {
   width: 100%;
   justify-content: flex-start;
   gap: 9px;
@@ -539,22 +537,12 @@ article:focus-within .messageActions {
   overflow: auto;
   position: relative;
 }
-.markdown pre {
-  padding-top: 32px;
-}
 .markdown :not(pre) > code {
   font-size: 13px;
   background: var(--inline-code-bg);
   color: var(--inline-code);
   padding: 2px 4px;
   border-radius: 4px;
-}
-.copyCode {
-  position: absolute;
-  right: 5px;
-  top: 2px;
-  color: var(--muted);
-  font: 12px system-ui;
 }
 .markdown .hljs-keyword,
 .markdown .hljs-literal {
@@ -591,6 +579,7 @@ summary {
   white-space: pre-wrap;
 }
 footer.page {
+  container-type: inline-size;
   padding-bottom: 20px;
   position: relative;
 }
@@ -617,24 +606,65 @@ footer.page {
 }
 .toolbar {
   gap: 3px;
-  flex-wrap: wrap;
 }
-.toolbar select {
+.toolbar .ui-select {
   border: 0;
-  padding: 5px 3px;
+  padding: 5px 6px;
   background: transparent;
   font-size: 12px;
+  min-width: 46px;
   max-width: 28%;
-  cursor: pointer;
+  gap: 4px;
 }
-.toolbar select:hover {
+.toolbar .ui-select:is(:hover, [aria-expanded='true']) {
   background: var(--hover);
 }
+@container (max-width: 368px) {
+  .toolbar {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+  .toolbar .spacer {
+    flex: 0 0 100%;
+    height: 0;
+  }
+  .toolbar .spacer + * {
+    margin-left: auto;
+  }
+}
 button.send {
+  flex-shrink: 0;
   padding: 0;
   border-radius: 50%;
   width: 31px;
   height: 31px;
+}
+button.stop svg:not(.spin) {
+  width: 13px;
+  height: 13px;
+}
+.queued {
+  margin: -3px 4px 5px;
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--border);
+}
+.queueItems {
+  max-height: min(16vh, 124px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.queued .waiting {
+  padding: 0;
+}
+.waiting button.icon {
+  width: 26px;
+  height: 26px;
+}
+.resumeQueue {
+  font-size: 12px;
+  color: var(--primary-text);
+  padding: 4px 6px;
+  margin-left: -6px;
 }
 .suggestions {
   bottom: 100%;
@@ -741,7 +771,7 @@ button.send {
   .crumb {
     display: none;
   }
-  .toolbar select {
+  .toolbar .ui-select {
     max-width: 96px;
   }
   .page {
@@ -834,7 +864,7 @@ button.send {
   padding-top: 16px;
   overflow-wrap: anywhere;
 }
-.server-actions .quick-body > select {
+.server-actions .quick-body > .ui-select {
   max-width: 100%;
   margin: 0 8px 12px 0;
 }
@@ -857,15 +887,8 @@ button.send {
   border-radius: 7px;
   white-space: pre-wrap;
 }
-.markdown .file-link {
-  display: inline;
-  padding: 0;
-  color: var(--accent);
-  text-decoration: underline;
-  white-space: normal;
-}
 .server-actions .row small,
-.server-actions .row select {
+.server-actions .row .ui-select {
   flex-shrink: 0;
   white-space: nowrap;
 }

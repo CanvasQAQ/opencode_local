@@ -111,6 +111,9 @@ function createStore(dir, safe) {
       throw Error('工作区参数无效')
     profile.workspace = {
       projects: [...new Set(ctx.projects)],
+      ...(Number.isSafeInteger(ctx.inspectorWidth) && ctx.inspectorWidth >= 270
+        ? { inspectorWidth: ctx.inspectorWidth }
+        : {}),
       directory: ctx.directory || '',
       sessionID: ctx.sessionID || '',
     }

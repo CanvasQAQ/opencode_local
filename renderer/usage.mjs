@@ -36,7 +36,37 @@ function estimate(tokens, rates) {
   return cost / 1e6
 }
 
-export function usageFor(d, id, selected) {
+export function contextUsage(d, id, selected) {
+  let last,
+    compacted = false
+  const rows = d.message[id] || []
+  const revert = d.session.find((s) => s.id === id)?.revert?.messageID
+  const end = revert ? rows.findIndex((m) => m.id === revert) : -1
+  for (let i = (end < 0 ? rows.length : end) - 1; i >= 0; i--) {
+    const m = rows[i]
+    if (m.summary || d.part[m.id]?.some((p) => p.type === 'compaction')) {
+      compacted = true
+      break
+    }
+    if (m.role === 'assistant' && breakdown(m.tokens).total) {
+      last = m
+      break
+    }
+  }
+  const tokens = breakdown(last?.tokens)
+  const model =
+    selected || (last && d.models.find((m) => m.key === last.providerID + '/' + last.modelID))
+  const limit = count(model?.limit?.context)
+  return {
+    tokens,
+    limit,
+    compacted,
+    outputLimit: count(model?.limit?.output),
+    percent: limit && tokens.total ? (tokens.total / limit) * 100 : null,
+  }
+}
+
+export function sessionCost(d, id) {
   const models = new Map(d.models.map((m) => [m.key, m]))
   const sessions = new Map(d.session.map((s) => [s.id, s]))
   const children = new Map()
@@ -80,31 +110,8 @@ export function usageFor(d, id, selected) {
     for (const child of children.get(key) || []) add(child)
   }
   if (id) add(id)
-
-  let last,
-    compacted = false
-  const rows = d.message[id] || []
-  const revert = sessions.get(id)?.revert?.messageID
-  const end = revert ? rows.findIndex((m) => m.id === revert) : -1
-  for (let i = (end < 0 ? rows.length : end) - 1; i >= 0; i--) {
-    const m = rows[i]
-    if (m.summary || d.part[m.id]?.some((p) => p.type === 'compaction')) {
-      compacted = true
-      break
-    }
-    if (m.role === 'assistant' && breakdown(m.tokens).total) {
-      last = m
-      break
-    }
-  }
-  const tokens = breakdown(last?.tokens)
-  const limit = count((selected || (last && modelOf(last)))?.limit?.context)
   return {
-    tokens,
-    limit,
-    compacted,
     children: Math.max(0, seen.size - 1),
-    percent: limit && tokens.total ? (tokens.total / limit) * 100 : null,
     cost: known ? sum : null,
     partial,
     estimated,

@@ -1,6 +1,6 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { usageFor } = require('../renderer/usage.mjs')
+const { contextUsage, sessionCost } = require('../renderer/usage.mjs')
 const tokens = { input: 100, output: 20, reasoning: 10, cache: { read: 70, write: 50 } }
 const answer = { id: 'm', role: 'assistant', modelID: 'model', providerID: 'p', tokens }
 const model = {
@@ -20,14 +20,31 @@ function fixture() {
 test('last measured context survives a pending reply, cost uses historical model rates', () => {
   const d = fixture()
   d.message.a.push({ ...answer, tokens: { total: 0 }, cost: 0 })
-  const u = usageFor(d, 'a', { limit: { context: 500 } })
+  const u = contextUsage(d, 'a', { limit: { context: 500 } })
   assert.equal(u.tokens.total, 250)
   assert.equal(u.percent, 50)
-  assert.equal(u.cost, 570 / 1e6)
-  assert.equal(u.estimated, true)
+  const price = sessionCost(d, 'a')
+  assert.equal(price.cost, 570 / 1e6)
+  assert.equal(price.estimated, true)
   d.message.a.push({ ...answer, summary: true })
-  assert.equal(usageFor(d, 'a').compacted, true)
-  assert.equal(usageFor(d, 'a').percent, null)
+  assert.equal(contextUsage(d, 'a').compacted, true)
+  assert.equal(contextUsage(d, 'a').percent, null)
+})
+test('the ring respects revert and compaction without reading prices or child messages', () => {
+  const d = fixture()
+  d.session.push({ id: 'b', parentID: 'a' })
+  Object.defineProperty(d.message, 'b', {
+    get() {
+      throw Error('unexpected child lookup')
+    },
+  })
+  d.message.a.push({ ...answer, id: 'next', tokens: { total: 960 } })
+  assert.equal(contextUsage(d, 'a').percent, 96)
+  d.session[0].revert = { messageID: 'next' }
+  assert.equal(contextUsage(d, 'a').percent, 25)
+  d.part.m = [{ type: 'compaction' }]
+  assert.equal(contextUsage(d, 'a', model).percent, null)
+  assert.equal(contextUsage(d, '', model).outputLimit, 64)
 })
 test('server totals take precedence and nested session costs are counted only once', () => {
   const d = fixture()
@@ -36,22 +53,22 @@ test('server totals take precedence and nested session costs are counted only on
     { id: 'b', parentID: 'a', cost: 2 },
     { id: 'c', parentID: 'b', cost: 3 },
   ]
-  const u = usageFor(d, 'a')
+  const u = sessionCost(d, 'a')
   assert.equal(u.cost, 6)
   assert.equal(u.children, 2)
   assert.equal(u.estimated, false)
-  assert.equal(u.percent, 25)
+  assert.equal(contextUsage(d, 'a').percent, 25)
   delete d.session[1].cost
-  assert.equal(usageFor(d, 'a').partial, true)
+  assert.equal(sessionCost(d, 'a').partial, true)
 })
 test('unknown data stays unknown and tiered pricing follows the input plus cache count', () => {
   const d = fixture()
   d.models = []
-  assert.equal(usageFor(d, 'a').cost, null)
-  assert.equal(usageFor(d, 'a').percent, null)
+  assert.equal(sessionCost(d, 'a').cost, null)
+  assert.equal(contextUsage(d, 'a').percent, null)
   d.session[0].cost = 0
   d.message.a = [{ ...answer, cost: 0 }]
-  assert.equal(usageFor(d, 'a').cost, null)
+  assert.equal(sessionCost(d, 'a').cost, null)
   d.models = [
     {
       ...model,
@@ -68,6 +85,6 @@ test('unknown data stays unknown and tiered pricing follows the input plus cache
       },
     },
   ]
-  assert.equal(usageFor(d, 'a').cost, 250 / 1e6)
-  assert.equal(usageFor(d, '').cost, null)
+  assert.equal(sessionCost(d, 'a').cost, 250 / 1e6)
+  assert.equal(sessionCost(d, '').cost, null)
 })

@@ -1,0 +1,55 @@
+.chat-text + .chat-text {
+  margin-top: 12px;
+}
+.chat-text button.file-link {
+  display: inline;
+  white-space: inherit;
+  border-radius: 3px;
+  text-align: inherit;
+  font: inherit;
+  padding: 0;
+  color: var(--primary-text);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 38%, transparent);
+  text-underline-offset: 3px;
+  user-select: text;
+  overflow-wrap: anywhere;
+}
+.chat-text button.file-link:hover {
+  text-decoration-color: currentColor;
+}
+.chat-images {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 8px;
+}
+button.chat-image {
+  display: flex;
+  max-width: 100%;
+  width: fit-content;
+  margin: 10px 0 2px;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 10px;
+  color: var(--muted);
+  background: var(--panel);
+}
+button.chat-image:has(span) {
+  padding: 6px 10px;
+  font-size: 12px;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.chat-image img {
+  display: block;
+  max-width: min(100%, 540px);
+  max-height: min(42vh, 380px);
+  cursor: zoom-in;
+}
+.chat-images:has(> :nth-child(2)) .chat-image {
+  max-width: calc(50% - 4px);
+}
+.chat-image:hover {
+  outline: 1px solid var(--border);
+}

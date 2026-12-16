@@ -6,6 +6,10 @@ contextBridge.exposeInMainWorld('desktop', {
   disconnect: () => invoke('disconnect'),
   forget: (id) => invoke('forget', id),
   workspace: (data) => invoke('workspace', data),
+  download: (directory, file) => invoke('download', { directory, file }),
+  previewImage: (directory, file) => invoke('previewImage', { directory, file }),
+  checkImage: (dataUrl) => invoke('checkImage', dataUrl),
+  saveImage: (filename, dataUrl) => invoke('saveImage', { filename, dataUrl }),
   approvalRules: (data) => invoke('approvalRules', data),
   theme: (value) => invoke('theme', value),
   status: (fn) => {

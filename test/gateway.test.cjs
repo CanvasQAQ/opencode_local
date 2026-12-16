@@ -362,3 +362,94 @@ test('every bundled SDK method and path reaches only the configured fixture', as
     assert.equal(requests.at(-1).method, method)
   }
 })
+
+function downloadPath(t) {
+  const fs = require('node:fs')
+  const path = require('node:path')
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'chamber-save-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const file = path.join(dir, 'chosen')
+  fs.writeFileSync(file, 'previous')
+  return {
+    file,
+    read() {
+      assert.deepEqual(fs.readdirSync(dir), ['chosen'])
+      return fs.readFileSync(file)
+    },
+  }
+}
+
+test('downloads use the active tunnel, exact project and file bytes, including empty files', async (t) => {
+  const target = downloadPath(t)
+  const data = Buffer.from([0, 255, 13, 10, 32, 0])
+  const { gateway, requests } = await setup(t, (req, res) => {
+    res
+      .writeHead(200, {
+        'Content-Type': 'application/octet-stream',
+        'Content-Disposition': 'attachment; filename="other"',
+      })
+      .end(req.url.includes('empty') ? Buffer.alloc(0) : data)
+  })
+  const directory = '/项目/a & b'
+  const result = await gateway.download(directory, 'src/图 #1?%.png', async (name) => {
+    assert.equal(name, '图 #1_%.png')
+    return target.file
+  })
+  assert.equal(result.saved, true)
+  assert.deepEqual(target.read(), data)
+  const url = new URL(requests[0].url, 'http://localhost')
+  assert.equal(url.searchParams.get('location[directory]'), directory)
+  assert.equal(decodeURIComponent(url.pathname), '/api/fs/read/src/图 #1?%.png')
+  assert.equal(requests[0].headers.authorization, 'Basic server-secret')
+  await gateway.download(directory, 'empty', () => target.file)
+  assert.equal(target.read().length, 0)
+})
+
+test('legacy text and encoded content are supported but missing binary payloads are never saved', async (t) => {
+  const target = downloadPath(t)
+  let body = { type: 'text', content: '中文\r\n  ' }
+  const { gateway, requests } = await setup(t, (req, res) => {
+    if (req.url.startsWith('/api/fs/read/')) return res.writeHead(404).end()
+    return body
+  })
+  const save = () => gateway.download('/demo', 'src/index.js', () => target.file)
+  await save()
+  assert.equal(requests[1].url, '/file/content?directory=%2Fdemo&path=src%2Findex.js')
+  assert.equal(target.read().toString(), body.content)
+  body = { type: 'binary', encoding: 'base64', content: 'AP8=' }
+  await save()
+  body = { type: 'binary', content: '' }
+  await assert.rejects(save(), /未返回完整内容/)
+  body = { type: 'binary', encoding: 'base64', content: 'invalid' }
+  await assert.rejects(save(), /未返回完整内容/)
+  assert.deepEqual(target.read(), Buffer.from([0, 255]))
+})
+
+test('invalid paths, cancellation, redirects, denied and interrupted reads preserve the destination', async (t) => {
+  const target = downloadPath(t)
+  const { gateway, requests } = await setup(t, (req, res) => {
+    if (req.url.includes('broken')) {
+      res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': 100 })
+      res.write('short')
+      setImmediate(() => res.destroy())
+      return
+    }
+    if (req.url.includes('denied')) return res.writeHead(403).end()
+    if (req.url.includes('redirect'))
+      return res.writeHead(302, { location: 'http://invalid.local' }).end()
+    res.writeHead(200, { 'Content-Type': 'text/html' }).end('<html>web app</html>')
+  })
+  for (const file of ['../demo', 'x/../file', '/absolute', 'a//b', 'x\0y', '.'])
+    await assert.rejects(
+      gateway.download('/demo', file, () => assert.fail('unexpected dialog')),
+      /项目内/,
+    )
+  assert.deepEqual(await gateway.download('/demo', 'cancel', () => null), { canceled: true })
+  assert.equal(requests.length, 0)
+  for (const file of ['broken', 'redirect', 'denied', 'html']) {
+    await assert.rejects(gateway.download('/demo', file, () => target.file))
+    assert.equal(target.read().toString(), 'previous')
+  }
+  assert.equal(requests.length, 5)
+  assert.ok(requests[4].url.startsWith('/file/content?'))
+})

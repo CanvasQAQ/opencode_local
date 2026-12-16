@@ -1,0 +1,104 @@
+dialog.image-viewer {
+  --hover: #ffffff18;
+  --accent: #d2e1ff;
+  color-scheme: dark;
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  overflow: hidden;
+  user-select: none;
+  color: #f4f4f5;
+  background: #151516;
+  font:
+    13px/1.5 -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    sans-serif;
+}
+.image-viewer[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.image-viewer::backdrop {
+  background: #151516;
+}
+.viewer-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+}
+.viewer-bar > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.viewer-bar > div {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.viewer-bar > div:last-child {
+  justify-self: end;
+}
+.viewer-bar button {
+  height: 34px;
+  min-width: 34px;
+  padding: 0;
+  color: #e4e4e7;
+  font-variant-numeric: tabular-nums;
+}
+.viewer-bar button:not(:has(svg)) {
+  min-width: 54px;
+}
+.viewer-bar > div:last-child button:last-child {
+  margin-left: 12px;
+}
+.viewer-stage {
+  position: relative;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  outline: none;
+  overscroll-behavior: none;
+  touch-action: none;
+}
+.viewer-stage img {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  max-width: none;
+  max-height: none;
+}
+.viewer-stage img[data-pan] {
+  cursor: grab;
+}
+.viewer-stage img[data-pan]:active {
+  cursor: grabbing;
+}
+.viewer-feedback {
+  position: absolute;
+  bottom: 22px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(560px, 90%);
+  padding: 8px 14px;
+  border-radius: 10px;
+  background: #29292bee;
+  color: #fafafa;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+.viewer-feedback:empty {
+  opacity: 0;
+}
+.viewer-feedback[data-error] {
+  color: #ffb9b4;
+}

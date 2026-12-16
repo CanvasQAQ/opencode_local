@@ -4,6 +4,8 @@ const http = require('node:http')
 const { createHash } = require('node:crypto')
 const { pipeline } = require('node:stream')
 const { InvalidRequest, parseRoute } = require('./gateway-policy.cjs')
+const { download } = require('./download.cjs')
+const { previewImage } = require('./chat-image.cjs')
 
 const reason = {
   400: '请求格式无效',
@@ -202,7 +204,25 @@ function createGateway({ origin, headers = {} }) {
     })
     request.end()
   }
-  return { handle, upgrade, close }
+  // Only this connection's fixed loopback origin can supply file bytes.
+  function readFile(url, signal) {
+    return new Promise((resolve, reject) => {
+      if (closed) return reject(Error('连接已断开'))
+      const request = track(http.get({ ...base, path: url, headers: credentials, signal }, resolve))
+      request.setTimeout(60000, () => request.destroy(Error('下载超时')))
+      request.on('error', reject)
+    })
+  }
+  return {
+    handle,
+    upgrade,
+    close,
+    download: (...args) => download(readFile, ...args),
+    previewImage(directory, file) {
+      const signal = AbortSignal.timeout(20000)
+      return previewImage((url) => readFile(url, signal), directory, file)
+    },
+  }
 }
 
 module.exports = { createGateway }

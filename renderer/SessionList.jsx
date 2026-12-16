@@ -1,5 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { AtSign, Bot, ChevronRight, Copy, LoaderCircle } from 'lucide-react'
+import ContextMenu from './ContextMenu'
 import { sessionTree } from './sessions.mjs'
 
 export function SessionList({ data, archive, query, current, open, context }) {
@@ -80,48 +81,30 @@ export function SessionList({ data, archive, query, current, open, context }) {
 }
 
 export function SessionContext({ target, close, copy, insert, current }) {
-  const ref = useRef()
-  useLayoutEffect(() => {
-    const dialog = ref.current
-    dialog.showModal()
-    dialog.style.left = Math.max(6, Math.min(target.x, innerWidth - dialog.offsetWidth - 6)) + 'px'
-    dialog.style.top = Math.max(6, Math.min(target.y, innerHeight - dialog.offsetHeight - 6)) + 'px'
-    return () => dialog.close()
-  }, [target])
   const { id } = target.session
   return (
-    <dialog
-      ref={ref}
-      aria-label="会话快捷操作"
-      className="sessionContext"
-      onCancel={close}
-      onClick={(e) => {
-        if (e.target === ref.current) close()
-      }}
-    >
-      <div>
-        <code title={id}>{id}</code>
+    <ContextMenu target={target} close={close} label="会话快捷操作">
+      <code title={id}>{id}</code>
+      <button
+        onClick={() => {
+          copy(id)
+          close()
+        }}
+      >
+        <Copy size={14} />
+        复制会话 ID
+      </button>
+      {current !== id && (
         <button
           onClick={() => {
-            copy(id)
             close()
+            insert(id)
           }}
         >
-          <Copy size={14} />
-          复制会话 ID
+          <AtSign size={14} />
+          引用到当前对话
         </button>
-        {current !== id && (
-          <button
-            onClick={() => {
-              close()
-              insert(id)
-            }}
-          >
-            <AtSign size={14} />
-            引用到当前对话
-          </button>
-        )}
-      </div>
-    </dialog>
+      )}
+    </ContextMenu>
   )
 }
