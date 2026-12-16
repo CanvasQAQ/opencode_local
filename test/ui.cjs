@@ -6,6 +6,7 @@ const os = require('node:os')
 const path = require('node:path')
 const { once } = require('node:events')
 const { _electron } = require('playwright')
+const { productName } = require('../package.json')
 
 const output = path.resolve(__dirname, '../.work')
 const profile = {
@@ -62,6 +63,8 @@ async function run() {
     }
     await visible('已有回复')
     await input.waitFor()
+    assert.equal(await page.title(), productName)
+    await visible(productName)
     const unexpectedResources = () =>
       page.evaluate(() =>
         performance
@@ -460,6 +463,8 @@ async function run() {
     console.log('✓ Opened and closed the fixture terminal through the authenticated WebSocket')
     await button('断开连接').click()
     await button('高级设置').click()
+    await visible(productName)
+    await page.locator('.con-brand img').evaluate((mark) => mark.decode())
     assert.equal(await page.getByLabel('启动前缀', exact).inputValue(), 'fixture-prefix')
     assert.equal(await page.getByLabel('启动前缀', exact).evaluate((el) => el.type), 'text')
     assert.equal(await page.getByLabel('服务未运行时自动启动').isChecked(), true)

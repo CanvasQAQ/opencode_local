@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react'
 import './connect.css'
+import mark from '../assets/mark.svg'
 
 const modes = [
   ['system', '跟随系统', Monitor],
@@ -31,25 +32,6 @@ const initial = (p = {}) => ({
   startService: p.startService !== false,
   auto: p.auto !== false,
 })
-
-function Mark() {
-  return (
-    <svg
-      width="23"
-      height="23"
-      viewBox="0 0 24 24"
-      aria-hidden="true"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.85"
-      strokeLinejoin="round"
-      strokeLinecap="round"
-    >
-      <path d="m12 2 9 5v10l-9 5-9-5V7L12 2Z" />
-      <path d="m3 7 9 5 9-5M12 12v10M7.5 4.5l9 5v5" />
-    </svg>
-  )
-}
 
 export default function Connect({
   profiles = [],
@@ -105,8 +87,8 @@ export default function Connect({
     <div className="con-page">
       <header className="con-mast">
         <div className="con-brand">
-          <Mark />
-          Chamber Local
+          <img src={mark} width="28" height="28" alt="" draggable="false" />
+          OpenCode Local
         </div>
         <div className="con-modes" role="group" aria-label="外观">
           {modes.map(([id, label, Icon]) => (

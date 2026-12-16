@@ -1,9 +1,32 @@
 const { app, BrowserWindow, ipcMain, safeStorage, session, Menu, dialog } = require('electron')
+const { existsSync } = require('node:fs')
 const path = require('node:path')
 const { SshConnection } = require('./ssh.cjs')
 const { createStore } = require('./store.cjs')
 const { startServer } = require('./server.cjs')
 const { createGateway } = require('./gateway.cjs')
+
+// Keep existing profiles, plugins and the single-instance lock together on upgrades.
+const previousName = 'Chamber Local'
+const previousDir = path.join(app.getPath('appData'), previousName)
+const userDir = app.getPath('userData')
+const hasSettings = (dir) =>
+  existsSync(path.join(dir, 'profiles.json')) ||
+  existsSync(path.join(dir, 'permission.chamber-plugin'))
+if (
+  userDir === path.join(app.getPath('appData'), app.name) &&
+  !hasSettings(userDir) &&
+  hasSettings(previousDir)
+) {
+  app.setPath('userData', previousDir)
+  if (process.platform === 'darwin') {
+    // Electron chooses the Keychain service for legacy encrypted prefixes before ready.
+    const displayName = app.name
+    app.setName(previousName)
+    app.once('will-finish-launching', () => app.setName(displayName))
+  }
+}
+
 for (const flag of [
   'disable-background-networking',
   'disable-component-update',
@@ -82,6 +105,11 @@ async function open(recovery = false) {
   }
 }
 async function start() {
+  // Packaged builds use the native app bundle / executable icon.
+  const icon = app.isPackaged
+    ? undefined
+    : path.join(__dirname, '../assets', process.platform === 'win32' ? 'icon.ico' : 'icon.png')
+  if (icon && process.platform === 'darwin') app.dock.setIcon(icon)
   store = createStore(app.getPath('userData'), safeStorage)
   local = await startServer(() => gateway)
   const client = session.fromPartition('chamber-isolated', { cache: false })
@@ -99,6 +127,7 @@ async function start() {
   client.setPermissionCheckHandler((_, permission) => permission === 'clipboard-sanitized-write')
   client.on('will-download', (e) => e.preventDefault())
   win = new BrowserWindow({
+    icon,
     width: 1260,
     height: 828,
     minWidth: 880,
@@ -220,7 +249,7 @@ else {
     .whenReady()
     .then(start)
     .catch(() => {
-      dialog.showErrorBox('Chamber Local', '启动失败，请检查本地设置和安装包完整性。')
+      dialog.showErrorBox(app.name, '启动失败，请检查本地设置和安装包完整性。')
       app.quit()
     })
 }

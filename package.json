@@ -1,10 +1,10 @@
 {
-  "name": "chamber-local",
-  "productName": "Chamber Local",
+  "name": "opencode-local",
+  "productName": "OpenCode Local",
   "version": "1.0.0",
   "private": true,
   "description": "Local desktop version of OpenChamber for OpenCode 1.x",
-  "author": "Chamber Local",
+  "author": "OpenCode Local",
   "main": "desktop/main.cjs",
   "scripts": {
     "build": "node scripts/build.cjs",
@@ -60,7 +60,7 @@
       "onlyLoadAppFromAsar": true,
       "grantFileProtocolExtraPrivileges": false
     },
-    "artifactName": "Chamber-Local-${version}-${os}-${arch}.${ext}",
+    "artifactName": "OpenCode-Local-${version}-${os}-${arch}.${ext}",
     "mac": {
       "target": [
         "zip"

@@ -1,10 +1,10 @@
-# Chamber Local
+# OpenCode Local
 
 OpenChamber 的本地桌面版本，面向 OpenCode 1.x。支持 Windows x64 和 macOS Apple Silicon，通过 SSH 连接 Linux 上的 OpenCode Server，在桌面管理项目、会话和文件。
 
 ## 使用
 
-1. 解压对应平台的 ZIP。Windows 运行目录中的 `Chamber Local.exe`，macOS 打开 `Chamber Local.app`。Windows 包未签名，macOS 包使用临时签名，未经公证。
+1. 解压对应平台的 ZIP。Windows 运行目录中的 `OpenCode Local.exe`，macOS 打开 `OpenCode Local.app`。Windows 包未签名，macOS 包使用临时签名，未经公证。
 2. 准备可通过密钥或 SSH agent 登录的主机，确认主机指纹。客户端使用系统 OpenSSH，不处理 SSH 密码及交互式 MFA。SSH 别名应仅包含登录设置，避免附带端口转发。
 3. 输入 SSH 主机和远端 OpenCode Server 的端口。SSH 用户名可留空，SSH 端口沿用系统配置。
 4. 连接后添加 Linux 上的已有项目目录（支持符号链接，应用自动使用 Server 返回的规范路径），点击“打开此目录”即可开始对话。可设置启动时自动连接，恢复最近使用的项目和会话。
@@ -65,7 +65,7 @@ env CI=1 example-tool check --file a.js &&
 
 界面资源随应用打包，SSH 转发与本地接口仅监听回环地址。客户端不主动上传数据、发起云同步、遥测或自动更新，不打开外部链接。模型请求由所连接的 Server 处理。服务端操作可能影响远端文件、网络和数据可见范围，特别是分享会话、升级服务或更改配置。仅在确认后执行这些操作。配置和接口结果可能包含敏感信息，请留意屏幕共享范围。
 
-连接参数、快速批准规则、项目路径、最近会话和偏好保存在应用用户目录的 `profiles.json`。启动前缀以普通文本保存，旧版本保存的前缀会自动迁移。删除连接记录可移除对应的本地设置。应用不主动保存聊天正文，退出后草稿和待发送队列不会恢复。
+连接参数、快速批准规则、项目路径、最近会话和偏好保存在应用用户目录的 `profiles.json`。升级后，若新目录尚无配置文件和插件，应用会继续使用旧版已有的配置和插件目录。启动前缀以普通文本保存，旧版本保存的前缀会自动迁移。删除连接记录可移除对应的本地设置。应用不主动保存聊天正文，退出后草稿和待发送队列不会恢复。
 
 ## 构建
 

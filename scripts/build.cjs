@@ -27,7 +27,7 @@ async function build() {
         },
       },
     ],
-    loader: { '.woff2': 'dataurl', '.woff': 'dataurl', '.ttf': 'dataurl' },
+    loader: { '.woff2': 'dataurl', '.woff': 'dataurl', '.ttf': 'dataurl', '.svg': 'dataurl' },
     entryPoints: ['renderer/main.jsx'],
     outfile: 'build/app.js',
     bundle: true,

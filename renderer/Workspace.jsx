@@ -317,7 +317,7 @@ export default function Workspace({ status, profile, theme, onTheme, onDisconnec
       </div>
       {list}
       <div className="row foot">
-        <small>Chamber Local</small>
+        <small>OpenCode Local</small>
         <div className="spacer" />
         <Icon
           title={'外观 · ' + { system: '跟随系统', light: '浅色', dark: '深色' }[theme]}
