@@ -49,7 +49,7 @@ function activate(api) {
 - `permissions` 必填，按需申请。后台插件可以省略 `commands`。在 `activate(api)` 中为每条命令注册同名回调。注册和事件订阅同步返回取消函数，其他 API 返回 Promise，记得 `await` 并处理失败。
 - `settings` 支持 `text`（最多 4096 个字符）和 `boolean`。宿主生成设置表单，按连接、项目和插件保存。插件可以读取自己声明的设置。签名与未签名版本的数据分开存储。
 - 入口运行在独立 Worker 中，使用普通 JavaScript。不要写 `import`、`export` 或依赖 Node.js、DOM、React、客户端内部状态。多文件工程需自行构建成一个独立的 `index.js`，保留顶层 `function activate(api)`。只会打包清单和入口脚本，整个文件不得超过 2 MB。
-- 代码和默认设置对安装者可见，切勿嵌入凭据。普通插件无需签名。签名也不会授予 Worker 额外权限。客户端保留的原生审批扩展由指定发行者提供。
+- 代码和默认设置对安装者可见，切勿嵌入凭据。普通插件无需签名。签名也不会授予 Worker 额外权限。原生审批扩展使用保留 ID `permission-review`，在客户端源码仓库执行 `npm run plugin:build` 即可免签打包。
 
 ## 入口与展示
 

@@ -7,7 +7,7 @@ const { readWorker, archive, write } = require('../plugin-sdk/pack.cjs')
 const root = path.join(__dirname, '..')
 const nativeDir = path.join(root, 'modules/auto-approval')
 
-// Only the bundled first-party approval extension uses the signed React bridge.
+// The approval plugin bundles its React entry point and styles separately.
 function buildApproval() {
   const { buildSync } = require('esbuild')
   const manifest = require('../modules/auto-approval/manifest.json')
@@ -50,7 +50,7 @@ function build(args) {
   if (!folder) throw Error('找不到插件清单 ' + target)
   const approval = folder === nativeDir
   const plugin = approval ? buildApproval() : readWorker(folder)
-  const signed = approval || args.includes('--sign')
+  const signed = args.includes('--sign')
   const key = signed ? fs.readFileSync(require('./plugin-key.cjs')) : null
   const bytes = archive(plugin, key)
   verifyPackage(bytes)

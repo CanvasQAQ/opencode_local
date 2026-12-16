@@ -132,7 +132,7 @@ function PluginRow({ plugin, manage, busy, connected, openSettings, full }) {
         {!problem && (
           <p>
             {native
-              ? '此插件在客户端界面中运行，可访问项目、会话和权限请求。'
+              ? '此插件拥有客户端界面权限，可读取项目和会话，也能代你批准请求。'
               : plugin.permissions.map((p) => permissionNames[p] || p).join('、') ||
                 '未申请额外权限'}
           </p>

@@ -3,7 +3,7 @@
   "id": "permission-review",
   "runtime": "native",
   "name": "快速批准",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "按会话或项目应用本地规则，自动回复匹配的审批请求。",
   "permissions": ["session.read", "permission.read", "permission.reply", "storage"],
   "commands": [

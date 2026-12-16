@@ -84,11 +84,9 @@ function validateManifest(manifest, signed = false) {
   const base = { api, id, name: label(name, 64), version, signed }
   if (description !== undefined) base.description = label(description, 500)
 
-  // Existing React plugins run with the host's privileges. Removing their
-  // signature or changing the runtime must never route them to a worker.
+  // API 1 predates the runtime field. Only the approval plugin uses the React bridge.
   if (api === 1) {
     check(id === 'permission-review')
-    check(signed, '此原生插件需要有效签名')
     return {
       ...base,
       runtime: 'native',
@@ -100,7 +98,6 @@ function validateManifest(manifest, signed = false) {
   const { runtime = 'worker', commands = [], settings = [] } = manifest
   check(runtime === 'worker' || runtime === 'native')
   check((runtime === 'native') === (id === 'permission-review'))
-  if (runtime === 'native') check(signed, '此原生插件需要有效签名')
   const requested = enumList(manifest.permissions, Object.keys(permissions))
   check(
     !requested.includes('permission.reply') || requested.includes('permission.read'),

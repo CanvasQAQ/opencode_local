@@ -35,7 +35,7 @@ class PluginBoundary extends React.Component {
   }
 }
 
-// Only the publisher-signed approval extension is allowed to import React.
+// The registry only serves enabled approval packages through this route.
 async function nativeExtension(digest, onFailure) {
   const url = '/plugin/' + digest + '.js'
   const plugin = (await import(url)).default(host)
@@ -69,7 +69,7 @@ export function Plugins({ children }) {
       setPlugins(list)
       if (data.action === 'reload')
         setReloads((old) => ({ ...old, [data.id]: (old[data.id] || 0) + 1 }))
-      const native = list.find((p) => p.runtime === 'native' && p.enabled && p.signed && p.digest)
+      const native = list.find((p) => p.runtime === 'native' && p.enabled && p.digest)
       if (native?.digest !== extension?.digest) {
         setExtension(null)
         if (native) {

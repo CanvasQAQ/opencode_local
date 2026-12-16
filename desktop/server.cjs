@@ -30,7 +30,7 @@ async function startServer(getGateway, pluginAsset = () => null, pluginWorker = 
     if (!authorized(req)) return res.writeHead(403).end()
     const worker = /^\/plugin-worker\/([0-9a-f]{64})\.js$/.exec(req.url)
     if (worker) {
-      // Never allow unsigned code to load as a renderer script or document.
+      // Never allow Worker code to load as a renderer script or document.
       if (req.method !== 'GET' || req.headers['sec-fetch-dest'] !== 'worker')
         return res.writeHead(403).end()
       const script = pluginWorker(worker[1])

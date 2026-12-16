@@ -34,6 +34,31 @@ test('standalone packer needs no host, key or dependencies and includes only plu
   assert.equal(pkg.script, fs.readFileSync(path.join(example, 'index.js'), 'utf8'))
 })
 
+test('default approval build needs no signing key, while --sign still requires one', (t) => {
+  const cwd = scratch(t)
+  const cli = path.join(__dirname, '../scripts/build-plugin.cjs')
+  const { version } = require('../modules/auto-approval/manifest.json')
+  const env = { ...process.env, HOME: cwd, USERPROFILE: cwd }
+  const build = (...args) =>
+    execFileSync(process.execPath, [cli, ...args], { cwd, env, stdio: 'pipe' })
+  build()
+  const file = path.join(cwd, 'dist', 'plugins', 'quick-approval-' + version + '.chamber-plugin')
+  const bytes = fs.readFileSync(file)
+  assert.equal(Object.hasOwn(JSON.parse(bytes), 'signature'), false)
+  const { info, script, css } = verifyPackage(bytes)
+  assert.equal(info.id, 'permission-review')
+  assert.equal(info.runtime, 'native')
+  assert.equal(info.signed, false)
+  assert.match(script, /export default/)
+  assert.ok(css.length > 0)
+  assert.throws(() => build('--sign'), /publisher\.pem|私钥/)
+  assert.deepEqual(fs.readFileSync(file), bytes)
+  assert.equal(
+    fs.existsSync(path.join(cwd, '.config', 'chamber-local-signing', 'publisher.pem')),
+    false,
+  )
+})
+
 test('project CLI accepts an example name or an external directory, defaulting to unsigned', (t) => {
   const cwd = scratch(t)
   const cli = path.join(__dirname, '../scripts/build-plugin.cjs')

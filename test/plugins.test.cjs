@@ -41,7 +41,7 @@ function temp(t) {
 }
 const install = (bytes) => ({ action: 'install', bytes })
 
-test('packages bind identity, code and styles; native code always requires a publisher signature', () => {
+test('only approval packages can be native and signatures are always checked when present', () => {
   const original = pack({ ...native, api: 1 }, true)
   assert.equal(verifyPackage(original, publicKey).info.runtime, 'native')
   assert.throws(() => verifyPackage(original), /签名/)
@@ -49,18 +49,109 @@ test('packages bind identity, code and styles; native code always requires a pub
     () => verifyPackage(Buffer.from(original.toString().replace('activate', 'edited')), publicKey),
     /签名/,
   )
-  assert.throws(() => verifyPackage(pack({ ...native, api: 1 })), /签名/)
-  assert.throws(() => verifyPackage(pack(native)), /签名/)
+  assert.throws(() => verifyPackage(pack({ runtime: 'native' })), /不兼容/)
   assert.throws(() => verifyPackage(pack({ runtime: 'native' }, true), publicKey), /不兼容/)
   assert.throws(() => verifyPackage(pack({ id: 'permission-review' })), /不兼容/)
   assert.throws(() => verifyPackage(pack({ api: 1 }, true), publicKey), /不兼容/)
   assert.throws(() => verifyPackage(pack({ api: 3 })), /不兼容/)
   assert.throws(() => verifyPackage(Buffer.alloc(2 * 1024 * 1024 + 1)), /过大/)
-  for (const signature of ['', null, 'bad', false]) {
-    const payload = JSON.parse(pack()).payload
-    assert.throws(() => verifyPackage(Buffer.from(JSON.stringify({ payload, signature }))), /签名/)
+  for (const bytes of [pack(), pack(native)]) {
+    const { payload } = JSON.parse(bytes)
+    for (const signature of ['', null, 'bad', false])
+      assert.throws(
+        () => verifyPackage(Buffer.from(JSON.stringify({ payload, signature }))),
+        /签名/,
+      )
   }
 })
+
+test('manual unsigned approval installs require confirmation and expose only native assets', async (t) => {
+  for (const api of [1, 2]) {
+    const dir = temp(t)
+    const registry = createPlugins(dir)
+    const bytes = pack({ ...native, api, css: '.approval{}' })
+    const dialog = {
+      showMessageBox: t.mock.fn(async (_win, options) => {
+        assert.equal(options.type, 'warning')
+        assert.equal(options.defaultId, 0)
+        assert.equal(options.cancelId, 0)
+        assert.match(options.detail, /未验证|未签名/)
+        assert.match(options.detail, /原生|客户端界面/)
+        assert.match(options.detail, /批准|审批/)
+        return { response: 1 }
+      }),
+    }
+    const [installed] = await registry.manage(install(bytes), dialog)
+    assert.equal(dialog.showMessageBox.mock.callCount(), 1)
+    assert.equal(installed.runtime, 'native')
+    assert.equal(installed.signed, false)
+    const restored = createPlugins(dir)
+    assert.deepEqual(restored.status(), [installed])
+    const base = '/plugin/' + installed.digest
+    assert.match(restored.asset(base + '.js'), /activate/)
+    assert.equal(restored.asset(base + '.css'), '.approval{}')
+    assert.equal(restored.worker(installed.digest), undefined)
+    await restored.manage({ action: 'enable', id: native.id, enabled: false })
+    assert.equal(restored.asset(base + '.js'), undefined)
+    assert.equal(restored.asset(base + '.css'), undefined)
+  }
+})
+
+test('unsigned approval updates require consent to replace signed code and stay hash-bound', async (t) => {
+  const dir = temp(t)
+  const registry = createPlugins(dir, publicKey)
+  const [original] = await registry.manage(install(pack(native, true)), accept)
+  const update = { ...install(pack({ ...native, version: '2.0.0' })), id: native.id }
+  const decline = t.mock.fn(async () => ({ response: 0 }))
+  await registry.manage(update, { showMessageBox: decline })
+  assert.equal(decline.mock.callCount(), 1)
+  const [, prompt] = decline.mock.calls[0].arguments
+  assert.equal(prompt.type, 'warning')
+  assert.equal(prompt.defaultId, 0)
+  assert.match(prompt.detail, /已签名|签名已验证/)
+  assert.match(prompt.detail, /未签名|未验证/)
+  assert.deepEqual(createPlugins(dir, publicKey).status(), [original])
+  const [updated] = await registry.manage(update, accept)
+  assert.equal(updated.signed, false)
+  assert.equal(updated.version, '2.0.0')
+  assert.deepEqual(updated.pins, original.pins)
+  const restored = createPlugins(dir, publicKey)
+  assert.deepEqual(restored.status(), [updated])
+  const route = '/plugin/' + updated.digest + '.js'
+  assert.ok(restored.asset(route))
+  assert.equal(restored.asset('/plugin/' + original.digest + '.js'), undefined)
+  const [{ file }] = JSON.parse(fs.readFileSync(path.join(dir, 'plugins', 'index.json')))
+  fs.writeFileSync(path.join(dir, 'plugins', file), pack({ ...native, script: 'edited()' }))
+  const damaged = createPlugins(dir, publicKey)
+  assert.ok(damaged.status()[0].problem)
+  assert.equal(damaged.asset(route), undefined)
+})
+
+test('unsigned native files cannot silently migrate or load as development directories', async (t) => {
+  const dir = temp(t)
+  const bytes = pack({ ...native, api: 1 })
+  fs.writeFileSync(path.join(dir, 'permission.chamber-plugin'), bytes)
+  const registry = createPlugins(dir)
+  assert.equal(
+    registry.status().some((p) => p.enabled),
+    false,
+  )
+  const url = '/plugin/' + verifyPackage(bytes).info.digest + '.js'
+  assert.equal(registry.asset(url), undefined)
+  await registry.manage(install(bytes), accept)
+  assert.ok(registry.asset(url))
+  const folder = temp(t)
+  fs.writeFileSync(path.join(folder, 'index.js'), 'function activate() {}')
+  const dialog = { ...accept, showOpenDialog: async () => ({ filePaths: [folder] }) }
+  for (const api of [1, 2]) {
+    fs.writeFileSync(
+      path.join(folder, 'manifest.json'),
+      JSON.stringify({ ...worker, ...native, api }),
+    )
+    await assert.rejects(registry.manage({ action: 'developer' }, dialog), /原生插件/)
+  }
+})
+
 test('worker manifests validate commands, settings and capabilities without running code', () => {
   const good = verifyPackage(
     pack({

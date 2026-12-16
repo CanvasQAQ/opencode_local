@@ -386,6 +386,7 @@ async function run() {
       const installed = plugins.createPlugins(data)
       const [info] = installed.status()
       assert.equal(info.id, 'permission-review')
+      assert.equal(info.signed, false)
       assert.ok(installed.asset('/plugin/' + info.digest + '.js'))
       const [{ file }] = JSON.parse(fs.readFileSync(path.join(data, 'plugins', 'index.json')))
       const installedFile = path.join(data, 'plugins', file)

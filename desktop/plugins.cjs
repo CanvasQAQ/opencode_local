@@ -89,9 +89,13 @@ function toolbar(info) {
 function confirmation(info, old, directory) {
   const risk =
     info.runtime === 'native'
-      ? '原生插件可以访问客户端项目、会话和权限请求，拥有与客户端界面相同的访问权限。'
+      ? '原生插件拥有与客户端界面相同的权限，可读取项目和会话，也能代你批准请求。'
       : '申请权限：' + (info.permissions.map((p) => permissions[p]).join('、') || '无')
-  const trust = info.signed ? '发布者签名已验证。' : '来源未验证，请只安装你信任的插件。'
+  const trust = info.signed
+    ? '发布者签名已验证。'
+    : old?.info.signed
+      ? '将用未签名的插件替换已签名版本。请确认你信任新文件的来源。'
+      : '插件未签名，来源未验证，请只安装你信任的插件。'
   const action = old ? '替换' : '安装'
   return {
     type: info.signed ? 'question' : 'warning',
@@ -179,7 +183,7 @@ function createPlugins(dir, key = publisher) {
     commit(info.id, { ...pkg, record })
   }
 
-  function broken(record) {
+  function broken(record, problem = '已安装的插件校验失败，已停止加载。请重新安装或卸载。') {
     const info = {
       id: record.id,
       name: record.id,
@@ -190,7 +194,7 @@ function createPlugins(dir, key = publisher) {
       permissions: [],
       commands: [],
       settings: [],
-      problem: '已安装的插件校验失败，已停止加载。请重新安装或卸载。',
+      problem,
     }
     entries.set(record.id, { info, record })
   }
@@ -202,6 +206,14 @@ function createPlugins(dir, key = publisher) {
         const bytes = read(legacy)
         const pkg = verifyPackage(bytes, key)
         if (pkg.info.runtime !== 'native') throw Error('旧插件类型错误')
+        // The old single-file location has no record of installation consent.
+        if (!pkg.info.signed) {
+          broken(
+            { id: pkg.info.id, signed: false, pins: ['controls'], enabled: true },
+            '旧目录中的快速批准插件未签名，请从文件安装并确认来源。',
+          )
+          return
+        }
         install(bytes, pkg)
         try {
           fs.unlinkSync(legacy)
@@ -246,7 +258,7 @@ function createPlugins(dir, key = publisher) {
         if (
           pkg.info.id !== record.id ||
           pkg.info.signed !== record.signed ||
-          (record.directory && pkg.info.signed)
+          (record.directory && (pkg.info.signed || pkg.info.runtime !== 'worker'))
         )
           throw Error('插件信息不匹配')
         const choices = toolbar(pkg.info)
@@ -294,9 +306,11 @@ function createPlugins(dir, key = publisher) {
     if (directory) bytes = developerPackage(directory)
     const pkg = verifyPackage(bytes, key)
     const { info } = pkg
+    if (directory && info.runtime !== 'worker') throw Error('原生插件请先打包，再从文件安装')
     if (data.id != null && data.id !== info.id) throw Error('所选文件的插件标识与当前插件不一致')
     old = entries.get(info.id)
-    if (old?.record.signed && !info.signed) throw Error('不能用未签名文件替换已签名插件')
+    if (old?.record.signed && !info.signed && info.runtime !== 'native')
+      throw Error('不能用未签名文件替换已签名插件')
     if (
       old?.record.file === filename(bytes) &&
       old.record.directory === directory &&
@@ -359,7 +373,7 @@ function createPlugins(dir, key = publisher) {
     manage,
     asset(url) {
       for (const { info, record, script, css } of entries.values()) {
-        if (info.runtime !== 'native' || !record.enabled || !info.signed) continue
+        if (info.runtime !== 'native' || !record.enabled) continue
         const base = '/plugin/' + info.digest
         if (url === base + '.js') return script
         if (url === base + '.css') return css
