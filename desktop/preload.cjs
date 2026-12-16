@@ -10,7 +10,7 @@ contextBridge.exposeInMainWorld('desktop', {
   previewImage: (directory, file) => invoke('previewImage', { directory, file }),
   checkImage: (dataUrl) => invoke('checkImage', dataUrl),
   saveImage: (filename, dataUrl) => invoke('saveImage', { filename, dataUrl }),
-  approvalRules: (data) => invoke('approvalRules', data),
+  plugin: (data) => invoke('plugin', data),
   theme: (value) => invoke('theme', value),
   status: (fn) => {
     const listener = (_, value) => fn(value)

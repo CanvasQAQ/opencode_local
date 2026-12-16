@@ -1,0 +1,203 @@
+.plugin-trigger[data-warning='true'] {
+  color: var(--danger);
+}
+.plugins {
+  width: min(516px, 92vw);
+  max-height: min(648px, 86vh);
+  padding: 0;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 15px;
+  box-shadow: 0 16px 50px #0002;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.plugins[open],
+.plugins form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.plugins::backdrop {
+  background: #12110e38;
+}
+.plugins[data-dragging='true'] {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.plugins header {
+  border-bottom: 1px solid var(--border);
+  padding: 13px 14px 13px 22px;
+  color: var(--muted);
+}
+.plugins strong {
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+}
+.plugins footer {
+  border-top: 1px solid var(--border);
+  padding: 13px 18px;
+}
+.pluginList {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 16px;
+}
+.pluginEmpty {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  padding: 36px 8px;
+}
+.pluginItem,
+.pluginField {
+  padding: 12px 0;
+}
+.pluginItem + .pluginItem,
+.pluginField + .pluginField {
+  border-top: 1px solid var(--border);
+}
+.pluginTitle {
+  justify-content: flex-start;
+  flex: 1;
+  min-width: 0;
+  gap: 8px;
+  padding: 6px;
+}
+.pluginTitle > span,
+.plugins strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pluginTitle svg {
+  color: var(--muted);
+}
+.pluginTitle[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+.pluginItem button[aria-label='卸载插件']:hover {
+  color: var(--danger);
+}
+.plugins input.pluginSwitch {
+  appearance: none;
+  flex: none;
+  width: 32px;
+  height: 19px;
+  border: none;
+  border-radius: 20px;
+  background: color-mix(in srgb, var(--muted) 50%, var(--bg));
+  padding: 3px;
+  margin: 0 6px;
+  cursor: pointer;
+}
+.plugins .pluginSwitch::after {
+  content: '';
+  display: block;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: white;
+}
+.plugins input.pluginSwitch:checked {
+  background: var(--accent);
+}
+.plugins .pluginSwitch:checked::after {
+  transform: translateX(13px);
+}
+.plugins .pluginSwitch:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+.pluginDetails {
+  margin: 4px 6px 2px 28px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.pluginDetails p {
+  margin: 6px 0;
+}
+.pluginDetails .row button {
+  color: var(--text);
+  padding: 4px 9px;
+}
+.pluginPins {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  margin-top: 14px;
+  gap: 3px;
+}
+.pluginPins button {
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+  padding: 5px 9px;
+  color: var(--text);
+}
+.pluginPins button[aria-pressed='true'] svg {
+  color: var(--accent);
+  fill: currentColor;
+}
+.pluginField {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-inline: 6px;
+}
+.pluginField input[type='text'] {
+  width: 58%;
+}
+.pluginError {
+  color: var(--danger);
+  padding: 6px 20px 12px;
+  max-height: 18vh;
+  overflow: auto;
+}
+.pluginItem .pluginError {
+  padding: 4px 8px 2px 28px;
+}
+.pluginPalette {
+  margin: 14vh auto auto;
+  max-height: min(472px, 70vh);
+}
+.pluginPalette input:not([data-slot]) {
+  flex: 1;
+  border: none;
+  background: transparent;
+  padding: 4px 5px;
+  color: var(--text);
+  outline: none;
+  font-size: 14px;
+}
+.pluginPalette [role='listbox'] {
+  padding: 6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding: 6px;
+}
+.pluginPalette [role='option'] {
+  display: flex;
+  gap: 15px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.pluginPalette [role='option'] small {
+  text-align: right;
+  max-width: 38%;
+}
+.pluginPalette [aria-selected='true'] {
+  background: var(--select);
+}
+.pluginPalette [role='status'] {
+  padding: 10px 12px 22px;
+  color: var(--muted);
+  text-align: center;
+}

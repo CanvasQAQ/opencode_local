@@ -80,7 +80,7 @@ export function SessionList({ data, archive, query, current, open, context }) {
   )
 }
 
-export function SessionContext({ target, close, copy, insert, current }) {
+export function SessionContext({ target, close, copy, insert, current, actions }) {
   const { id } = target.session
   return (
     <ContextMenu target={target} close={close} label="会话快捷操作">
@@ -105,6 +105,7 @@ export function SessionContext({ target, close, copy, insert, current }) {
           引用到当前对话
         </button>
       )}
+      {actions}
     </ContextMenu>
   )
 }

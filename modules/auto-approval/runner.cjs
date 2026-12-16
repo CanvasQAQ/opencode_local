@@ -1,17 +1,30 @@
-const { matchApproval } = require('../desktop/approval-rules.cjs')
+const { matchApproval } = require('./rules.cjs')
+const { keyOf } = require('../../renderer/permission-lock.cjs')
 
-function keyOf(directory, item) {
-  return [directory, item.sessionID, item.id].join('\0')
+function scopedSessions(rows, directory, root) {
+  const sessions = new Map(
+    rows.filter((s) => s.directory === directory && !s.time?.archived).map((s) => [s.id, s]),
+  )
+  if (root === '*') return new Set(sessions.keys())
+  if (!root || !sessions.has(root)) return new Set()
+  const children = new Map()
+  for (const s of sessions.values()) {
+    if (!children.has(s.parentID)) children.set(s.parentID, [])
+    children.get(s.parentID).push(s.id)
+  }
+  const selected = new Set([root])
+  for (const id of selected) for (const child of children.get(id) || []) selected.add(child)
+  return selected
 }
-// Manual replies may take over an unsubmitted check, never a POST in flight.
-function claimManual(attempts, key) {
-  const old = attempts.get(key)
-  if (old?.posting || old?.done) return false
-  old?.cancel?.()
-  attempts.set(key, { posting: true })
-  return true
+
+// Only requests seen together share this read. Every retry fetches a fresh list.
+function preflight(api) {
+  let snapshot
+  return () => (snapshot ??= api('/permission', { signal: AbortSignal.timeout(12000) }))
 }
+
 function startApproval({
+  initialCheck,
   item,
   api,
   attempts,
@@ -48,9 +61,12 @@ function startApproval({
       if (n) await delay(500 * 2 ** (n - 1))
       if (!active()) return
       try {
-        const pending = await api('/permission', {
-          signal: AbortSignal.any([ac.signal, AbortSignal.timeout(12000)]),
-        })
+        const pending =
+          n === 0 && initialCheck
+            ? await initialCheck()
+            : await api('/permission', {
+                signal: AbortSignal.any([ac.signal, AbortSignal.timeout(12000)]),
+              })
         if (!active()) return
         const current = pending.find((p) => p.id === item.id && p.sessionID === item.sessionID)
         if (!current) {
@@ -64,7 +80,8 @@ function startApproval({
         if (
           !match ||
           current.permission !== item.permission ||
-          current.metadata?.command !== item.metadata?.command ||
+          JSON.stringify(current.metadata) !== JSON.stringify(item.metadata) ||
+          JSON.stringify(current.tool) !== JSON.stringify(item.tool) ||
           JSON.stringify(current.patterns) !== JSON.stringify(item.patterns)
         ) {
           attempts.set(key, { failed: true })
@@ -100,4 +117,4 @@ function startApproval({
   job.promise = run()
   return job
 }
-module.exports = { keyOf, claimManual, startApproval }
+module.exports = { scopedSessions, startApproval, preflight }

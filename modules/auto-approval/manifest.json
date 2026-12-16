@@ -1,0 +1,18 @@
+{
+  "api": 2,
+  "id": "permission-review",
+  "runtime": "native",
+  "name": "快速批准",
+  "version": "2.0.0",
+  "description": "按会话或项目应用本地规则，自动回复匹配的审批请求。",
+  "permissions": ["session.read", "permission.read", "permission.reply", "storage"],
+  "commands": [
+    {
+      "id": "controls",
+      "title": "自动批准设置",
+      "icon": "shield",
+      "menu": ["composer.toolbar"],
+      "pinned": true
+    }
+  ]
+}

@@ -44,7 +44,7 @@ async function build() {
   const imports = inputs.filter((p) => p.startsWith('vendor/openchamber/'))
   if (
     !imports.length ||
-    inputs.some((p) => p.startsWith('upstream/')) ||
+    inputs.some((p) => p.startsWith('upstream/') || p.startsWith('modules/')) ||
     imports.some((p) => !Object.hasOwn(hashes, p)) ||
     imports.some((p) =>
       /relay|tunnel|runtime-fetch|updater|cloudflare|push-notifications|guest|oauth/i.test(p),

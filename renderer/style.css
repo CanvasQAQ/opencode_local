@@ -802,12 +802,6 @@ button.stop svg:not(.spin) {
   border-top: 1px solid var(--border);
   background: var(--panel, var(--bg));
 }
-.quick-toggle {
-  font-size: 12px;
-}
-.quick-toggle.enabled {
-  font-weight: 600;
-}
 .quick-settings {
   width: min(560px, 94vw);
   max-height: 85vh;

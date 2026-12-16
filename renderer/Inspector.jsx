@@ -25,6 +25,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import './inspector.css'
 import ContextMenu from './ContextMenu'
+import { usePlugin } from './Plugins'
 import Select from './Select'
 
 const encode = encodeURIComponent
@@ -242,6 +243,14 @@ function FilePreview({ api, file, back, onMention, revision, actions }) {
   const view = useRef()
   const content = typeof data?.content === 'string' ? data.content : ''
   const binary = data?.type === 'binary' || data?.encoding === 'base64'
+  const { preview } = usePlugin()
+  React.useLayoutEffect(() => {
+    if (binary || !data || typeof data.content !== 'string') return
+    preview.current = { path, content }
+    return () => {
+      preview.current = null
+    }
+  }, [preview, binary, path, content, data])
   const image = data?.encoding === 'base64' && /^image\/(png|jpeg|webp|gif)$/i.test(data?.mimeType)
   useEffect(() => {
     const change = () => {
@@ -887,6 +896,8 @@ function usePanelWidth(saved, save, collapsed) {
 }
 
 export default function Inspector({
+  pluginPanel,
+  pluginActions,
   inspectorWidth,
   resizeInspector,
   collapsed,
@@ -936,13 +947,17 @@ export default function Inspector({
           </button>
         ))}
         <span className="ins-clip" />
-        <IconButton label="刷新面板" onClick={() => refresh((n) => n + 1)} disabled={!online}>
-          <RefreshCw size={14} />
-        </IconButton>
+        {pluginActions}
+        {tab !== 'plugin' && (
+          <IconButton label="刷新面板" onClick={() => refresh((n) => n + 1)} disabled={!online}>
+            <RefreshCw size={14} />
+          </IconButton>
+        )}
         <IconButton label="关闭面板" onClick={onClose}>
           <X size={16} />
         </IconButton>
       </div>
+      {online && tab === 'plugin' && pluginPanel}
       {!online ? (
         <p role="status" className="ins-note">
           连接已断开

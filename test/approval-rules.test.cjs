@@ -1,6 +1,10 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
-const { normalizeRules, matchApproval, readOnlyCommand } = require('../desktop/approval-rules.cjs')
+const {
+  normalizeRules,
+  matchApproval,
+  readOnlyCommand,
+} = require('../modules/auto-approval/rules.cjs')
 const permission = (permission, patterns, command) => ({
   permission,
   patterns,
@@ -9,7 +13,7 @@ const permission = (permission, patterns, command) => ({
 test('quick approval is opt-in, directory scoped and requires all requested patterns to match', () => {
   const rules = normalizeRules({
     enabled: true,
-    allExternalDirectories: false,
+    editFiles: true,
     directories: ['/work/shared'],
   })
   assert.equal(
@@ -71,10 +75,12 @@ test('custom commands match the entire command and validate stored settings', ()
   assert.throws(() => normalizeRules({ directories: ['/work/../etc'] }))
 })
 
-test('development defaults and opt out, scoped external paths', () => {
+test('trusted development is opt-in, scoped external paths', () => {
   const rules = normalizeRules({
     enabled: true,
-    allExternalDirectories: false,
+    editFiles: true,
+    development: true,
+    readOnlyCommands: false,
     directories: ['/shared', '/more'],
   })
   for (const command of [
@@ -144,31 +150,54 @@ test('manual review wins over exact matches, prefixes and development defaults',
   )
 })
 
-test('all external directory prompts default to once without widening separate command or file rules', () => {
-  for (const directories of [[], ['/previous']]) {
-    const rules = normalizeRules({ enabled: true, directories, development: false })
-    assert.equal(rules.allExternalDirectories, true)
-    for (const patterns of [
-      undefined,
-      [],
-      ['*'],
-      ['/other/**', '../another'],
-      ['/path with spaces/*'],
-    ]) {
-      const request = permission('external_directory', patterns)
-      assert.equal(matchApproval(request, rules).kind, 'directory')
-      assert.equal(matchApproval(request, { ...rules, enabled: false }), null)
-      assert.equal(matchApproval({ ...request, questions: [] }, rules), null)
-    }
-    assert.equal(matchApproval(permission('bash', [], 'git reset --hard'), rules), null)
-    assert.equal(matchApproval(permission('write', ['/other/a']), rules), null)
-  }
+test('legacy blanket approvals do not reactivate, sensitive or unknown actions require manual review', () => {
+  const rules = normalizeRules({ enabled: true, allExternalDirectories: true })
+  for (const patterns of [undefined, [], ['*'], ['/external/**']])
+    assert.equal(matchApproval(permission('external_directory', patterns), rules), null)
+  for (const kind of ['doom_loop', 'question', 'unknown', 'edit', 'write'])
+    assert.equal(matchApproval(permission(kind, ['src/file']), rules, '/work'), null)
+  for (const raw of ['npm test', 'make', 'npm install', 'cp a b', 'git push', 'unknown'])
+    assert.equal(matchApproval(permission('bash', [raw], raw), rules, '/work'), null)
+  for (const path of ['/', '/.ssh', '/work/.aws', '/work/./other'])
+    assert.throws(() => normalizeRules({ directories: [path] }))
+  const trusted = normalizeRules({
+    enabled: true,
+    development: true,
+    editFiles: true,
+    commands: ['git push *', 'curl *'],
+  })
+  for (const path of [
+    '.env',
+    'src/.env.local',
+    '../test',
+    '/work2/x',
+    '/work/.git/config',
+    '/work/.ssh/key',
+    'opencode.json',
+    '.opencode/agent',
+  ])
+    for (const kind of ['read', 'write'])
+      assert.equal(matchApproval(permission(kind, [path]), trusted, '/work'), null, path)
+  for (const raw of [
+    'cat ../x',
+    'cat /etc/passwd',
+    'cat .env',
+    'git -C /other status',
+    'git push origin main',
+    'curl example.com',
+    './bin/git status',
+  ])
+    assert.equal(matchApproval(permission('bash', [raw], raw), trusted, '/work'), null, raw)
+  const item = permission('bash', ['git status'], 'git status')
+  item.metadata.cwd = '/work2'
+  assert.equal(matchApproval(item, trusted, '/work'), null)
 })
 
 test('opt-in env and compound approvals require every invocation and server pattern', () => {
   const rules = normalizeRules({
     enabled: true,
     compound: true,
+    development: true,
     commands: ['example-tool check *'],
     reviewCommands: ['npm install *'],
   })
@@ -238,7 +267,7 @@ test('opt-in env and compound approvals require every invocation and server patt
 })
 
 test('suggestions strip env values and never suggest a broad interpreter rule', () => {
-  const { commandSuggestions } = require('../desktop/approval-rules.cjs')
+  const { commandSuggestions } = require('../modules/auto-approval/rules.cjs')
   assert.deepEqual(
     commandSuggestions('env CI=1 npm run lint -- src/a\nexample-tool check --name b'),
     {
@@ -247,7 +276,7 @@ test('suggestions strip env values and never suggest a broad interpreter rule', 
       compound: true,
     },
   )
-  assert.deepEqual(commandSuggestions('python3 script.py').prefixes, [])
+  assert.equal(commandSuggestions('python3 script.py'), null)
   assert.deepEqual(commandSuggestions('ls *').exact, [])
   assert.equal(commandSuggestions('env SECRET=value npm test'), null)
   assert.equal(commandSuggestions('npm test\nrm file'), null)

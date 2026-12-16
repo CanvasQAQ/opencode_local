@@ -256,6 +256,7 @@ export function useDirectory(directory, sessionID, online, report, pauseQueues) 
         const result = applyDirectoryEvent(d, event, {
           onRefresh: recoverSoon,
         })
+        d.pluginEvent?.(event)
         if (result?.materialization) recoverSoon()
         if (
           event.type === 'session.idle' ||

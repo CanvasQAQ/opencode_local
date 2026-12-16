@@ -2,6 +2,8 @@ const { app, BrowserWindow, ipcMain, safeStorage, session, Menu, dialog } = requ
 const { existsSync } = require('node:fs')
 const path = require('node:path')
 const { SshConnection } = require('./ssh.cjs')
+const { pluginData } = require('./plugin-data.cjs')
+const { createPlugins } = require('./plugins.cjs')
 const { createStore } = require('./store.cjs')
 const { startServer } = require('./server.cjs')
 const { createGateway } = require('./gateway.cjs')
@@ -13,7 +15,8 @@ const previousDir = path.join(app.getPath('appData'), previousName)
 const userDir = app.getPath('userData')
 const hasSettings = (dir) =>
   existsSync(path.join(dir, 'profiles.json')) ||
-  existsSync(path.join(dir, 'permission.chamber-plugin'))
+  existsSync(path.join(dir, 'permission.chamber-plugin')) ||
+  existsSync(path.join(dir, 'plugins', 'index.json'))
 if (
   userDir === path.join(app.getPath('appData'), app.name) &&
   !hasSettings(userDir) &&
@@ -112,7 +115,8 @@ async function start() {
     : path.join(__dirname, '../assets', process.platform === 'win32' ? 'icon.ico' : 'icon.png')
   if (icon && process.platform === 'darwin') app.dock.setIcon(icon)
   store = createStore(app.getPath('userData'), safeStorage)
-  local = await startServer(() => gateway)
+  const plugins = createPlugins(app.getPath('userData'))
+  local = await startServer(() => gateway, plugins.asset, plugins.worker)
   const client = session.fromPartition('chamber-isolated', { cache: false })
   const allow = (url) =>
     url.startsWith(local.origin + '/') ||
@@ -140,12 +144,12 @@ async function start() {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
+      nodeIntegrationInWorker: false,
       sandbox: true,
       spellcheck: false,
       webSecurity: true,
       webviewTag: false,
       devTools: !app.isPackaged,
-      spellcheck: false,
     },
   })
   const wc = win.webContents
@@ -229,9 +233,23 @@ async function start() {
         case 'checkImage':
           checkImage(data)
           return { ok: true }
-        case 'approvalRules':
-          if (desired?.profile.id !== data.id) throw Error('连接已变化，请重新打开设置')
-          return store.approvalRules(data.id, data.rules)
+        case 'plugin': {
+          if (data.action === 'status') return plugins.status()
+          if (data.action === 'settings' || data.action === 'data') {
+            const lookup = () =>
+              plugins.status().find((p) => p.enabled && p.digest && p.digest === data.digest)
+            const plugin = lookup()
+            const valid = () =>
+              !!lookup() &&
+              state.phase === 'online' &&
+              desired?.profile.id === data.id &&
+              store.read().profiles.find((p) => p.id === data.id)?.workspace.directory ===
+                data.directory
+            if (!plugin || !valid()) throw Error('插件或连接已变化，请重新打开设置')
+            return await pluginData(plugin, data, store, destination, valid)
+          }
+          return await plugins.manage(data, dialog, win)
+        }
         case 'forget':
           if (desired?.profile.id !== data) store.forget(data)
           return store.read()

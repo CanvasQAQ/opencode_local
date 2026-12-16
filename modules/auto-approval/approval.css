@@ -151,3 +151,43 @@
 .approvalSettings .error {
   padding: 6px 24px;
 }
+.approvalControl {
+  display: inline-flex;
+  align-items: center;
+}
+button.approvalShield {
+  anchor-name: --approval-shield;
+  interest-delay: 300ms 80ms;
+}
+button.approvalShield[aria-pressed='true'] {
+  color: var(--accent);
+}
+button.approvalOptions {
+  width: 18px;
+  margin-left: -3px;
+}
+.approvalHint {
+  position: fixed;
+  position-anchor: --approval-shield;
+  inset: auto;
+  right: anchor(right);
+  bottom: calc(anchor(top) + 8px);
+  border: 0;
+  margin: 0;
+  background: var(--text);
+  color: var(--bg);
+  padding: 5px 9px;
+  font-size: 12px;
+  border-radius: 7px;
+}
+.approvalSettings .ruleToggle span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.approvalSettings div.ruleToggle {
+  cursor: default;
+}
+.approvalSettings .ruleToggle .ui-select {
+  flex: none;
+  font-size: 13px;
+}

@@ -1,0 +1,24 @@
+{
+  "api": 2,
+  "id": "draft-template",
+  "name": "提示词模板",
+  "version": "1.0.0",
+  "permissions": ["composer.write"],
+  "commands": [
+    {
+      "id": "insert",
+      "title": "插入提示词",
+      "icon": "pencil",
+      "menu": ["composer.toolbar"],
+      "when": "project.exists"
+    }
+  ],
+  "settings": [
+    {
+      "key": "prompt",
+      "title": "提示词",
+      "type": "text",
+      "default": "请概括当前改动，列出尚未验证的部分。"
+    }
+  ]
+}

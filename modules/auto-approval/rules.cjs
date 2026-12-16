@@ -4,6 +4,7 @@ function directoryRoot(value) {
   if (typeof value !== 'string' || !value.startsWith('/') || /[\x00-\x1f\x7f]/.test(value))
     return null
   const root = value.replace(/\/(?:\*\*|\*)$/, '').replace(/\/+$/, '') || '/'
+  if (root === '/' || root.includes('//') || sensitive(root)) return null
   if (root.split('/').some((p) => p === '.' || p === '..' || /[*?\[\]{}]/.test(p))) return null
   return root
 }
@@ -24,11 +25,12 @@ function normalizeRules(value = {}) {
   if (directories.some((d) => !directoryRoot(d))) throw Error('请填写目录绝对路径')
   return {
     enabled: value.enabled === true,
-    development: value.development !== false,
+    readFiles: value.readFiles !== false,
+    editFiles: value.editFiles === true,
+    development: value.development === true,
     compound: value.compound === true,
-    allExternalDirectories: value.allExternalDirectories !== false,
     reviewCommands: lines(value.reviewCommands || []),
-    readOnlyCommands: value.readOnlyCommands === true,
+    readOnlyCommands: value.readOnlyCommands !== false,
     directories: directories.map(directoryRoot),
     commands: lines(value.commands || []),
   }
@@ -62,11 +64,28 @@ const dangerous =
 function requiresReview(words) {
   if (!words?.length) return true
   const names = words.map((w) => w.split('/').pop())
-  if (dangerous.test(names[0])) return true
-  if (names.some((n) => ['reset', 'clean', 'push'].includes(n)) && names.includes('git')) {
-    if (names.includes('clean') || names.includes('reset')) return true
-    if (words.some((w) => /^\+|^--force|^--mirror|^--delete|^-[^-]*[fd]/.test(w))) return true
-  }
+  if (
+    dangerous.test(names[0]) ||
+    /^(?:ssh|scp|sftp|rsync|curl|wget|nc|ncat|socat|docker|kubectl|command|timeout|nice|busybox)$/.test(
+      names[0],
+    )
+  )
+    return true
+  if (
+    /^(?:node|python[\d.]*|ruby|perl|php|deno|lua|npx)$/.test(names[0]) &&
+    !(
+      /^python[\d.]*$/.test(names[0]) &&
+      words[1] === '-m' &&
+      /^(?:pytest|unittest|pip|compileall|py_compile|build)$/.test(words[2])
+    )
+  )
+    return true
+  if (
+    names[0] === 'git' &&
+    names.some((n) => ['push', 'send-email', 'credential', 'config'].includes(n))
+  )
+    return true
+  if (names[0] === 'git' && names.some((n) => ['reset', 'clean'].includes(n))) return true
   return (
     words.some((w) =>
       /^(?:-exec(?:dir)?|-ok(?:dir)?|-delete|--pre(?:=|$)|--exec(?:=|$)|--ext-diff|--output(?:=|$))/.test(
@@ -169,8 +188,38 @@ function commandSteps(raw) {
   return steps
 }
 
-function matchesStep(step, rules) {
+// Lexical checks only. Symlinks, scripts and process isolation belong to the server.
+function sensitive(value) {
+  return /(?:^|[\/=])(?:\.ssh|\.aws|\.gnupg|\.kube|\.git|\.opencode|\.env(?:\.[^/]*)?|\.npmrc|\.netrc|\.git-credentials|id_(?:rsa|ed25519|ecdsa)|opencode\.jsonc?|[^/]*\.(?:pem|key|p12))(?:\/|$)/i.test(
+    value,
+  )
+}
+function scopedPath(value, roots) {
+  if (
+    typeof value !== 'string' ||
+    !value ||
+    /[\x00-\x1f\x7f\\~]/.test(value) ||
+    value.split('/').includes('..') ||
+    sensitive(value)
+  )
+    return false
+  return !value.startsWith('/') || roots.some((root) => root && within(root, value))
+}
+function matchesStep(step, rules, roots) {
   const { command, words, variants } = step
+  if (words[0].includes('/') && !/^\/(?:usr\/)?bin\/[^/]+$/.test(words[0])) return null
+  if (
+    words.slice(1).some((word) => {
+      const value = word.includes('=') ? word.slice(word.indexOf('=') + 1) : word
+      return (
+        !scopedPath(value, roots) ||
+        /[*?\[\]]/.test(word) ||
+        /^-[^=]*\//.test(word) ||
+        sensitive(word)
+      )
+    })
+  )
+    return null
   if (variants.some((v) => listed(rules.reviewCommands || [], v))) return null
   if (listed(rules.commands, command)) return 'command'
   if (rules.readOnlyCommands && readOnlyCommand(command)) return 'readOnly'
@@ -178,13 +227,13 @@ function matchesStep(step, rules) {
   return null
 }
 
-function shellApproval(raw, patterns, rules) {
+function shellApproval(raw, patterns, rules, roots) {
   const steps = commandSteps(raw)
   if (!steps || listed(rules.reviewCommands || [], raw.trim())) return null
   const grouped =
     steps.length > 1 || steps[0].wrapped || raw.trim().includes('\n') || patterns.length > 1
   if (grouped && !rules.compound) return null
-  const kinds = steps.map((step) => matchesStep(step, rules))
+  const kinds = steps.map((step) => matchesStep(step, rules, roots))
   if (kinds.some((kind) => !kind)) return null
   for (const pattern of patterns) {
     if (pattern === raw) continue
@@ -192,7 +241,8 @@ function shellApproval(raw, patterns, rules) {
     if (
       !parts ||
       parts.some(
-        (part) => !matchesStep(part, rules) || !steps.some((s) => s.command === part.command),
+        (part) =>
+          !matchesStep(part, rules, roots) || !steps.some((s) => s.command === part.command),
       )
     )
       return null
@@ -240,42 +290,31 @@ function within(root, path) {
 }
 function matchApproval(item, rules, directory) {
   if (!rules?.enabled || item.questions) return null
-  const patterns = Array.isArray(item.patterns) ? item.patterns : []
-  if (item.permission === 'external_directory' && rules.allExternalDirectories !== false)
-    return { kind: 'directory', label: patterns.join(', ') || '全部外部目录' }
-  const shell = ['bash', 'shell'].includes(item.permission)
-  const raw =
-    item.metadata?.command ??
-    (shell && patterns.length === 1 && !/[*?\[\]]/.test(patterns[0]) ? patterns[0] : null)
-  if (shell) return shellApproval(raw, patterns, rules)
-  if (raw != null) {
-    const step = typeof raw === 'string' && invocation(raw)
-    if (!step || step.variants.some((c) => listed(rules.reviewCommands || [], c))) return null
+  if (
+    !Array.isArray(item.patterns) ||
+    item.patterns.some((p) => typeof p !== 'string' || !p.trim())
+  )
+    return null
+  const patterns = item.patterns
+  const allowed = [directory, ...rules.directories]
+  for (const cwd of [item.metadata?.cwd, item.metadata?.workdir, item.metadata?.directory]) {
+    if (cwd != null && !scopedPath(cwd, allowed)) return null
   }
+  const raw = item.metadata?.command
+  if (['bash', 'shell'].includes(item.permission))
+    return shellApproval(raw, patterns, rules, allowed)
+  if (raw != null && !shellApproval(raw, [], rules, allowed)) return null
   if (!patterns.length) return null
   if (item.permission === 'external_directory') {
     const roots = patterns.map(directoryRoot)
     if (!roots.every((path) => path && rules.directories.some((root) => within(root, path))))
       return null
-    return { kind: 'directory', label: roots.join(', ') }
+    return { kind: 'directory', label: patterns.join(', ') }
   }
-  if (
-    !rules.development ||
-    !['read', 'list', 'glob', 'grep', 'search', 'edit', 'write', 'create', 'apply_patch'].includes(
-      item.permission,
-    )
-  )
-    return null
-  if (
-    !patterns.every((p) => {
-      if (typeof p !== 'string' || !p || p.split('/').includes('..') || /[\x00-\x1f]/.test(p))
-        return false
-      return (
-        !p.startsWith('/') ||
-        [directory, ...rules.directories].some((root) => root && within(root, p))
-      )
-    })
-  )
+  const read = ['read', 'list', 'glob', 'grep', 'search'].includes(item.permission)
+  const write = ['edit', 'write', 'create', 'apply_patch'].includes(item.permission)
+  if (!((read && rules.readFiles) || (write && rules.editFiles))) return null
+  if (!patterns.every((p) => scopedPath(p, allowed) && (!write || !/[*?{}\[\]]/.test(p))))
     return null
   return { kind: 'file', label: patterns.join(', ') }
 }

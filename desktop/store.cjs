@@ -1,6 +1,5 @@
 const fs = require('node:fs')
 const path = require('node:path')
-const { normalizeRules } = require('./approval-rules.cjs')
 const { randomUUID } = require('node:crypto')
 const validPath = (p) =>
   typeof p === 'string' &&
@@ -55,11 +54,19 @@ function createStore(dir, safe) {
   function read() {
     return {
       theme: db.theme,
-      profiles: db.profiles.map(({ secret, ...p }) => ({
-        ...p,
-        prefix: p.prefix || '',
-        ...(secret ? { prefixUnavailable: true } : {}),
-      })),
+      profiles: db.profiles.map(
+        ({ id, host, user, port, prefix, auto, startService, workspace, secret }) => ({
+          id,
+          host,
+          user,
+          port,
+          auto,
+          startService,
+          workspace,
+          prefix: prefix || '',
+          ...(secret ? { prefixUnavailable: true } : {}),
+        }),
+      ),
     }
   }
   function prepare(raw) {
@@ -81,7 +88,6 @@ function createStore(dir, safe) {
       prefix: value('prefix', 512).trim(),
       auto: raw.auto !== false,
       startService: raw.startService !== false,
-      quickApproval: same ? existing.quickApproval : normalizeRules(),
       workspace: same ? existing.workspace : { projects: [], directory: '', sessionID: '' },
     }
     if (profile.startService && !profile.prefix)
@@ -96,7 +102,12 @@ function createStore(dir, safe) {
     }
   }
   function remember(profile) {
-    db.profiles = [profile, ...db.profiles.filter((p) => p.id !== profile.id)].slice(0, 30)
+    // Keep plugin settings across reconnects without exposing them in connection history.
+    const { secret, ...existing } = db.profiles.find((p) => p.id === profile.id) || {}
+    db.profiles = [
+      { ...existing, ...profile },
+      ...db.profiles.filter((p) => p.id !== profile.id),
+    ].slice(0, 30)
     save()
   }
   function workspace(id, ctx) {
@@ -124,12 +135,34 @@ function createStore(dir, safe) {
     prepare,
     remember,
     workspace,
-    approvalRules(id, rules) {
+    settings(plugin, { id, directory, value }) {
       const profile = db.profiles.find((p) => p.id === id)
-      if (!profile) throw Error('连接记录不存在')
-      profile.quickApproval = normalizeRules(rules)
-      save()
-      return profile.quickApproval
+      if (
+        !profile ||
+        !validPath(directory) ||
+        directory === '/' ||
+        profile.workspace.directory !== directory ||
+        !profile.workspace.projects.includes(directory)
+      )
+        throw Error('项目已变化或目录无效，请重新打开设置')
+      const previous = profile.pluginSettings
+      const projects = previous?.[plugin] || {}
+      if (value === undefined) return { value: projects[directory], legacy: profile.quickApproval }
+      if (
+        !value ||
+        typeof value !== 'object' ||
+        Array.isArray(value) ||
+        JSON.stringify(value).length > 1500000
+      )
+        throw Error('插件设置无效或过大')
+      profile.pluginSettings = { ...previous, [plugin]: { ...projects, [directory]: value } }
+      try {
+        save()
+      } catch (error) {
+        profile.pluginSettings = previous
+        throw error
+      }
+      return { value }
     },
     forget(id) {
       db.profiles = db.profiles.filter((p) => p.id !== id)

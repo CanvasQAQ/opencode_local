@@ -40,7 +40,15 @@ module.exports = async function auditPackage({ appOutDir, packager }) {
   for (const file of expected) {
     if (file === 'package.json') continue
     const bundled = asar.extractFile(archive, file)
-    assert.ok(bundled.equals(fs.readFileSync(path.join(root, file))), 'Stale or modified file: ' + file)
+    if (file === 'build/app.js' || file === 'build/app.css')
+      assert.ok(
+        !bundled.includes('approvalSettings') && !bundled.includes('reviewCommands'),
+        'Bundled plugin implementation',
+      )
+    assert.ok(
+      bundled.equals(fs.readFileSync(path.join(root, file))),
+      'Stale or modified file: ' + file,
+    )
   }
   console.log('ASAR verified:', expected.length, 'runtime files')
 }

@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 import './connect.css'
 import mark from '../assets/mark.svg'
+import { PluginButton } from './Plugins'
 
 const modes = [
   ['system', '跟随系统', Monitor],
@@ -90,18 +91,21 @@ export default function Connect({
           <img src={mark} width="28" height="28" alt="" draggable="false" />
           OpenCode Local
         </div>
-        <div className="con-modes" role="group" aria-label="外观">
-          {modes.map(([id, label, Icon]) => (
-            <button
-              key={id}
-              title={label}
-              aria-label={label}
-              aria-pressed={theme === id}
-              onClick={() => onTheme(id)}
-            >
-              <Icon size={15} />
-            </button>
-          ))}
+        <div className="row">
+          <PluginButton />
+          <div className="con-modes" role="group" aria-label="外观">
+            {modes.map(([id, label, Icon]) => (
+              <button
+                key={id}
+                title={label}
+                aria-label={label}
+                aria-pressed={theme === id}
+                onClick={() => onTheme(id)}
+              >
+                <Icon size={15} />
+              </button>
+            ))}
+          </div>
         </div>
       </header>
       <main className={'con-layout' + (profiles.length ? ' con-history' : '')}>

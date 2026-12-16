@@ -1,8 +1,9 @@
 const http = require('node:http')
+const workerSource = require('./plugin-worker.cjs')
 const fs = require('node:fs')
 const path = require('node:path')
 const { randomBytes } = require('node:crypto')
-async function startServer(getGateway) {
+async function startServer(getGateway, pluginAsset = () => null, pluginWorker = () => null) {
   const token = randomBytes(32).toString('hex')
   const assets = new Map(
     [
@@ -27,14 +28,29 @@ async function startServer(getGateway) {
         "; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'",
     )
     if (!authorized(req)) return res.writeHead(403).end()
-    const body = assets.get(req.url)
+    const worker = /^\/plugin-worker\/([0-9a-f]{64})\.js$/.exec(req.url)
+    if (worker) {
+      // Never allow unsigned code to load as a renderer script or document.
+      if (req.method !== 'GET' || req.headers['sec-fetch-dest'] !== 'worker')
+        return res.writeHead(403).end()
+      const script = pluginWorker(worker[1])
+      if (!script) return res.writeHead(404).end()
+      return res
+        .writeHead(200, {
+          'Content-Type': 'text/javascript; charset=utf-8',
+          'Content-Security-Policy':
+            "default-src 'none'; connect-src 'none'; script-src 'none'; worker-src 'none'; object-src 'none'; frame-ancestors 'none'",
+        })
+        .end(workerSource(script))
+    }
+    const body = assets.get(req.url) || pluginAsset(req.url)
     if (body && req.method === 'GET')
       return res
         .writeHead(200, {
           'Content-Type':
             (req.url === '/'
               ? 'text/html'
-              : req.url === '/app.js'
+              : req.url.endsWith('.js')
                 ? 'text/javascript'
                 : 'text/css') + '; charset=utf-8',
         })

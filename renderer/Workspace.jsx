@@ -38,8 +38,9 @@ import { clean, defaultsFor, leaf, post, remote, useDirectory } from './sync'
 import { Approval, Icon, Transcript } from './Messages'
 import Composer, { draftOf } from './Composer'
 import Inspector from './Inspector'
-import QuickApproval, { useQuickApproval } from './QuickApproval'
-import approvalFunctions from '../desktop/approval-rules.cjs'
+import { PluginButton } from './Plugins'
+import { useProjectPlugins } from './PluginProject'
+import { keyOf } from './permission-lock.cjs'
 
 function canonicalPath(info) {
   const value = info?.directory
@@ -172,24 +173,7 @@ function ProjectPicker({ add, close, initialDirectory }) {
 export default function Workspace({ status, profile, theme, onTheme, onDisconnect, onConnect }) {
   const [ctx, setCtx] = useState(profile.workspace)
   const [picker, showPicker] = useState(false)
-  const [quickApproval, setQuickApproval] = useState(() =>
-    approvalFunctions.normalizeRules(profile.quickApproval),
-  )
-  const [quickSettings, showQuickSettings] = useState(false)
-  const [quickSeed, setQuickSeed] = useState(null)
-  const [approvalRecords, setApprovalRecords] = useState([])
   const approvalAttempts = useRef(new Map())
-  const recordApproval = (entry) => setApprovalRecords((items) => [...items, entry].slice(-100))
-  const approval = {
-    rules: quickApproval,
-    attempts: approvalAttempts.current,
-    record: recordApproval,
-  }
-  async function saveQuickApproval(rules) {
-    const result = await window.desktop.approvalRules({ id: profile.id, rules })
-    if (result?.error) throw Error(result.error)
-    setQuickApproval(result)
-  }
   const [verifiedDirectory, verifyDirectory] = useState('')
   const [collapsed, collapse] = useState(false)
   const [error, report] = useState('')
@@ -319,6 +303,7 @@ export default function Workspace({ status, profile, theme, onTheme, onDisconnec
       <div className="row foot">
         <small>OpenCode Local</small>
         <div className="spacer" />
+        <PluginButton />
         <Icon
           title={'外观 · ' + { system: '跟随系统', light: '浅色', dark: '深色' }[theme]}
           icon={{ system: Monitor, light: Sun, dark: Moon }[theme]}
@@ -343,11 +328,8 @@ export default function Workspace({ status, profile, theme, onTheme, onDisconnec
             collapse,
           }}
           drafts={drafts.current}
-          approval={approval}
-          openQuickSettings={(item) => {
-            setQuickSeed(item || null)
-            showQuickSettings(true)
-          }}
+          profileID={profile.id}
+          attempts={approvalAttempts.current}
           inspectorWidth={ctx.inspectorWidth}
           resizeInspector={(inspectorWidth) => patch({ inspectorWidth })}
           navigate={(id) => patch({ sessionID: id })}
@@ -365,15 +347,6 @@ export default function Workspace({ status, profile, theme, onTheme, onDisconnec
             <Button onClick={() => showPicker(true)}>添加项目</Button>
           </div>
         </>
-      )}
-      {quickSettings && (
-        <QuickApproval
-          seed={quickSeed}
-          rules={quickApproval}
-          save={saveQuickApproval}
-          close={() => showQuickSettings(false)}
-          records={approvalRecords}
-        />
       )}
       {picker && (
         <ProjectPicker initialDirectory={directory} close={() => showPicker(false)} add={select} />
@@ -407,8 +380,8 @@ function Project({
   report,
   collapsed,
   collapse,
-  approval,
-  openQuickSettings,
+  profileID,
+  attempts,
 }) {
   const prefix = directory + '\0'
   const pauseQueues = useCallback(
@@ -425,7 +398,19 @@ function Project({
     report,
     pauseQueues,
   )
-  useQuickApproval({ api, d, online, directory, ...approval, reconcile, update })
+  useEffect(() => {
+    if (!online || !d.ready || !d.live) return
+    const pending = new Set(
+      Object.values(d.permission)
+        .flat()
+        .map((item) => keyOf(directory, item)),
+    )
+    for (const [key, state] of attempts) {
+      if ((state.done || state.failed) && key.startsWith(directory + '\0') && !pending.has(key))
+        attempts.delete(key)
+    }
+  })
+  const pluginRef = useRef(null)
   const [context, setContext] = useState(null)
   const [copied, setCopied] = useState('')
   useEffect(() => {
@@ -486,6 +471,25 @@ function Project({
   const { sending, stopping } = draft
   const canSubmit = online && d.ready && d.configReady
   const current = d.session.find((s) => s.id === id)
+  const plugins = useProjectPlugins({
+    d,
+    current,
+    id,
+    api,
+    online,
+    directory,
+    profileID,
+    attempts,
+    reconcile,
+    update,
+    report,
+    pluginRef,
+    draft,
+    composer,
+    setTab,
+    tab,
+    collapse,
+  })
   const status = d.session_status[id]?.type
   const busy =
     !!id && (stopping || d.awaitingStatus.has(id) || status === 'busy' || status === 'retry')
@@ -803,14 +807,17 @@ function Project({
           rename(false)
         }}
       />
+      {plugins.sidebar}
     </>
   )
   return (
     <>
       {!collapsed && side(list)}
+      {plugins.extras}
       {context && (
         <SessionContext
           target={context}
+          actions={plugins.sessionMenu(context.session, () => setContext(null))}
           current={id}
           close={() => setContext(null)}
           copy={copyID}
@@ -894,12 +901,6 @@ function Project({
           )}
           <div className="spacer" />
           {(!d.live || !d.configReady) && <small>同步中</small>}
-          <button
-            className={'quick-toggle' + (approval.rules.enabled ? ' enabled' : '')}
-            onClick={() => openQuickSettings()}
-          >
-            快速批准{approval.rules.enabled ? ' · 开' : ''}
-          </button>
           <Icon icon={Server} title="服务端操作" disabled={!online} onClick={() => manage({})} />
           <Icon
             icon={RotateCw}
@@ -928,6 +929,8 @@ function Project({
           ))}
         </div>
         <Transcript
+          messageButton={plugins.messageButton}
+          messageContext={plugins.messageContext}
           {...{ d, session: current, action, edit, navigate, manage, directory, online, openFile }}
           onMention={(path) => composer.current.mention(path)}
         />
@@ -961,8 +964,8 @@ function Project({
           {requests.slice(0, 1).map((item) => (
             <Approval
               key={item.id}
-              {...{ item, api, report, reconcile, directory, attempts: approval.attempts }}
-              onRule={() => openQuickSettings(item)}
+              {...{ item, api, report, reconcile, directory, attempts }}
+              renderAction={plugins.renderAction}
             />
           ))}
           {busy && (
@@ -986,6 +989,7 @@ function Project({
               report,
               update,
             }}
+            permissionControl={plugins.controls}
             handle={composer}
             stop={() => action('abort')}
             compact={() => action('summarize')}
@@ -994,6 +998,8 @@ function Project({
       </main>
       {tab && (
         <Inspector
+          pluginPanel={plugins.panel}
+          pluginActions={plugins.inspector}
           {...{ inspectorWidth, resizeInspector, collapsed }}
           {...{ api, directory, sessionID: id, tab, online, linkedFile, manage, panelVersion }}
           onTab={setTab}

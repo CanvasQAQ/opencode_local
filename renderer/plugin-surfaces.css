@@ -1,0 +1,53 @@
+.plugins.pluginPage {
+  width: min(1000px, 92vw);
+  height: 86vh;
+}
+.pluginOutput {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 14px 18px 18px;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.pluginOutput .row {
+  flex-wrap: wrap;
+}
+.pluginOutput small,
+.pluginNotice small {
+  color: var(--muted);
+}
+.pluginBody {
+  overflow: auto;
+  white-space: pre-wrap;
+  line-height: 1.65;
+  user-select: text;
+}
+.sidebar .pluginOutput,
+.pluginSidebarCommands {
+  max-height: 32%;
+  border-top: 1px solid var(--border);
+  padding: 8px;
+}
+.pluginSidebarCommands {
+  overflow-y: auto;
+}
+.pluginSidebarCommands .pluginCommand {
+  justify-content: flex-start;
+  width: 100%;
+}
+.pluginCommand {
+  gap: 7px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.pluginCommand svg {
+  flex-shrink: 0;
+}
+
+.pluginNotice {
+  pointer-events: none;
+}
+.ins-tabs:has([aria-label='面板插件']) button:not(.ins-icon) {
+  padding-inline: clamp(4px, 0.5vw, 8px);
+}

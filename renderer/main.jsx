@@ -4,6 +4,7 @@ import './openchamber.css'
 import './style.css'
 import Workspace from './Workspace'
 import Connect from './Connect'
+import { Plugins } from './Plugins'
 
 const desktop = window.desktop
 function App() {
@@ -34,7 +35,8 @@ function App() {
   useEffect(() => {
     const mq = matchMedia('(prefers-color-scheme:dark)')
     const update = () =>
-      (document.documentElement.dataset.theme = theme === 'system' ? (mq.matches ? 'dark' : 'light') : theme)
+      (document.documentElement.dataset.theme =
+        theme === 'system' ? (mq.matches ? 'dark' : 'light') : theme)
     update()
     mq.addEventListener('change', update)
     return () => mq.removeEventListener('change', update)
@@ -72,4 +74,8 @@ function App() {
     />
   )
 }
-createRoot(document.getElementById('root')).render(<App />)
+createRoot(document.getElementById('root')).render(
+  <Plugins>
+    <App />
+  </Plugins>,
+)

@@ -1,6 +1,6 @@
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import runner from './approval-runner.cjs'
+import lockManager from './permission-lock.cjs'
 import { useLayoutEffect, useRef, useState } from 'react'
 import {
   Ellipsis,
@@ -108,6 +108,8 @@ export function Transcript({
   directory,
   online,
   onMention,
+  messageButton,
+  messageContext,
 }) {
   const id = session?.id
   const rows = messagesBefore(d.message[id] || [], session?.revert?.messageID)
@@ -170,7 +172,11 @@ export function Transcript({
               .map((p) => p.text)
               .join('\n')
             return (
-              <article key={m.id} className={user ? 'user' : 'assistant'}>
+              <article
+                key={m.id}
+                onContextMenu={(e) => messageContext?.(e, m)}
+                className={user ? 'user' : 'assistant'}
+              >
                 <header>
                   {user ? '你' : m.agent || 'OpenCode'}
                   <time>
@@ -182,6 +188,7 @@ export function Transcript({
                       : ''}
                   </time>
                   <div className="row messageActions">
+                    {messageButton?.(m)}
                     <Icon
                       title="管理消息"
                       icon={Ellipsis}
@@ -245,17 +252,17 @@ export function Transcript({
     </div>
   )
 }
-export function Approval({ item, api, report, reconcile, onRule, directory, attempts }) {
+export function Approval({ item, api, report, reconcile, renderAction, directory, attempts }) {
   const [sending, setBusy] = useState(false),
     [answers, setAnswers] = useState({}),
     [other, setOther] = useState({})
   const ask = !!item.questions
-  const key = runner.keyOf(directory, item)
+  const key = lockManager.keyOf(directory, item)
   const lock = attempts.get(key)
   const busy = sending || (!ask && (lock?.posting || lock?.done))
   const command = item.metadata?.command
   const submit = async (mode) => {
-    if (!ask && !runner.claimManual(attempts, key)) return
+    if (!ask && !lockManager.claimManual(attempts, key)) return
     setBusy(true)
     try {
       const values = ask
@@ -337,14 +344,7 @@ export function Approval({ item, api, report, reconcile, onRule, directory, atte
         )}
       </div>
       <div className="row end approval-actions">
-        {!ask &&
-          onRule &&
-          (item.permission === 'external_directory' ||
-            (['bash', 'shell'].includes(item.permission) && item.metadata?.command)) && (
-            <Button variant="ghost" size="sm" onClick={onRule} disabled={busy}>
-              添加快速规则
-            </Button>
-          )}
+        {!ask && renderAction?.(item, busy)}
         <Button variant="destructive" size="sm" disabled={busy} onClick={() => submit('reject')}>
           拒绝
         </Button>

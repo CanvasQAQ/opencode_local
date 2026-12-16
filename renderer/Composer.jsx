@@ -63,6 +63,7 @@ export default function Composer({
   update,
   handle,
   compact,
+  permissionControl,
 }) {
   const input = useRef(),
     picker = useRef(),
@@ -164,7 +165,11 @@ export default function Composer({
     }
     input.current?.focus()
   }
-  handle.current = { mention, insertID, focus: () => input.current?.focus() }
+  function insertText(value) {
+    const end = input.current.selectionEnd
+    replace(value, { start: end, end })
+  }
+  handle.current = { mention, insertID, insertText, focus: () => input.current?.focus() }
   useEffect(() => {
     setCursor(0)
     extend(50)
@@ -414,6 +419,7 @@ export default function Composer({
           focus={() => input.current?.focus()}
         />
         <div className="spacer" />
+        {permissionControl}
         <Usage
           key={sessionID}
           {...{ d, sessionID, selected, compact }}

@@ -1,74 +1,6 @@
-import { Button } from '@/components/ui/button'
-import runner from './approval-runner.cjs'
-import { useLayoutEffect, useRef, useState } from 'react'
-import { X, ChevronRight, Plus, ShieldCheck } from 'lucide-react'
 import './approval.css'
-import ruleFunctions from '../desktop/approval-rules.cjs'
+import ruleFunctions from './rules.cjs'
 const { normalizeRules, directoryRoot, commandSuggestions, matchApproval } = ruleFunctions
-
-export function useQuickApproval({
-  api,
-  d,
-  online,
-  directory,
-  rules,
-  attempts,
-  record,
-  reconcile,
-  update,
-}) {
-  const jobs = useRef(new Map())
-  useLayoutEffect(() => {
-    const requests = Object.values(d.permission).flat()
-    if (online && d.live && d.ready) {
-      const current = new Set(requests.map((item) => runner.keyOf(directory, item)))
-      for (const [key, state] of attempts) {
-        if ((state.done || state.failed) && key.startsWith(directory + '\0') && !current.has(key))
-          attempts.delete(key)
-      }
-    }
-    const pending = online && d.live && rules.enabled ? requests : []
-    const sessions = new Set(d.session.filter((s) => s.directory === directory).map((s) => s.id))
-    const wanted = new Map(
-      pending
-        .filter((item) => sessions.has(item.sessionID))
-        .map((item) => [runner.keyOf(directory, item), item]),
-    )
-    for (const [key, job] of jobs.current) {
-      if (
-        !wanted.has(key) ||
-        job.rules !== rules ||
-        job.api !== api ||
-        job.snapshot !== JSON.stringify(wanted.get(key))
-      ) {
-        job.cancel()
-        jobs.current.delete(key)
-      }
-    }
-    for (const [key, item] of wanted) {
-      if (attempts.has(key)) continue
-      const job = runner.startApproval({
-        api,
-        item,
-        directory,
-        rules,
-        attempts,
-        record,
-        reconcile,
-        update,
-      })
-      if (job)
-        jobs.current.set(key, Object.assign(job, { rules, api, snapshot: JSON.stringify(item) }))
-    }
-  })
-  useLayoutEffect(
-    () => () => {
-      for (const job of jobs.current.values()) job.cancel()
-      jobs.current.clear()
-    },
-    [],
-  )
-}
 
 const lines = (value) =>
   value
@@ -102,7 +34,17 @@ function Toggle({ label, detail, checked, change }) {
   )
 }
 
-export default function QuickApproval({ rules, seed, save, close, records }) {
+export default function Settings({
+  rules,
+  seed,
+  save,
+  close,
+  records,
+  directory,
+  legacy,
+  project,
+  id,
+}) {
   const shell = ['bash', 'shell'].includes(seed?.permission)
   const original = shell ? seed.metadata?.command || '' : ''
   const [sample, setSample] = useState(original)
@@ -110,11 +52,12 @@ export default function QuickApproval({ rules, seed, save, close, records }) {
     const suggestion = commandSuggestions(original)
     return {
       ...normalizeRules(rules),
-      enabled: !!seed || rules.enabled,
+      enabled: rules.enabled,
+      project,
       reviewCommands: merge(rules.reviewCommands || []),
       directories: merge([
         ...(rules.directories || []),
-        ...(seed?.permission === 'external_directory' && !rules.allExternalDirectories
+        ...(seed?.permission === 'external_directory'
           ? (seed.patterns || []).map(directoryRoot).filter(Boolean)
           : []),
       ]),
@@ -154,9 +97,10 @@ export default function QuickApproval({ rules, seed, save, close, records }) {
     event.preventDefault()
     setError('')
     try {
+      if (form.enabled && !form.project && !id) throw Error('请先打开会话，或选择项目全部会话')
       const value = readForm(form)
       setSaving(true)
-      await save(value)
+      await save(value, form.project)
       close()
     } catch (e) {
       setError(e.message)
@@ -176,12 +120,13 @@ export default function QuickApproval({ rules, seed, save, close, records }) {
           ? seed
           : { permission: 'bash', patterns: [sample], metadata: { command: sample } }
       const current = readForm(form)
-      if (matchApproval(request, current)) return '匹配，保存后可自动批准'
+      if (matchApproval(request, current, directory)) return '匹配，保存后可自动批准'
       const missing = suggestion.exact.find(
         (command) =>
           !matchApproval(
             { permission: 'bash', patterns: [command], metadata: { command } },
             current,
+            directory,
           ),
       )
       return missing ? '需手动确认 · ' + missing : '未全部匹配，需手动确认'
@@ -231,23 +176,46 @@ export default function QuickApproval({ rules, seed, save, close, records }) {
         <div className="rulesBody" key={tab}>
           {tab === '常规' && (
             <>
+              {Select ? (
+                <div className="ruleToggle">
+                  <span>
+                    生效范围<small title={directory}>{directory}</small>
+                  </span>
+                  <Select
+                    label="生效范围"
+                    value={form.project ? 'project' : 'session'}
+                    onChange={(scope) => field('project', scope === 'project')}
+                    options={[
+                      { value: 'session', label: id ? '当前会话及子会话' : '请先选择会话' },
+                      { value: 'project', label: '项目全部会话' },
+                    ]}
+                  />
+                </div>
+              ) : (
+                toggle('project', '应用到项目全部会话', directory)
+              )}
+              {toggle('readFiles', '查看和搜索文件')}
+              {toggle('editFiles', '创建和编辑文件')}
+              {toggle('readOnlyCommands', '自动批准常用查询命令', 'pwd、ls 和部分 Git 查询。')}
               {toggle(
                 'development',
-                '自动批准常用开发操作',
-                '文件读写、Git 查询、构建、测试和包管理。脚本和别名可能有副作用。',
+                '信任项目开发命令',
+                '包括构建、测试、包管理和文件操作。项目脚本可执行任意代码。',
               )}
-              {toggle(
-                'readOnlyCommands',
-                '自动批准常用查询命令',
-                '仅匹配 pwd、ls 和部分 Git 查询参数。',
+              {area('directories', '自动批准的外部目录', '默认询问，每行一个可信目录的绝对路径', 2)}
+              {legacy && (legacy.commands.length > 0 || legacy.directories.length > 0) && (
+                <button
+                  type="button"
+                  className="ruleLink"
+                  onClick={() => {
+                    field('directories', merge([...lines(form.directories), ...legacy.directories]))
+                    field('commands', merge([...lines(form.commands), ...legacy.commands]))
+                    setTab('命令')
+                  }}
+                >
+                  导入旧连接的命令和目录以供检查
+                </button>
               )}
-              {toggle(
-                'allExternalDirectories',
-                '自动批准所有外部目录',
-                '关闭后仅允许指定目录及其子目录。',
-              )}
-              {!form.allExternalDirectories &&
-                area('directories', '自动批准的外部目录', '每行一个绝对路径')}
               <button type="button" className="ruleLink" onClick={() => setTab('命令')}>
                 命令前缀与多行匹配
                 <ChevronRight size={15} />
@@ -305,7 +273,7 @@ export default function QuickApproval({ rules, seed, save, close, records }) {
           )}
           {tab === '记录' &&
             (!records.length ? (
-              <p className="dim">本次运行还没有批准记录</p>
+              <p className="dim">本项目暂无批准记录</p>
             ) : (
               [...records].reverse().map((r, i) => (
                 <div className="ruleRecord" key={i}>
@@ -325,7 +293,7 @@ export default function QuickApproval({ rules, seed, save, close, records }) {
           </div>
         )}
         <footer className="row">
-          <small>仅此连接 · 匹配后回复「允许一次」</small>
+          <small>{form.project ? '项目全部会话' : '当前会话及子会话'} · 仅允许一次</small>
           <div className="spacer" />
           <Button variant="ghost" type="button" onClick={close}>
             取消

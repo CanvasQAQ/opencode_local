@@ -1,0 +1,32 @@
+{
+  "api": 2,
+  "id": "session-summary",
+  "name": "会话速览",
+  "description": "查看已加载的会话消息和字符数。",
+  "version": "1.0.0",
+  "permissions": ["session.read", "message.read", "events"],
+  "commands": [
+    {
+      "id": "show",
+      "title": "会话速览",
+      "icon": "chart",
+      "menu": ["composer.toolbar", "session.context", "inspector.panel"],
+      "when": "session.exists"
+    },
+    {
+      "id": "count-message",
+      "title": "消息字数",
+      "icon": "book",
+      "menu": ["message.context"],
+      "when": "message.assistant"
+    }
+  ],
+  "settings": [
+    {
+      "key": "includeAssistant",
+      "title": "统计助手消息",
+      "type": "boolean",
+      "default": true
+    }
+  ]
+}
