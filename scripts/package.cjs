@@ -12,10 +12,18 @@ const checksums = require('electron/checksums.json')
 
 const defaultCache = {
   darwin: path.join(os.homedir(), 'Library', 'Caches', 'electron'),
-  win32: path.join(process.env.LOCALAPPDATA || os.homedir(), 'electron', 'Cache'),
+  win32: path.join(
+    process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'),
+    'electron',
+    'Cache',
+  ),
   linux: path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache'), 'electron'),
 }
-const cache = path.resolve(process.env.ELECTRON_CACHE_DIR || defaultCache[process.platform])
+const cache = path.resolve(
+  process.env.ELECTRON_CACHE_DIR ||
+    process.env.electron_config_cache ||
+    defaultCache[process.platform],
+)
 const variants = {
   mac: [Platform.MAC, Arch.arm64, 'darwin-arm64'],
   win: [Platform.WINDOWS, Arch.x64, 'win32-x64'],
@@ -30,16 +38,25 @@ async function digest(file) {
 async function packageTarget(name) {
   const [platform, arch, target] = variants[name]
   const zip = 'electron-v' + version + '-' + target + '.zip'
-  const locations = [
-    cache,
-    ...fs
-      .readdirSync(cache, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => path.join(cache, entry.name)),
-  ]
-  const electronDist = locations.map((dir) => path.join(dir, zip)).find((file) => fs.existsSync(file))
-  if (!electronDist) throw Error('Set ELECTRON_CACHE_DIR to the folder containing ' + zip)
-  if ((await digest(electronDist)) !== checksums[zip]) throw Error('Electron SHA-256 mismatch: ' + zip)
+  const locations = [cache]
+  if (fs.existsSync(cache)) {
+    for (const entry of fs.readdirSync(cache, { withFileTypes: true })) {
+      if (entry.isDirectory()) locations.push(path.join(cache, entry.name))
+    }
+  }
+  const electronDist = locations
+    .map((dir) => path.join(dir, zip))
+    .find((file) => fs.existsSync(file))
+  if (!electronDist) {
+    const canInstall =
+      !process.env.ELECTRON_CACHE_DIR && target === process.platform + '-' + process.arch
+    const hint = canInstall ? 'Run "node node_modules/electron/install.js" or set' : 'Set'
+    throw Error(
+      `Missing ${zip} in ${cache}. ${hint} ELECTRON_CACHE_DIR to the folder containing the ZIP.`,
+    )
+  }
+  if ((await digest(electronDist)) !== checksums[zip])
+    throw Error('Electron SHA-256 mismatch: ' + zip)
   const artifacts = await build({
     targets: platform.createTarget('zip', arch),
     config: { electronDist },
@@ -53,8 +70,11 @@ async function packageTarget(name) {
 }
 
 async function main() {
-  const target = process.argv[2] || 'all'
-  if (!['all', 'mac', 'win'].includes(target)) throw Error('Usage: node scripts/package.cjs [all|mac|win]')
+  const target = process.argv[2] || (process.platform === 'win32' ? 'win' : 'all')
+  if (!['all', 'mac', 'win'].includes(target))
+    throw Error('Usage: node scripts/package.cjs [all|mac|win]')
+  if (process.platform === 'win32' && target !== 'win')
+    throw Error('Windows can only package the Windows client. Run "npm.cmd run dist:win".')
   process.env.ELECTRON_BUILDER_COMPRESSION_LEVEL ||= '1'
   await Promise.all((target === 'all' ? Object.keys(variants) : [target]).map(packageTarget))
 }

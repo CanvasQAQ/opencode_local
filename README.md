@@ -106,7 +106,32 @@ env CI=1 example-tool check --file a.js &&
 
 ## 构建
 
-需要 Node.js 22+。依赖安装可能访问 npm 和 Electron 下载服务。
+需要 Node.js 22.12.0 或更高版本。首次构建可能需要访问 npm 和 GitHub 下载依赖、Electron 和打包工具。
+
+### Windows x64 客户端
+
+使用 x64 版 Node.js，在仓库根目录打开 PowerShell。首次构建或 `package-lock.json` 更新后，依次执行以下命令，每步成功后再继续。
+
+```powershell
+npm.cmd ci --include=dev --include=optional
+node .\node_modules\electron\install.js
+npm.cmd run dist:win
+```
+
+以后只需运行 **`npm.cmd run dist:win`**。它会构建界面、打包 Windows 客户端、检查 ASAR 内容并生成 SHA-256 校验文件。在 Windows 上直接运行 `npm.cmd run dist` 也只打包 Windows 版。客户端无需插件签名私钥。
+
+成功后将 `dist/client/OpenCode-Local-<版本>-win-x64.zip` 和同名的 `.zip.sha256` 一起交付。完整解压 ZIP 后运行 `OpenCode Local.exe`。本机试运行也可直接打开 `dist/client/win-unpacked/OpenCode Local.exe`。
+
+如果已有对应版本的 Electron ZIP，可跳过 `install.js`，在同一个 PowerShell 窗口中设置缓存目录后打包。保留 ZIP 原名，脚本会核对 SHA-256。
+
+```powershell
+$env:ELECTRON_CACHE_DIR = 'D:\electron-cache'
+npm.cmd run dist:win
+```
+
+缺少缓存时，错误信息会列出所需的 `electron-v<版本>-win32-x64.zip` 文件名。首次打包还可能需要下载 7-Zip，若已有 `7za.exe`，可将 `ELECTRON_BUILDER_7ZIP_PATH` 设为该文件的绝对路径。
+
+### 本地开发和测试
 
 ```sh
 npm ci
@@ -120,12 +145,16 @@ npm run test:transport
 
 UI 测试使用模拟服务，传输测试使用临时回环 SSH 服务器与一次性密钥，验证启动服务后断开、重连和隧道意外中断时服务仍然存活。
 
+### macOS 客户端和双平台打包
+
+在 macOS 上安装依赖并准备好对应的 Electron ZIP 后，可单独打包并验证 Apple Silicon 客户端。
+
 ```sh
-npm run dist
+npm run dist:mac
 node test/packaged-mac.cjs
 ```
 
-客户端 ZIP 输出到 `dist/client/`。可分别运行 `npm run dist:mac` 和 `npm run dist:win`。打包脚本使用本机 Electron 缓存或 `ELECTRON_CACHE_DIR` 中的分发 ZIP，校验摘要后构建，不自动下载或发布。Electron 版本与依赖版本见锁文件。Windows 包为交叉构建，仍需在 Windows 上验证运行。
+在 macOS 上运行 `npm run dist:win` 可单独交叉构建 Windows x64 客户端，运行 `npm run dist` 会同时构建两端。打包脚本使用本机 Electron 缓存或 `ELECTRON_CACHE_DIR` 中的分发 ZIP，校验摘要后输出到 `dist/client/`，不会自动发布。交叉构建的 Windows 包仍需在 Windows 上验证运行。
 
 ### 开发和发布插件
 
