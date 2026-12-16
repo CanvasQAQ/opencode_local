@@ -1,14 +1,5 @@
 :root {
   color-scheme: light;
-  --bg: #fff;
-  --panel: #f6f7f8;
-  --text: #212327;
-  --muted: #666d77;
-  --border: #e4e6e9;
-  --hover: #edeff2;
-  --accent: #355dc3;
-  --danger: #b63d3b;
-  --select: #e5e8ed;
   --shadow: 0 6px 22px #16213a10, 0 1px 3px #18253508;
   font:
     14px/1.52 -apple-system,
@@ -23,15 +14,6 @@
 }
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --bg: #1d1e20;
-  --panel: #17181a;
-  --text: #e6e7eb;
-  --muted: #a2a5ae;
-  --border: #35363c;
-  --hover: #2a2b30;
-  --select: #33353b;
-  --accent: #688beb;
-  --danger: #fa8986;
   --shadow: 0 6px 24px #0003;
 }
 * {
@@ -65,22 +47,14 @@ button {
   user-select: none;
   white-space: nowrap;
 }
-button:not(:disabled):hover {
+button:not([data-slot]):not(:disabled):hover {
   background: var(--hover);
 }
 button:disabled {
   cursor: default;
   opacity: 0.5;
 }
-button.primary {
-  color: white;
-  background: var(--accent);
-}
-button.primary:not(:disabled):hover {
-  background: var(--accent);
-  filter: brightness(1.1);
-}
-input,
+input:not([data-slot]),
 select {
   min-width: 0;
   border: 1px solid var(--border);
@@ -178,7 +152,7 @@ strong {
 .dot {
   width: 6px;
   height: 6px;
-  background: #369465;
+  background: var(--success);
   flex-shrink: 0;
   border-radius: 100%;
 }
@@ -203,7 +177,7 @@ strong {
   margin: 2px 0;
 }
 .item > button:first-child,
-.sessions button {
+.sessionLink {
   width: 100%;
   padding: 7px 10px;
   justify-content: flex-start;
@@ -226,13 +200,85 @@ strong {
   overflow: auto;
   padding-bottom: 10px;
 }
-.sessions button {
-  margin-bottom: 1px;
-  gap: 6px;
+.sessions ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
-.sessions button span {
-  flex: 1;
+.sessions ul ul {
+  margin: 1px 0 4px 12px;
+  padding-left: 4px;
+  border-left: 1px solid var(--border);
+}
+.sessions ul ul ul ul {
+  margin-left: 4px;
+}
+.sessionRow {
+  display: flex;
+  align-items: center;
+  border-radius: 7px;
+  margin-bottom: 1px;
+}
+.sessionRow:not(.selected):hover {
+  background: var(--hover);
+}
+.sessionRow .sessionLink {
+  gap: 6px;
   text-align: left;
+}
+.sessionRow .sessionLink:not(:disabled):hover {
+  background: none;
+}
+.sessionLink span, .childRequest span {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sessionLink svg, .branch {
+  color: var(--muted);
+}
+.branch {
+  padding: 5px 6px;
+  gap: 2px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.branch[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+.childRequest {
+  max-width: 100%;
+  color: var(--danger);
+}
+.sessionContext {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 5px;
+  width: 216px;
+  background: var(--bg);
+  color: var(--text);
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+}
+.sessionContext::backdrop {
+  background: transparent;
+}
+.sessionContext code {
+  display: block;
+  padding: 6px 9px 8px;
+  font-size: 11px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.sessionContext button {
+  width: 100%;
+  justify-content: flex-start;
+  gap: 9px;
+}
+.copied {
+  pointer-events: none;
 }
 .sessions > small {
   display: block;
@@ -433,7 +479,7 @@ article:focus-within .messageActions {
 }
 .userText {
   white-space: pre-wrap;
-  background: var(--panel);
+  background: var(--user-message);
   padding: 10px 14px;
   border-radius: 12px;
   width: fit-content;
@@ -446,7 +492,7 @@ article:focus-within .messageActions {
   margin-bottom: 0;
 }
 .markdown a {
-  color: var(--accent);
+  color: var(--link);
 }
 .markdown h1 {
   font-size: 22px;
@@ -498,7 +544,8 @@ article:focus-within .messageActions {
 }
 .markdown :not(pre) > code {
   font-size: 13px;
-  background: var(--hover);
+  background: var(--inline-code-bg);
+  color: var(--inline-code);
   padding: 2px 4px;
   border-radius: 4px;
 }
@@ -511,16 +558,16 @@ article:focus-within .messageActions {
 }
 .markdown .hljs-keyword,
 .markdown .hljs-literal {
-  color: #9962c3;
+  color: var(--keyword);
 }
 .markdown .hljs-string {
-  color: #33815e;
+  color: var(--string);
 }
 .markdown .hljs-comment {
   color: var(--muted);
 }
 .markdown .hljs-title {
-  color: var(--accent);
+  color: var(--fn);
 }
 article details {
   color: var(--muted);
@@ -548,14 +595,14 @@ footer.page {
   position: relative;
 }
 .composer {
+  background: var(--elevated);
   border-radius: 16px;
   border: 1px solid var(--border);
-  box-shadow: var(--shadow);
   padding: 9px 10px 8px;
   position: relative;
 }
 .composer:focus-within {
-  border-color: color-mix(in srgb, var(--muted) 50%, var(--border));
+  border-color: var(--interactive-focus-ring);
 }
 .composer textarea {
   outline: none;
@@ -575,7 +622,7 @@ footer.page {
 .toolbar select {
   border: 0;
   padding: 5px 3px;
-  background: var(--bg);
+  background: transparent;
   font-size: 12px;
   max-width: 28%;
   cursor: pointer;
@@ -583,7 +630,8 @@ footer.page {
 .toolbar select:hover {
   background: var(--hover);
 }
-.send {
+button.send {
+  padding: 0;
   border-radius: 50%;
   width: 31px;
   height: 31px;
@@ -602,6 +650,21 @@ footer.page {
 }
 .suggestions button {
   flex-shrink: 0;
+  text-align: left;
+}
+.suggestions button span, .suggestions button small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.suggestions button small {
+  max-width: 48%;
+  margin-left: auto;
+}
+.suggestions > small {
+  padding: 6px 10px;
+}
+.suggestions svg {
+  color: var(--muted);
 }
 .chips {
   display: flex;
@@ -748,6 +811,10 @@ footer.page {
   margin: 16px 0 6px;
 }
 .quick-body textarea {
+  background: var(--elevated);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 9px 11px;
   display: block;
   width: 100%;
   margin-top: 7px;

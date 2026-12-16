@@ -1,3 +1,5 @@
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import runner from './approval-runner.cjs'
 import { memo, useLayoutEffect, useRef, useState, useMemo } from 'react'
 import {
@@ -21,7 +23,9 @@ import 'katex/dist/katex.min.css'
 import { post } from './sync'
 export function Icon({ icon: Glyph, title, active, ...rest }) {
   return (
-    <button
+    <Button
+      variant="ghost"
+      size="icon"
       type="button"
       className={'icon ' + (active ? 'selected' : '')}
       title={title}
@@ -29,7 +33,7 @@ export function Icon({ icon: Glyph, title, active, ...rest }) {
       {...rest}
     >
       <Glyph size={16} />
-    </button>
+    </Button>
   )
 }
 const Markdown = memo(function Markdown({ text }) {
@@ -323,7 +327,8 @@ export function Approval({ item, api, report, reconcile, onRule, directory, atte
                 </label>
               ))}
               {q.custom !== false && (
-                <input
+                <Input
+                  aria-label="自定义回答"
                   placeholder="自定义回答"
                   value={other[i] || ''}
                   onChange={(e) => {
@@ -347,27 +352,27 @@ export function Approval({ item, api, report, reconcile, onRule, directory, atte
           onRule &&
           (item.permission === 'external_directory' ||
             (['bash', 'shell'].includes(item.permission) && item.metadata?.command)) && (
-            <button onClick={onRule} disabled={busy}>
+            <Button variant="ghost" size="sm" onClick={onRule} disabled={busy}>
               添加快速规则
-            </button>
+            </Button>
           )}
-        <button disabled={busy} onClick={() => submit('reject')}>
+        <Button variant="destructive" size="sm" disabled={busy} onClick={() => submit('reject')}>
           拒绝
-        </button>
+        </Button>
         {!ask && (
-          <button disabled={busy} onClick={() => submit('always')}>
+          <Button variant="neutral" size="sm" disabled={busy} onClick={() => submit('always')}>
             始终允许
-          </button>
+          </Button>
         )}
-        <button
-          className="primary"
+        <Button
+          size="sm"
           disabled={
             busy || (ask && item.questions.some((q, i) => !answers[i]?.length && !other[i]?.trim()))
           }
           onClick={() => submit(ask ? 'reply' : 'once')}
         >
           {busy ? <LoaderCircle className="spin" size={15} /> : ask ? '提交回答' : '允许一次'}
-        </button>
+        </Button>
       </div>
     </div>
   )

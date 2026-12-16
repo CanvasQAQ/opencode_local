@@ -24,7 +24,15 @@ OpenChamber 的本地桌面版本，面向 OpenCode 1.x。支持 Windows x64 和
 - “其他接口”提供 SDK 请求模板，也可以填写当前 Server 的相对接口路径、查询参数和 JSON 请求体。模板列表不代表当前服务支持全部接口。
 - 断线重连、连接记录、浅色与深色外观。
 
-Enter 发送，Shift+Enter 换行。空输入框按 ↑ 载入最近一次输入。Ctrl / ⌘ + N 打开新会话，K 搜索会话，B 切换侧栏。`@` 引用文件，`/` 选择命令。
+Enter 发送，Shift+Enter 换行。空输入框按 ↑ 载入最近一次输入。Ctrl / ⌘ + N 打开新会话，K 搜索会话，B 切换侧栏。`@` 引用会话或文件，`/` 选择命令。
+
+### 引用其他会话
+
+右键点击侧栏会话或顶部会话标题可复制真实会话 ID。右键其他会话可选“引用到当前对话”。也可以在消息中输入 `@`，按标题或 ID 查找会话，按方向键选择，Tab 或 Enter 插入，Esc 取消。子会话按父会话折叠，点击右侧数量展开。搜索子会话时会显示父级路径。
+
+普通消息中出现当前项目会话列表里其他会话的完整 `ses_…` ID 时，客户端会附上一段给 Agent 的只读检索说明，包含远端 Server 的回环查询地址。客户端不会自动附带来源会话的消息、附件或工具输出。斜杠命令保持原有参数。
+
+提示词要求 Agent 优先根据名称和描述选择相关 Skill，不绑定固定名称。自定义 Skill 的描述可写成“根据 OpenCode 会话 ID 和关键词只读检索历史消息，仅返回相关片段”。没有可用的相关 Skill 时才考虑会话搜索工具，最后才考虑获准的 Shell 查询。遇到权限拒绝时应停止。实际检索取决于远端 Agent 可见的 Skill、工具和权限，检索结果会进入当前对话。
 
 附件会随消息发送到远端。撤销与恢复可能修改远端项目文件。终端关闭面板后仍可运行，点击“结束终端”会停止对应进程。应用不提供独立的 Git 提交、推送或插件安装面板。
 
@@ -67,4 +75,6 @@ node test/packaged-mac.cjs
 
 ## 源码来源
 
-本项目使用 [OpenChamber](https://github.com/openchamber/openchamber) 的部分源码，配合本地 Electron 外壳、SSH 连接管理和中文工作区。保留上游 MIT 声明，上游来源提交和导入时的文件摘要记录在 `vendor/manifest.json`。本地可直接修改或新增模块，无需更新摘要。构建所需上游文件已包含在 `vendor/openchamber`，无需克隆完整上游仓库。
+本项目使用 [OpenChamber](https://github.com/openchamber/openchamber) 的部分源码，配合本地 Electron 外壳、SSH 连接管理和中文工作区。保留上游 MIT 声明，上游来源提交和导入时的文件摘要记录在 `vendor/manifest.json`。构建会检查上游文件清单，并校验新增基础控件和主题的摘要。构建所需上游文件已包含在 `vendor/openchamber`，无需克隆完整上游仓库。
+
+界面直接使用 OpenChamber v1.24.2 的 Button、Input、Slot 和内置浅色、深色配色。Tailwind 只在构建时生成控件样式。连接、会话、权限和模型选择流程仍由本地代码管理。更新这些控件时，先复核依赖和网络行为，再更新清单。详见[界面引入评估](security_best_practices_report.md)。

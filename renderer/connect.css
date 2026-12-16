@@ -18,7 +18,7 @@
   flex: none;
   stroke-width: 1.75;
 }
-.con-page button {
+.con-page button:not([data-slot]) {
   cursor: pointer;
   border-radius: 6px;
   color: inherit;
@@ -111,29 +111,6 @@
   min-width: 0;
   font-weight: 500;
 }
-.con-form input:not([type='checkbox']) {
-  display: block;
-  width: 100%;
-  min-width: 0;
-  height: 38px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 0 11px;
-  background: var(--bg);
-  color: var(--text);
-  font-size: 14px;
-  font-weight: 400;
-  box-shadow: 0 1px 2px #00000005;
-  outline: none;
-}
-.con-form input:not([type='checkbox']):focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
-}
-.con-form input::placeholder {
-  color: var(--muted);
-  font-size: 13px;
-}
 .con-pair {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 112px;
@@ -177,16 +154,6 @@
   font-size: 14px;
   gap: 8px;
   margin-top: 21px;
-}
-.con-form button.con-submit {
-  background: var(--text);
-  color: var(--bg);
-}
-.con-form button.con-submit:disabled {
-  opacity: 0.45;
-}
-.con-form button.con-submit:hover:not(:disabled) {
-  opacity: 0.88;
 }
 .con-loading {
   color: var(--muted);

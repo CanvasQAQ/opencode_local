@@ -1,5 +1,6 @@
 import { createRoot } from 'react-dom/client'
 import { useState, useEffect } from 'react'
+import './openchamber.css'
 import './style.css'
 import Workspace from './Workspace'
 import Connect from './Connect'

@@ -1,6 +1,11 @@
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { SessionList, SessionContext } from './SessionList'
+import { referenceHint } from './sessions.mjs'
 import ServerActions from './ServerActions'
 import { useEffect, useState, useRef } from 'react'
 import {
+  Copy,
   FolderPlus,
   Folder,
   ChevronUp,
@@ -116,7 +121,7 @@ function ProjectPicker({ add, close, initialDirectory }) {
             icon={ChevronUp}
             onClick={() => browse(path.slice(0, path.lastIndexOf('/')) || '/')}
           />
-          <input
+          <Input
             autoFocus
             aria-label="项目路径"
             value={path}
@@ -128,7 +133,9 @@ function ProjectPicker({ add, close, initialDirectory }) {
               setFolders([])
             }}
           />
-          <button>浏览</button>
+          <Button type="submit" variant="neutral" size="sm">
+            浏览
+          </Button>
         </form>
         <div className="pickerList">
           {error && <p className="error">{error}</p>}
@@ -151,14 +158,12 @@ function ProjectPicker({ add, close, initialDirectory }) {
           ))}
         </div>
         <div className="row end">
-          <button onClick={close}>取消</button>
-          <button
-            className="primary"
-            disabled={loading || !path}
-            onClick={() => browse(path, true)}
-          >
+          <Button variant="ghost" onClick={close}>
+            取消
+          </Button>
+          <Button disabled={loading || !path} onClick={() => browse(path, true)}>
             打开此目录
-          </button>
+          </Button>
         </div>
       </section>
     </div>
@@ -327,6 +332,7 @@ export default function Workspace({ status, profile, theme, onTheme, onDisconnec
       {directory && verifiedDirectory === directory ? (
         <Project
           key={directory}
+          serverPort={Number(profile.port)}
           {...{
             directory,
             sessionID,
@@ -354,9 +360,7 @@ export default function Workspace({ status, profile, theme, onTheme, onDisconnec
               <FolderPlus size={38} strokeWidth={1.2} />
             )}
             <h2>{directory ? '正在打开项目' : '打开远程项目'}</h2>
-            <button className="primary" onClick={() => showPicker(true)}>
-              添加项目
-            </button>
+            <Button onClick={() => showPicker(true)}>添加项目</Button>
           </div>
         </>
       )}
@@ -389,6 +393,7 @@ export default function Workspace({ status, profile, theme, onTheme, onDisconnec
   )
 }
 function Project({
+  serverPort,
   directory,
   sessionID: id,
   navigate,
@@ -408,6 +413,29 @@ function Project({
     report,
   )
   useQuickApproval({ api, d, online, directory, ...approval, reconcile, update })
+  const [context, setContext] = useState(null)
+  const [copied, setCopied] = useState('')
+  useEffect(() => {
+    if (!copied) return
+    const timer = setTimeout(() => setCopied(''), 1600)
+    return () => clearTimeout(timer)
+  }, [copied])
+  function showContext(e, session) {
+    if (!session) return
+    e.preventDefault()
+    const rect = e.currentTarget.getBoundingClientRect()
+    menu(false)
+    setContext({ session, x: e.clientX || rect.left + 10, y: e.clientY || rect.bottom })
+  }
+  async function copyID(value) {
+    menu(false)
+    try {
+      await navigator.clipboard.writeText(value)
+      setCopied(value)
+    } catch {
+      report('无法写入剪贴板，请手动复制会话 ID：' + value)
+    }
+  }
   const [operation, manage] = useState(null)
   const [linkedFile, link] = useState(null)
   const [panelVersion, bumpPanel] = useState(0)
@@ -446,8 +474,11 @@ function Project({
   const busy = !!id && (pending === id || ['busy', 'retry'].includes(d.session_status[id]?.type))
   const todos = d.todo[id] || []
   const requests = [...(d.permission[id] || []), ...(d.question[id] || [])]
-  const children = d.session.filter((s) => s.parentID === id && id)
-  const childRequest = children.find((s) => d.permission[s.id]?.length || d.question[s.id]?.length)
+  const childRequest =
+    id &&
+    d.session.find(
+      (s) => s.parentID === id && (d.permission[s.id]?.length || d.question[s.id]?.length),
+    )
   function go(sessionID = '') {
     menu(false)
     rename(false)
@@ -613,7 +644,11 @@ function Project({
           arguments: cmd[2] || '',
           parts: job.files,
         })
-      else body.parts = [...(job.text ? [{ type: 'text', text: job.text }] : []), ...job.files]
+      else {
+        body.parts = [...(job.text ? [{ type: 'text', text: job.text }] : []), ...job.files]
+        const hint = referenceHint(job.text, d.session, target, serverPort)
+        if (hint) body.parts.push(hint)
+      }
       setPending(target)
       await post(api, '/session/' + target + (cmd ? '/command' : '/prompt_async'), body)
       if (!queued && !custom && draft.text.trim() === job.text && draft.files === job.files) {
@@ -691,13 +726,6 @@ function Project({
     update()
     composer.current.focus()
   }
-  const sessions = d.session
-    .filter(
-      (s) =>
-        !!s.time?.archived === archive &&
-        (s.title || '').toLowerCase().includes(query.toLowerCase()),
-    )
-    .sort((a, b) => b.time.updated - a.time.updated)
   const list = (
     <>
       <div className="sectionTitle row">
@@ -728,39 +756,43 @@ function Project({
         <Search size={14} />
         <input
           ref={search}
-          placeholder="搜索会话"
+          aria-label="搜索会话"
+          placeholder="搜索会话或 ID"
           value={query}
           onChange={(e) => filter(e.target.value)}
         />
       </div>
-      <div className="sessions">
-        {sessions.map((s) => (
-          <button
-            className={s.id === id ? 'selected' : ''}
-            title={s.title}
-            key={s.id}
-            onClick={() => {
-              navigate(s.id)
-              menu(false)
-              rename(false)
-            }}
-          >
-            {s.parentID && <GitFork size={13} />}
-            <span>{s.title || '未命名会话'}</span>
-            {d.permission[s.id]?.length || d.question[s.id]?.length ? (
-              <b className="attention">!</b>
-            ) : d.session_status[s.id]?.type === 'busy' ? (
-              <LoaderCircle size={13} className="spin" />
-            ) : null}
-          </button>
-        ))}
-        {!sessions.length && <small>{d.ready ? '暂无会话' : '正在读取…'}</small>}
-      </div>
+      <SessionList
+        data={d}
+        archive={archive}
+        query={query}
+        current={id}
+        context={showContext}
+        open={(key) => {
+          navigate(key)
+          menu(false)
+          rename(false)
+        }}
+      />
     </>
   )
   return (
     <>
       {!collapsed && side(list)}
+      {context && (
+        <SessionContext
+          target={context}
+          current={id}
+          close={() => setContext(null)}
+          copy={copyID}
+          insert={(key) => requestAnimationFrame(() => composer.current.insertID?.(key))}
+        />
+      )}
+      {copied && (
+        <div className="notice copied" role="status">
+          已复制会话 ID
+        </div>
+      )}
       <main className="chat">
         <div className="top row">
           <Icon title="切换侧栏" icon={PanelLeft} onClick={() => collapse(!collapsed)} />
@@ -778,11 +810,18 @@ function Project({
                 if (name) action('rename', name)
               }}
             >
-              <input autoFocus name="title" aria-label="会话名称" defaultValue={current?.title} />
-              <button>保存</button>
+              <Input autoFocus name="title" aria-label="会话名称" defaultValue={current?.title} />
+              <Button type="submit" variant="neutral" size="sm">
+                保存
+              </Button>
             </form>
           ) : (
-            <b className="sessionTitle" onDoubleClick={() => current && rename(true)}>
+            <b
+              className="sessionTitle"
+              title={current?.id}
+              onContextMenu={(e) => showContext(e, current)}
+              onDoubleClick={() => current && rename(true)}
+            >
               {current?.title || '新会话'}
             </b>
           )}
@@ -798,6 +837,10 @@ function Project({
             <>
               <div className="dismiss" onClick={() => menu(false)} />
               <div className="actions">
+                <button title={id} onClick={() => copyID(id)}>
+                  <Copy size={15} />
+                  复制会话 ID
+                </button>
                 {[
                   [Pencil, '重命名', 'rename'],
                   [GitFork, '分叉会话', 'fork'],
@@ -869,16 +912,10 @@ function Project({
           />
         )}
         <footer className="page">
-          {!!children.length && (
-            <div className="chips">
-              {children.map((child) => (
-                <button key={child.id} onClick={() => go(child.id)}>
-                  <GitFork size={12} />
-                  {child.title}
-                  {childRequest?.id === child.id ? ' · 待处理' : ''}
-                </button>
-              ))}
-            </div>
+          {childRequest && (
+            <button className="childRequest" onClick={() => go(childRequest.id)}>
+              <span>{childRequest.title || '子会话'}</span>待处理
+            </button>
           )}
           {current?.revert && <button onClick={() => action('unrevert')}>恢复已撤销的更改</button>}
           {!!todos.length && (

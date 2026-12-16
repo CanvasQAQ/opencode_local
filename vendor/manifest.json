@@ -23,6 +23,12 @@
     "vendor/openchamber/packages/ui/src/sync/user-message-history.ts": "7c9cde85b6f0bf5495103978f626eb914fc080df47ad7e992d21b9b5d1b8ba2a",
     "vendor/openchamber/packages/ui/src/lib/fileOpenLimits.ts": "02048ac7b2b3f5e044c6749e4afdc88172789bcbd0322a9e767beb66d5e6765a",
     "vendor/openchamber/packages/ui/src/lib/pathNormalization.ts": "3274a1c10f30469d38a5711b4c94a1854bff798fd69aa40ef72d09f0de460be4",
-    "vendor/openchamber/LICENSE": "1f6e869a3feff6b4eb07907afc89176562b1f4324389f163d9fd94f09864b44e"
+    "vendor/openchamber/LICENSE": "1f6e869a3feff6b4eb07907afc89176562b1f4324389f163d9fd94f09864b44e",
+    "vendor/openchamber/packages/ui/src/components/ui/button.tsx": "a02d93fc361490bea7aa8b15e8d0781cce470cc664dc1ba65817c5c1404f7d2d",
+    "vendor/openchamber/packages/ui/src/components/ui/input.tsx": "5dcc34619a4a35f5e7b4cbc69b1a705fc2d39b81b317eec0946f6233efb8a668",
+    "vendor/openchamber/packages/ui/src/components/ui/slot.tsx": "676e07157ae60adced5e4643116b2acb3e3763631c46b25be03cdf68ace1c1b6",
+    "vendor/openchamber/packages/ui/src/lib/utils.ts": "385266a256ec822279a6ecb065bbc82fbc7ef052b006b3bce43b09c98832c113",
+    "vendor/openchamber/packages/ui/src/lib/theme/themes/openchamber-light.json": "68594a78fefdf0eaba678fa805cba771a81cfd13dd4a27672c3afbc0c17847c5",
+    "vendor/openchamber/packages/ui/src/lib/theme/themes/openchamber-dark.json": "dfec23c2d7ea748f5b6c2fa4f1fcfccbd1f3360297c1d79deb7093bb808c3e83"
   }
 }

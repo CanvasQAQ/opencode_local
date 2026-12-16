@@ -1,3 +1,4 @@
+import { Button } from '@/components/ui/button'
 import runner from './approval-runner.cjs'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
@@ -227,12 +228,12 @@ export default function QuickApproval({ rules, seed, save, close, records }) {
             )}
           </div>
           <footer className="row end">
-            <button type="button" onClick={close}>
+            <Button variant="ghost" type="button" onClick={close}>
               取消
-            </button>
-            <button className="primary" disabled={saving}>
+            </Button>
+            <Button type="submit" disabled={saving}>
               保存规则
-            </button>
+            </Button>
           </footer>
         </form>
       </section>

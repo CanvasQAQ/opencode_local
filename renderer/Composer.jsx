@@ -1,10 +1,22 @@
+import { Button } from '@/components/ui/button'
 import { useEffect, useRef, useState, useLayoutEffect } from 'react'
-import { ArrowUp, Paperclip, Square, X, Clock3, LoaderCircle } from 'lucide-react'
+import {
+  Bot,
+  MessageSquare,
+  File,
+  ArrowUp,
+  Paperclip,
+  Square,
+  X,
+  Clock3,
+  LoaderCircle,
+} from 'lucide-react'
 import { modelVariantNames } from '@/lib/modelVariants'
 import { getModelDisplayName } from '@/lib/modelDisplay'
 import { mentionServerQuery, rankFileMentionResults } from '@/components/chat/fileMentionResults'
 import { toServerFileUrl } from '@/components/chat/composer/attachments/filePaths'
 import { buildUserMessageHistorySnapshot } from '@/sync/user-message-history'
+import { matchesSession, mentionAt } from './sessions.mjs'
 import { Icon } from './Messages'
 import { defaultsFor, leaf } from './sync'
 
@@ -49,9 +61,10 @@ export default function Composer({
 }) {
   const input = useRef(),
     picker = useRef(),
-    [hits, setHits] = useState([]),
+    suggestions = useRef(),
+    [caret, setCaret] = useState(0),
+    [lookup, setLookup] = useState(null),
     [fileLimit, extend] = useState(50),
-    [moreFiles, more] = useState(false),
     [cursor, setCursor] = useState(0),
     [dismissed, dismiss] = useState(false)
 
@@ -74,22 +87,51 @@ export default function Composer({
     Object.assign(draft, delta)
     update()
   }
-  const at = text.match(/(?:^|\s)@([^\s@]*)$/)
-  const slash = text.match(/^\/([^\s]*)$/)
-  const menu = dismissed
-    ? []
-    : at
-      ? hits
-      : slash
-        ? [
-            ...d.commands,
-            ...d.skills
-              .filter((s) => !d.commands.some((c) => c.name === s.name))
-              .map((s) => ({ ...s, skill: true })),
-          ].filter((c) => c.name.toLowerCase().includes(slash[1].toLowerCase()))
-        : []
+  const at = !dismissed && mentionAt(text, caret)
+  const term = at ? at.query : null
+  const slash = !dismissed && text.match(/^\/([^\s]*)$/)
+  const sessions = at
+    ? d.session
+        .filter((s) => s.id !== sessionID && !s.time?.archived && matchesSession(s, term))
+        .sort(
+          (a, b) => Number(!!a.parentID) - Number(!!b.parentID) || b.time.updated - a.time.updated,
+        )
+        .slice(0, 8)
+    : []
+  const result = lookup?.term === term && lookup?.limit === fileLimit ? lookup : null
+  const menu = at
+    ? [...sessions, ...(result?.rows || [])]
+    : slash
+      ? [
+          ...d.commands,
+          ...d.skills
+            .filter((s) => !d.commands.some((c) => c.name === s.name))
+            .map((s) => ({ ...s, skill: true })),
+        ].filter((c) => c.name.toLowerCase().includes(slash[1].toLowerCase()))
+      : []
+  const active = cursor < menu.length ? cursor : 0
+  function replace(value, range) {
+    const el = input.current
+    const start = range?.start ?? el.selectionStart
+    const end = range?.end ?? el.selectionEnd
+    const next = start + value.length
+    set({ text: text.slice(0, start) + value + text.slice(end) })
+    setCaret(next)
+    dismiss(true)
+    el.focus()
+    requestAnimationFrame(() => {
+      if (el === input.current && document.activeElement === el) el.setSelectionRange(next, next)
+    })
+  }
+  function insertID(id, range) {
+    const end = input.current.selectionEnd
+    range ??= { start: end, end }
+    const before = text.slice(0, range.start)
+    const space = /^[\s，。！？；：、,.!?]/.test(text.slice(range.end)) ? '' : ' '
+    replace((/[\w-]$/.test(before) ? ' ' : '') + id + space, range)
+  }
   const mention = (path, selection) => {
-    const cleanText = at ? text.slice(0, text.lastIndexOf('@')) : text
+    const cleanText = at ? text.slice(0, at.start) + text.slice(at.end) : text
     if (selection) {
       set({
         text: cleanText + '\n' + path + '\n```\n' + selection + '\n```\n',
@@ -106,53 +148,63 @@ export default function Composer({
       }
       set({
         files: files.some((f) => f.url === url) ? files : [...files, file],
-        text: cleanText,
       })
+      if (at) replace('', at)
     }
     input.current?.focus()
   }
-  handle.current = { mention, focus: () => input.current?.focus() }
-  useEffect(() => extend(50), [text])
+  handle.current = { mention, insertID, focus: () => input.current?.focus() }
   useEffect(() => {
-    let valid = true
-    setHits([])
-    more(false)
     setCursor(0)
-    if (at && online) {
-      const timeout = setTimeout(async () => {
-        try {
+    extend(50)
+  }, [term, sessionID])
+  useEffect(() => {
+    if (term === null || !online) return
+    const controller = new AbortController()
+    const { signal } = controller
+    const timeout = setTimeout(async () => {
+      const absolute = /^(?:\/|\.\.\/)/.test(term)
+      let rows = [],
+        more = false,
+        error = ''
+      try {
+        if (!term) {
+          const files = await api('/file?path=.', { signal })
+          rows = files.map((f) => ({ relativePath: f.name + (f.type === 'directory' ? '/' : '') }))
+        } else {
           const names = await api(
             '/find/file?limit=' +
               fileLimit +
               '&query=' +
-              encodeURIComponent(mentionServerQuery(at[1])),
+              encodeURIComponent(mentionServerQuery(term)),
+            { signal },
           )
-          if (valid) {
-            const rows = rankFileMentionResults(
-              names.map((relativePath) => ({
-                relativePath,
-                name: leaf(relativePath),
-              })),
-              [],
-              at[1],
-              names.length,
-            )
-            if (/^(?:\/|\.\.\/)/.test(at[1]) && !rows.some((r) => r.relativePath === at[1]))
-              rows.unshift({ relativePath: at[1] })
-            setHits(rows)
-            more(names.length === fileLimit)
-          }
-        } catch {
-          if (valid && /^(?:\/|\.\.\/)/.test(at[1])) setHits([{ relativePath: at[1] }])
-          else if (valid) report('未能查找项目文件')
+          rows = rankFileMentionResults(
+            names.map((relativePath) => ({
+              relativePath,
+              name: leaf(relativePath),
+            })),
+            [],
+            term,
+            names.length,
+          )
+          more = names.length === fileLimit
         }
-      }, 130)
-      return () => {
-        valid = false
-        clearTimeout(timeout)
+      } catch {
+        error = '文件查找失败'
       }
+      if (absolute && !rows.some((r) => r.relativePath === term))
+        rows.unshift({ relativePath: term })
+      if (!signal.aborted) setLookup({ term, limit: fileLimit, rows, more, error })
+    }, 120)
+    return () => {
+      clearTimeout(timeout)
+      controller.abort()
     }
-  }, [text, api, online, fileLimit])
+  }, [term, api, online, fileLimit])
+  useLayoutEffect(() => {
+    suggestions.current?.querySelector('.selected')?.scrollIntoView({ block: 'nearest' })
+  }, [active, term, menu.length])
   useLayoutEffect(() => {
     const el = input.current
     el.style.height = 'auto'
@@ -160,9 +212,11 @@ export default function Composer({
   }, [text])
   useEffect(() => {
     input.current.focus()
+    dismiss(true)
   }, [sessionID])
   function choose(row) {
-    if (at) mention(row.relativePath)
+    if (at && row.id) insertID(row.id, at)
+    else if (at) mention(row.relativePath)
     else if (row.skill) set({ text: '使用技能 ' + row.name + ' ' })
     else set({ text: '/' + row.name + ' ' })
     input.current.focus()
@@ -172,10 +226,11 @@ export default function Composer({
     if (e.key === 'Escape') return dismiss(true)
     if (menu.length && ['ArrowDown', 'ArrowUp', 'Tab', 'Enter'].includes(e.key) && !e.shiftKey) {
       e.preventDefault()
-      if (e.key === 'Tab' || e.key === 'Enter') choose(menu[cursor] || menu[0])
-      else setCursor((cursor + (e.key === 'ArrowDown' ? 1 : -1) + menu.length) % menu.length)
+      if (e.key === 'Tab' || e.key === 'Enter') choose(menu[active])
+      else setCursor((active + (e.key === 'ArrowDown' ? 1 : -1) + menu.length) % menu.length)
     } else if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault()
+      if (at && !result && online) return
       if (online && !sending) submit()
     } else if (e.key === 'ArrowUp' && !text && sessionID) {
       const rows = buildUserMessageHistorySnapshot(d, sessionID).history
@@ -214,23 +269,50 @@ export default function Composer({
           />
         </div>
       ))}
-      {(menu.length > 0 || (at && moreFiles && !dismissed)) && (
-        <div className="suggestions">
-          {menu.map((row, i) => (
-            <button
-              key={i}
-              className={i === cursor ? 'selected' : ''}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => choose(row)}
-            >
-              {at ? row.relativePath : (row.skill ? '技能 ' : '/') + row.name}
-              <small>{row.description}</small>
-            </button>
-          ))}
-          {at && moreFiles && (
+      {(menu.length > 0 || at) && (
+        <div
+          className="suggestions"
+          ref={suggestions}
+          id="composer-suggestions"
+          role="group"
+          aria-label={at ? '引用会话或文件' : '命令'}
+        >
+          {menu.map((row, i) => {
+            const Glyph = !at ? null : row.id ? (row.parentID ? Bot : MessageSquare) : File
+            const label = at
+              ? row.id
+                ? row.title || '未命名会话'
+                : row.relativePath
+              : (row.skill ? '技能 ' : '/') + row.name
+            return (
+              <button
+                key={i}
+                type="button"
+                id={'suggestion-' + i}
+                className={i === active ? 'selected' : ''}
+                title={row.id || label}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => choose(row)}
+              >
+                {Glyph && <Glyph size={14} />}
+                <span>{label}</span>
+                {row.id ? <small>{row.id}</small> : <small>{row.description}</small>}
+              </button>
+            )
+          })}
+          {at && result?.more && (
             <button onMouseDown={(e) => e.preventDefault()} onClick={() => extend((n) => n * 2)}>
               加载更多文件
             </button>
+          )}
+          {at && (!menu.length || result?.error) && (
+            <small role="status">
+              {!online
+                ? '连接后可查找文件'
+                : !result
+                  ? '正在查找…'
+                  : result.error || '无匹配会话或文件'}
+            </small>
           )}
         </div>
       )}
@@ -253,14 +335,20 @@ export default function Composer({
         spellCheck={false}
         autoCorrect="off"
         ref={input}
+        aria-autocomplete="list"
+        aria-controls={at || menu.length ? 'composer-suggestions' : undefined}
+        aria-activedescendant={menu.length ? 'suggestion-' + active : undefined}
+        onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
+        onBlur={() => dismiss(true)}
         value={text}
         onChange={(e) => {
+          setCaret(e.target.selectionStart)
           dismiss(false)
           setCursor(0)
           set({ text: e.target.value })
         }}
         onKeyDown={key}
-        placeholder="输入消息，@ 引用文件，/ 查看命令"
+        placeholder="输入消息，@ 引用会话或文件，/ 查看命令"
         onPaste={(e) => {
           const items = [...e.clipboardData.files]
           if (items.length) {
@@ -337,8 +425,9 @@ export default function Composer({
           </button>
         )}
         {busy && <Icon icon={Square} title="停止生成" onClick={stop} disabled={!online} />}
-        <button
-          className="primary send"
+        <Button
+          size="icon"
+          className="send"
           disabled={!online || sending || (!text.trim() && !files.length)}
           title={busy ? '加入队列' : '发送'}
           aria-label={busy ? '加入队列' : '发送'}
@@ -351,7 +440,7 @@ export default function Composer({
           ) : (
             <ArrowUp size={18} />
           )}
-        </button>
+        </Button>
       </div>
     </div>
   )

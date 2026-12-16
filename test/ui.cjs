@@ -61,7 +61,18 @@ async function run() {
     }
     await visible('已有回复')
     await input.waitFor()
-    await page.screenshot({ path: path.join(output, 'workspace.png') })
+    const unexpectedResources = () =>
+      page.evaluate(() =>
+        performance
+          .getEntriesByType('resource')
+          .map(({ name }) => new URL(name))
+          .filter((url) => /^(https?|wss?):$/.test(url.protocol) && url.host !== location.host)
+          .map((url) => url.origin),
+      )
+    assert.deepEqual(await unexpectedResources(), [])
+    assert.equal(await button('发送').getAttribute('data-slot'), 'button')
+    assert.equal(await button('发送').evaluate((el) => getComputedStyle(el).borderWidth), '1px')
+    await page.screenshot({ path: path.join(output, 'workspace.png'), scale: 'css' })
     await page.waitForFunction(
       () =>
         document.querySelector('select[aria-label="Agent"]')?.value === 'build' &&
@@ -81,6 +92,23 @@ async function run() {
       }
     }, decoy.address().port)
     assert.ok(denied)
+    assert.equal(
+      await page.evaluate(
+        (port) =>
+          new Promise((resolve) => {
+            const logo = new Image()
+            logo.onload = () => resolve('loaded')
+            logo.onerror = () => resolve('blocked')
+            logo.src = 'http://127.0.0.1:' + port + '/logos/fixture.svg'
+          }),
+        decoy.address().port,
+      ),
+      'blocked',
+    )
+    await page.evaluate(() => {
+      performance.clearResourceTimings()
+      performance.setResourceTimingBufferSize(5000)
+    })
     assert.equal(hits, 0)
     assert.equal((await fetch(new URL('/api/path', page.url()))).status, 403)
     assert.equal(await page.evaluate(() => typeof window.require), 'undefined')
@@ -199,7 +227,7 @@ async function run() {
       }
     })
     assert.deepEqual(cardLayout, { overflow: true, visible: true })
-    await page.screenshot({ path: path.join(output, 'approval-card.png') })
+    await page.screenshot({ path: path.join(output, 'approval-card.png'), scale: 'css' })
     await button('允许一次').click()
     await visible('收到：once')
     await button('停止生成').waitFor({ state: 'hidden' })
@@ -378,6 +406,7 @@ async function run() {
     console.log(
       '✓ Sent a configured slash command and queued prompt, blocked remote Markdown images',
     )
+    await require('./session-ui.cjs')({ page, input, button, output })
     await button('终端').click()
     const connection = page.waitForEvent('websocket')
     await button('新建终端').click()
@@ -406,6 +435,36 @@ async function run() {
       path: path.join(output, 'connection.png'),
       scale: 'css',
     })
+    const host = page.locator('input[name="host"]')
+    assert.equal(await host.getAttribute('data-slot'), 'input')
+    assert.equal(await host.evaluate((el) => getComputedStyle(el).height), '36px')
+    assert.notEqual(await host.evaluate((el) => getComputedStyle(el).boxShadow), 'none')
+    await host.fill('fixture-host')
+    const themeColor = () =>
+      page.evaluate(() =>
+        getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(),
+      )
+    assert.equal(await themeColor(), '#fdfcfa')
+    await button('深色').click()
+    await page.waitForSelector('html[data-theme="dark"]')
+    assert.equal(await themeColor(), '#120f0e')
+    await page.screenshot({
+      path: path.join(output, 'connection-dark.png'),
+      scale: 'css',
+      animations: 'disabled',
+    })
+    assert.equal(
+      await host.evaluate((el) => getComputedStyle(el).backgroundColor),
+      'rgb(24, 23, 21)',
+    )
+    assert.equal(await host.inputValue(), 'fixture-host')
+    await button('浅色').click()
+    await page.waitForSelector('html[data-theme="light"]')
+    assert.deepEqual(await unexpectedResources(), [])
+    assert.equal(hits, 0)
+    console.log(
+      '✓ Local OpenChamber controls and themes, blocked external logo, no unexpected origins',
+    )
     assert.deepEqual(errors, [])
   } catch (error) {
     console.error(error)

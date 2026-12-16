@@ -1,3 +1,5 @@
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { useEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { Icon } from './Messages'
@@ -268,7 +270,7 @@ export default function ServerActions({
               ) : (
                 <small>{method}</small>
               )}
-              <input
+              <Input
                 aria-label="服务端路径"
                 disabled={busy}
                 value={path}
@@ -281,7 +283,7 @@ export default function ServerActions({
             </div>
             {simple &&
               Object.entries(fields[action]).map(([k, label]) => {
-                const Field = ['patch', 'command'].includes(k) ? 'textarea' : 'input'
+                const Field = ['patch', 'command'].includes(k) ? 'textarea' : Input
                 return (
                   <label key={k}>
                     {label}
@@ -317,12 +319,12 @@ export default function ServerActions({
             {result && <pre aria-label="服务端结果">{result}</pre>}
           </div>
           <footer className="row end">
-            <button type="button" onClick={close}>
+            <Button variant="ghost" type="button" onClick={close}>
               关闭
-            </button>
-            <button className="primary" disabled={busy || (config && !body.trim())}>
+            </Button>
+            <Button type="submit" disabled={busy || (config && !body.trim())}>
               {busy ? '处理中…' : config ? '保存配置' : method === 'GET' ? '读取' : '执行'}
-            </button>
+            </Button>
           </footer>
         </form>
       </section>

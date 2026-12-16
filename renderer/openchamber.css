@@ -1,0 +1,41 @@
+@custom-variant dark (&:is([data-theme='dark'] *));
+@theme inline {
+  --spacing: 4px;
+  --radius-lg: 8px;
+  --color-foreground: var(--text);
+  --color-muted-foreground: var(--muted);
+  --color-secondary: var(--panel);
+  --color-secondary-foreground: var(--text);
+  --color-border: var(--border);
+  --color-ring: var(--interactive-focus-ring);
+  --color-destructive: var(--danger);
+  --color-surface-elevated: var(--elevated);
+  --color-interactive-hover: var(--hover);
+  --color-interactive-selection: var(--select);
+  --color-interactive-selection-foreground: var(--text);
+}
+:root {
+  --primary-base: var(--accent);
+  --primary-text: color-mix(in srgb, var(--accent) 82%, var(--text));
+  --background: var(--bg);
+  --surface-elevated: var(--elevated);
+  --interactive-hover: var(--hover);
+  --status-error: var(--danger);
+  --status-info: var(--info);
+  --info-text: var(--info);
+  --error-text: color-mix(in srgb, var(--danger) 78%, var(--text));
+}
+@scope (#root) {
+  :where([data-slot='button'], [data-slot='input']) {
+    border: 0 solid transparent;
+    background: transparent;
+    padding: 0;
+    font-size: 13px;
+  }
+  @tailwind utilities;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-slot='input'], [data-slot='button'] {
+    transition: none;
+  }
+}

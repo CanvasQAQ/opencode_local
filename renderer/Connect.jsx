@@ -1,3 +1,5 @@
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import React, { useState } from 'react'
 import {
   ArrowRight,
@@ -209,7 +211,7 @@ export default function Connect({
           <fieldset disabled={busy}>
             <label>
               SSH 主机
-              <input
+              <Input
                 {...input('host')}
                 spellCheck={false}
                 required
@@ -221,7 +223,7 @@ export default function Connect({
             <div className="con-pair">
               <label>
                 SSH 用户名
-                <input
+                <Input
                   {...input('user')}
                   maxLength={128}
                   spellCheck={false}
@@ -230,7 +232,7 @@ export default function Connect({
               </label>
               <label>
                 服务端口
-                <input
+                <Input
                   {...input('port')}
                   aria-label="服务端口"
                   type="number"
@@ -242,7 +244,7 @@ export default function Connect({
             </div>
             <label>
               启动前缀
-              <input
+              <Input
                 {...input('prefix')}
                 autoComplete="off"
                 spellCheck={false}
@@ -283,10 +285,10 @@ export default function Connect({
               </button>
             </div>
           ) : (
-            <button type="submit" className="con-submit" disabled={!form.host.trim()}>
+            <Button size="lg" type="submit" className="con-submit" disabled={!form.host.trim()}>
               连接
               <ArrowRight size={15} />
-            </button>
+            </Button>
           )}
         </form>
       </main>
