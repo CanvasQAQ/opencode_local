@@ -77,10 +77,16 @@
     },
     "win": {
       "target": [
-        "zip"
+        "nsis"
       ],
       "icon": "assets/icon.ico",
       "signExecutable": false
+    },
+    "nsis": {
+      "artifactName": "OpenCode-Local-${version}-win-${arch}-setup.${ext}",
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true
     },
     "npmRebuild": false,
     "publish": null

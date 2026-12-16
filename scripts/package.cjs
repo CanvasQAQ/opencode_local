@@ -1,7 +1,6 @@
 'use strict'
 
-// Package a previously built UI with verified Electron ZIPs. No download or
-// publish fallback. ELECTRON_CACHE_DIR may point to a local artifact cache.
+// Use verified Electron ZIPs. The Windows installer may fetch NSIS tooling.
 const fs = require('node:fs')
 const path = require('node:path')
 const os = require('node:os')
@@ -25,8 +24,8 @@ const cache = path.resolve(
     defaultCache[process.platform],
 )
 const variants = {
-  mac: [Platform.MAC, Arch.arm64, 'darwin-arm64'],
-  win: [Platform.WINDOWS, Arch.x64, 'win32-x64'],
+  mac: [Platform.MAC, Arch.arm64, 'darwin-arm64', 'zip', '.zip'],
+  win: [Platform.WINDOWS, Arch.x64, 'win32-x64', 'nsis', '-setup.exe'],
 }
 
 async function digest(file) {
@@ -36,7 +35,7 @@ async function digest(file) {
 }
 
 async function packageTarget(name) {
-  const [platform, arch, target] = variants[name]
+  const [platform, arch, target, format, suffix] = variants[name]
   const zip = 'electron-v' + version + '-' + target + '.zip'
   const locations = [cache]
   if (fs.existsSync(cache)) {
@@ -58,12 +57,12 @@ async function packageTarget(name) {
   if ((await digest(electronDist)) !== checksums[zip])
     throw Error('Electron SHA-256 mismatch: ' + zip)
   const artifacts = await build({
-    targets: platform.createTarget('zip', arch),
+    targets: platform.createTarget(format, arch),
     config: { electronDist },
     publish: 'never',
   })
-  const output = artifacts.find((file) => file.endsWith('.zip'))
-  if (!output) throw Error('Missing ZIP artifact for ' + target)
+  const output = artifacts.find((file) => file.endsWith(suffix))
+  if (!output) throw Error(`Missing ${format} artifact for ${target}`)
   const checksum = await digest(output)
   fs.writeFileSync(output + '.sha256', checksum + '  ' + path.basename(output) + '\n')
   console.log('Packaged', path.basename(output), checksum)

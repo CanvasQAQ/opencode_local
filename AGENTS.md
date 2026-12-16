@@ -11,6 +11,6 @@ node .\node_modules\electron\install.js
 npm.cmd run dist:win
 ```
 
-确认输出 `ASAR verified` 和 `Packaged`，向用户返回 `dist/client/` 下本次生成的 `*-win-x64.zip` 和对应的 `.zip.sha256` 路径。交付完整 ZIP，单独的 EXE 无法运行。
+确认输出 `ASAR verified` 和 `Packaged`，向用户返回本次生成的 NSIS 安装包 `dist/client/OpenCode-Local-<版本>-win-x64-setup.exe` 和对应的 `.exe.sha256` 校验文件路径。安装包未做 Windows 代码签名，按当前用户安装，可自选安装目录。`win-unpacked` 仅供本机试运行。
 
-无需构建 macOS、运行 `test/packaged-mac.cjs`、打包插件或准备签名私钥。已有 Electron ZIP 或下载受限时，见 [Windows 构建说明](README.md#windows-x64-客户端)。
+首次打包可能需要下载 NSIS 及其资源。无需构建 macOS、运行 `test/packaged-mac.cjs`、打包插件或准备签名私钥。已有 Electron ZIP 或下载受限时，见 [Windows 构建说明](README.md#windows-x64-客户端)。

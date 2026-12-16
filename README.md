@@ -4,7 +4,7 @@ OpenChamber 的本地桌面版本，面向 OpenCode 1.x。支持 Windows x64 和
 
 ## 使用
 
-1. 解压对应平台的 ZIP。Windows 运行目录中的 `OpenCode Local.exe`，macOS 打开 `OpenCode Local.app`。Windows 包未签名，macOS 包使用临时签名，未经公证。
+1. Windows 运行 `OpenCode-Local-<版本>-win-x64-setup.exe`，按当前用户安装，可自选安装目录。安装包未做 Windows 代码签名。macOS 解压 ZIP 后打开 `OpenCode Local.app`，应用使用临时签名，未经公证。
 2. 准备可通过密钥或 SSH agent 登录的主机，确认主机指纹。客户端使用系统 OpenSSH，不处理 SSH 密码及交互式 MFA。SSH 别名应仅包含登录设置，避免附带端口转发。
 3. 输入 SSH 主机和远端 OpenCode Server 的端口。SSH 用户名可留空，SSH 端口沿用系统配置。
 4. 连接后添加 Linux 上的已有项目目录（支持符号链接，应用自动使用 Server 返回的规范路径），点击“打开此目录”即可开始对话。可设置启动时自动连接，恢复最近使用的项目和会话。
@@ -122,9 +122,9 @@ node .\node_modules\electron\install.js
 npm.cmd run dist:win
 ```
 
-以后只需运行 **`npm.cmd run dist:win`**。它会构建界面、打包 Windows 客户端、检查 ASAR 内容并生成 SHA-256 校验文件。在 Windows 上直接运行 `npm.cmd run dist` 也只打包 Windows 版。客户端无需插件签名私钥。
+以后只需运行 **`npm.cmd run dist:win`**。它会构建界面、检查 ASAR 内容，生成 Windows x64 的 NSIS 安装包和 SHA-256 校验文件。在 Windows 上直接运行 `npm.cmd run dist` 也只打包 Windows 版。客户端无需插件签名私钥。
 
-成功后将 `dist/client/OpenCode-Local-<版本>-win-x64.zip` 和同名的 `.zip.sha256` 一起交付。完整解压 ZIP 后运行 `OpenCode Local.exe`。本机试运行也可直接打开 `dist/client/win-unpacked/OpenCode Local.exe`。
+成功后一起交付 `dist/client/OpenCode-Local-<版本>-win-x64-setup.exe` 和 `dist/client/OpenCode-Local-<版本>-win-x64-setup.exe.sha256`。本机试运行也可直接打开 `dist/client/win-unpacked/OpenCode Local.exe`。
 
 如果已有对应版本的 Electron ZIP，可跳过 `install.js`，在同一个 PowerShell 窗口中设置缓存目录后打包。保留 ZIP 原名，脚本会核对 SHA-256。
 
@@ -133,7 +133,7 @@ $env:ELECTRON_CACHE_DIR = 'D:\electron-cache'
 npm.cmd run dist:win
 ```
 
-缺少缓存时，错误信息会列出所需的 `electron-v<版本>-win32-x64.zip` 文件名。首次打包还可能需要下载 7-Zip，若已有 `7za.exe`，可将 `ELECTRON_BUILDER_7ZIP_PATH` 设为该文件的绝对路径。
+缺少缓存时，错误信息会列出所需的 `electron-v<版本>-win32-x64.zip` 文件名。即使已缓存 Electron，首次打包仍可能需要下载 NSIS、配套资源和 7-Zip。若已有 `7za.exe`，可将 `ELECTRON_BUILDER_7ZIP_PATH` 设为该文件的绝对路径。
 
 ### 本地开发和测试
 
