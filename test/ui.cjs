@@ -533,6 +533,7 @@ async function run() {
       await input.fill('')
       const pluginTest = { app, page, button, input, output, data, send }
       await require('./plugin-manager-ui.cjs')(pluginTest)
+      await require('./remote-plugins-ui.cjs')(pluginTest)
       await require('./plugin-safety-ui.cjs')(pluginTest)
       await require('./plugin-events-ui.cjs')(pluginTest)
     }

@@ -7,6 +7,7 @@ const net = require('node:net')
 const path = require('node:path')
 const { setTimeout: pause } = require('node:timers/promises')
 const { isDeepStrictEqual } = require('node:util')
+const { maxReply, pluginInput, pluginResult } = require('./remote-files.cjs')
 
 const SSH =
   process.platform === 'win32'
@@ -191,7 +192,7 @@ function classifySSH(line) {
   return null
 }
 
-function ssh(session, flags, command, { onOutput, onDiagnostic } = {}) {
+function ssh(session, flags, command, { onOutput, onDiagnostic, outputLimit } = {}) {
   const { host, user } = session.profile
   session.signal.throwIfAborted()
   const args = [...SSH_OPTIONS, ...flags]
@@ -206,6 +207,7 @@ function ssh(session, flags, command, { onOutput, onDiagnostic } = {}) {
   })
   session.children.add(child)
   let diagnostic
+  let remaining = outputLimit
   child.stdin?.on('error', () => {}) // EPIPE is followed by the SSH exit event.
   for (const [stream, reader] of [
     [child.stdout, onOutput],
@@ -221,8 +223,17 @@ function ssh(session, flags, command, { onOutput, onDiagnostic } = {}) {
     let tail = ''
     stream.setEncoding('utf8')
     stream.on('data', (chunk) => {
+      if (remaining !== undefined) {
+        if (remaining < 0) return
+        remaining -= Buffer.byteLength(chunk)
+        if (remaining < 0) {
+          diagnostic = fail('远端响应过大，请检查 SSH 环境')
+          child.kill('SIGKILL')
+          return
+        }
+      }
       const lines = (tail + chunk).split(/\r?\n/)
-      tail = lines.pop().slice(-2048)
+      tail = lines.pop().slice(-(outputLimit || 2048))
       for (const line of lines) reader(line)
     })
     stream.once('end', () => {
@@ -424,6 +435,25 @@ class SshConnection extends EventEmitter {
         throw reason instanceof ConnectionError ? reason : fail('SSH 连接失败，请检查连接设置。')
       })
     return session.result
+  }
+  async pluginFile(request) {
+    const session = this.#session
+    if (!session?.online || session.signal.aborted) throw fail('请先连接远端服务')
+    const input = pluginInput(request)
+    let output = ''
+    const command = ssh(session, ['-o', 'ClearAllForwardings=yes'], 'python3 -I -', {
+      onOutput: (line) => (output += line + '\n'),
+      outputLimit: maxReply,
+    })
+    try {
+      command.child.stdin.end(input)
+      const { code, diagnostic } = await within(session, command.closed, 30000)
+      session.signal.throwIfAborted()
+      if (diagnostic) throw diagnostic
+      return pluginResult(code, output, request)
+    } finally {
+      if (session.children.has(command.child)) command.child.kill('SIGKILL')
+    }
   }
   async disconnect() {
     const session = this.#session

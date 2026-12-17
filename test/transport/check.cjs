@@ -89,9 +89,10 @@ async function test() {
     conn.on('session', (accept) => {
       const session = accept()
       session.on('exec', (acceptExec, rejectExec, info) => {
-        if (info.command !== 'sh -s') return rejectExec()
+        const plugin = info.command === 'python3 -I -'
+        if (!plugin && info.command !== 'sh -s') return rejectExec()
         const stream = acceptExec()
-        const child = spawn('/bin/sh', ['-s'], {
+        const child = spawn(plugin ? 'python3' : '/bin/sh', plugin ? ['-I', '-'] : ['-s'], {
           cwd: dir,
           env: { ...process.env, SHELL: '/bin/sh' },
           stdio: ['pipe', 'pipe', 'pipe'],
@@ -155,6 +156,29 @@ async function test() {
     assert.equal(version, '1.19.6')
     const response = await fetch(origin + '/session?directory=/work/demo')
     assert.equal((await response.json())[0].id, 'ses_demo')
+    const project = fs.realpathSync(dir)
+    const request = { directory: project, id: 'images' }
+    const header = '// ' + '测试'.repeat(5000)
+    const source = header + '\n' + 'x'.repeat(256 * 1024)
+    const first = await ssh.pluginFile({ ...request, action: 'check' })
+    assert.deepEqual(first, { hash: null, header: null, writable: true })
+    const installed = await ssh.pluginFile({
+      ...request,
+      action: 'install',
+      source,
+      expected: null,
+    })
+    assert.equal(installed.header, header)
+    assert.deepEqual(await ssh.pluginFile({ ...request, action: 'check' }), installed)
+    await assert.rejects(
+      ssh.pluginFile({ ...request, action: 'install', source, expected: null }),
+      /重新检测/,
+    )
+    assert.deepEqual(
+      await ssh.pluginFile({ ...request, action: 'remove', expected: installed.hash }),
+      first,
+    )
+    console.log('✓ SSH plugin check, install, long header, conflict and removal')
     await ssh.disconnect()
     await until(() => connections.size === 0, 'SSH connection remained after fixture disconnect')
     console.log('✓ System OpenSSH -> authenticated loopback tunnel -> fixture session')

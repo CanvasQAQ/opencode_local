@@ -1,0 +1,15 @@
+{
+  "api": 2,
+  "id": "context-images",
+  "name": "上下文图片限制",
+  "version": "1.0.0",
+  "description": "按模型保留最近的图片，原始会话记录保持不变。",
+  "permissions": [],
+  "commands": [],
+  "settings": [],
+  "server": {
+    "entry": "server.js",
+    "imageLimitKey": "limits",
+    "settings": [{ "key": "limits", "type": "modelLimits", "title": "每次请求的图片上限" }]
+  }
+}

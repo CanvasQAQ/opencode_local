@@ -83,6 +83,27 @@ function validateManifest(manifest, signed = false) {
   )
   const base = { api, id, name: label(name, 64), version, signed }
   if (description !== undefined) base.description = label(description, 500)
+  if (manifest.server !== undefined) {
+    const server = manifest.server
+    check(
+      api === 2 && (manifest.runtime ?? 'worker') === 'worker' && server?.entry === 'server.js',
+      '服务端插件必须使用 API 2 和独立的 server.js',
+    )
+    const settings = namedList(server.settings ?? [], 'key', ({ key, title, type }) => {
+      check(type === 'modelLimits', '服务端设置类型无效')
+      return { key, title: label(title, 80), type }
+    })
+    check(settings.length <= 1, '服务端插件最多支持一组模型规则')
+    base.server = { entry: 'server.js', settings }
+    const { imageLimitKey } = server
+    if (imageLimitKey !== undefined) {
+      check(
+        settings.some((s) => s.key === imageLimitKey),
+        '未声明图片限制设置',
+      )
+      base.server.imageLimitKey = imageLimitKey
+    }
+  }
 
   // API 1 predates the runtime field. Only the approval plugin uses the React bridge.
   if (api === 1) {

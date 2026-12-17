@@ -453,3 +453,21 @@ test('invalid paths, cancellation, redirects, denied and interrupted reads prese
   assert.equal(requests.length, 5)
   assert.ok(requests[4].url.startsWith('/file/content?'))
 })
+
+test('remote plugin host API is scoped to the current directory and only disposes that instance', async (t) => {
+  const { gateway, requests } = await setup(t, (req, res) => {
+    if (req.url.startsWith('/command?'))
+      res.writeHead(302, { location: 'https://invalid.test/' }).end()
+    return true
+  })
+  const dir = '/tmp/工作区?&x'
+  assert.equal(await gateway.pluginRequest(dir, '/instance/dispose'), true)
+  assert.equal(requests[0].method, 'POST')
+  assert.equal(new URL(requests[0].url, 'http://127.0.0.1').searchParams.get('directory'), dir)
+  assert.equal(requests[0].headers.authorization, 'Basic server-secret')
+  await assert.rejects(gateway.pluginRequest(dir, '/global/dispose'))
+  await assert.rejects(gateway.pluginRequest(dir, '/command'))
+  assert.equal(requests.length, 2)
+  gateway.close()
+  await assert.rejects(gateway.pluginRequest(dir, '/session/status'))
+})

@@ -1,0 +1,132 @@
+'use strict'
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+
+module.exports = async function checkRemotePlugins({ app, page, button, input, output }) {
+  const { name, id, version } = require('../modules/context-images/manifest.json')
+  const file = path.resolve('dist/plugins/' + id + '-' + version + '.chamber-plugin')
+  await app.evaluate(({ dialog }, file) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] })
+    dialog.showMessageBox = async () => ({ response: 1 })
+  }, file)
+  const manager = page.getByRole('dialog', { name: '插件管理' })
+  const tab = (name) => manager.getByRole('tab', { name })
+  const row = manager.getByRole('group', { name, exact: true })
+  const limit = (key) => row.getByRole('spinbutton', { name: key + ' 图片上限' })
+  const demo = limit('demo/code')
+  const preview = limit('local/preview')
+  const add = async (query) => {
+    await row.getByRole('button', { name: '模型', exact: true }).click()
+    const search = row.getByRole('combobox', { name: '搜索模型' })
+    await search.fill(query)
+    await search.press('Enter')
+  }
+  const check = async () => {
+    await button('插件管理').click()
+    await button('管理服务端').click()
+    await button('检测').click()
+    await button('重新检测').waitFor()
+  }
+  const close = async () => {
+    await button('关闭插件管理').click()
+    await manager.waitFor({ state: 'hidden' })
+  }
+  const draft = '保留服务端配置前的草稿'
+  await input.fill(draft)
+  await button('插件管理').click()
+  await tab('服务端').click()
+  await manager.getByText('暂无服务端插件').waitFor()
+  await button('从文件安装').click()
+  await row.getByText('未检测').waitFor()
+  await button('检测').click()
+  await row.getByText('未安装').waitFor()
+  const install = button('安装到服务端')
+  await add('示例模型 demo/code')
+  for (const invalid of ['0', '1.5', '10000']) {
+    await demo.fill(invalid)
+    assert.ok(await install.isDisabled())
+  }
+  await demo.fill('1')
+  await add('local/preview')
+  await preview.fill('4')
+  await tab('客户端').click()
+  assert.equal(await row.getByRole('switch').count(), 0)
+  await button('管理服务端').click()
+  assert.equal(await demo.inputValue(), '1')
+  await close()
+  await check()
+  assert.equal(await preview.inputValue(), '4')
+
+  // Cancel one remote confirmation and verify that no settings were lost.
+  await app.evaluate(({ dialog }) => {
+    dialog.showMessageBox = async () => {
+      dialog.showMessageBox = async () => ({ response: 1 })
+      return { response: 0 }
+    }
+  })
+  await install.click()
+  await install.waitFor()
+  assert.equal(await demo.inputValue(), '1')
+  await install.click()
+  await row.getByText(/^已加载/).waitFor()
+  await page.screenshot({ path: path.join(output, 'remote-plugins.png'), scale: 'css' })
+  await button('重新加载').click()
+  await button('重新加载').waitFor()
+  await close()
+  assert.equal(await input.inputValue(), draft)
+
+  const png = fs.readFileSync(path.resolve('assets/icon.png'))
+  await page
+    .locator('.composer input[type=file]')
+    .setInputFiles(
+      ['one.png', 'two.png'].map((name) => ({ name, mimeType: 'image/png', buffer: png })),
+    )
+  await button('two.png').waitFor()
+  assert.equal(await button('模型与思考强度').getAttribute('value'), 'demo/code')
+  await input.press('Enter')
+  await page.getByRole('alert').filter({ hasText: '最多发送 1 张图片' }).waitFor()
+  assert.equal(await input.inputValue(), draft)
+  await button('关闭提示').click()
+  await button('one.png').click()
+  await button('two.png').click()
+
+  await check()
+  assert.equal(await demo.inputValue(), '1')
+  assert.equal(await preview.inputValue(), '4')
+  await button('移除 local/preview').click()
+  await demo.fill('8')
+  await button('保存设置').click()
+  await button('还原设置').waitFor({ state: 'hidden' })
+  await close()
+  await check()
+  assert.equal(await demo.inputValue(), '8')
+  assert.equal(await preview.count(), 0)
+  await button('移除 demo/code').click()
+  await button('保存设置').click()
+  await button('还原设置').waitFor({ state: 'hidden' })
+  await close()
+  await check()
+  assert.equal(await row.getByRole('spinbutton').count(), 0)
+  await button('从服务端卸载').click()
+  await row.getByText('未安装').waitFor()
+  await install.click()
+  await row.getByText(/^已加载/).waitFor()
+  await tab('客户端').click()
+  await button('卸载插件').click()
+  await row.getByText(/服务端插件会保留/).waitFor()
+  await button('确认卸载').click()
+  await manager.getByText('尚未安装插件').waitFor()
+  await close()
+  await button('插件管理').click()
+  await tab('服务端').click()
+  await row.getByText(/本地插件包已移除/).waitFor()
+  await button('检测').click()
+  await row.getByText(/^已加载/).waitFor()
+  await button('从服务端卸载').click()
+  await manager.getByText('暂无服务端插件').waitFor()
+  await close()
+  assert.equal(await input.inputValue(), draft)
+  await input.fill('')
+  console.log('✓ Remote plugin lifecycle, per-model limits, cancellation and unsent attachments')
+}

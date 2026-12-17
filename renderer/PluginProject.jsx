@@ -155,7 +155,7 @@ function Command({ command, run, compact = false }) {
 }
 
 export function useProjectPlugins(ctx) {
-  const { extension, plugins, bridge, setConnected, preview, reloads } = usePlugin()
+  const { extension, plugins, bridge, setProject, preview, reloads } = usePlugin()
   const { id, current, d, online, pluginRef, report, setTab, tab, collapse } = ctx
   const connected = online && d.ready
   const active = useMemo(
@@ -184,7 +184,16 @@ export function useProjectPlugins(ctx) {
     return () => clearTimeout(timer)
   }, [notice])
   useLayoutEffect(() => {
-    setConnected(connected)
+    if (!connected) return
+    setProject({
+      profileID: ctx.profileID,
+      directory: ctx.directory,
+      models: d.models,
+      reloadConfig: () => host.current.reloadConfig?.(),
+    })
+    return () => setProject(null)
+  }, [connected, ctx.profileID, ctx.directory, d.models])
+  useLayoutEffect(() => {
     function hotkey(e) {
       if (
         (e.ctrlKey || e.metaKey) &&
@@ -198,10 +207,7 @@ export function useProjectPlugins(ctx) {
       }
     }
     if (connected) addEventListener('keydown', hotkey)
-    return () => {
-      removeEventListener('keydown', hotkey)
-      setConnected(false)
-    }
+    return () => removeEventListener('keydown', hotkey)
   }, [connected])
   useLayoutEffect(() => {
     if (!connected) {

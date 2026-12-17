@@ -37,7 +37,13 @@ function verifyPackage(bytes, key = publisher) {
   }
   const manifest = parse(payload)
   const info = validateManifest(manifest, signed)
-  const { script, css = '' } = manifest
+  const { script, css = '', serverScript } = manifest
+  if (
+    info.server
+      ? typeof serverScript !== 'string' || !serverScript.trim()
+      : serverScript !== undefined
+  )
+    throw Error('服务端插件脚本与清单不符')
   if (
     typeof script !== 'string' ||
     !script.trim() ||
@@ -52,8 +58,15 @@ function verifyPackage(bytes, key = publisher) {
     } catch {
       throw Error('插件脚本语法无效，请检查 index.js')
     }
+    if (info.server) {
+      try {
+        new Script('"use strict";\n' + serverScript, { filename: 'server.js', lineOffset: -1 })
+      } catch {
+        throw Error('服务端插件脚本语法无效，请检查 server.js')
+      }
+    }
   }
-  return { info: { ...info, digest: sha256(payload) }, script, css }
+  return { info: { ...info, digest: sha256(payload) }, script, css, serverScript }
 }
 
 function read(source) {
@@ -64,10 +77,20 @@ function read(source) {
 
 function developerPackage(directory) {
   const manifest = parse(read(path.join(directory, 'manifest.json')))
-  if (!manifest || typeof manifest !== 'object' || 'script' in manifest || 'css' in manifest)
+  if (
+    !manifest ||
+    typeof manifest !== 'object' ||
+    'script' in manifest ||
+    'serverScript' in manifest ||
+    'css' in manifest
+  )
     throw Error('请使用独立的插件清单和 index.js 文件')
   const script = read(path.join(directory, 'index.js')).toString('utf8')
-  const payload = JSON.stringify({ ...manifest, script })
+  const serverScript =
+    manifest.server === undefined
+      ? undefined
+      : read(path.join(directory, 'server.js')).toString('utf8')
+  const payload = JSON.stringify({ ...manifest, script, serverScript })
   return Buffer.from(JSON.stringify({ payload }))
 }
 
@@ -105,6 +128,8 @@ function confirmation(info, old, directory) {
       directory && '开发目录：' + directory,
       trust,
       risk,
+      info.server &&
+        '含服务端脚本。此操作仅安装本地包，部署到远端项目时将再次确认。停用或移除本地包不会卸载远端脚本。',
       old && '将替换已安装的「' + old.info.name + '」' + old.info.version,
     ]
       .filter(Boolean)
@@ -320,6 +345,7 @@ function createPlugins(dir, key = publisher) {
     if (
       !reload ||
       old.info.problem ||
+      !!info.server !== !!old.info.server ||
       info.permissions.some((p) => !old.info.permissions.includes(p))
     ) {
       const result = await dialog.showMessageBox(win, confirmation(info, old, directory))
@@ -371,6 +397,12 @@ function createPlugins(dir, key = publisher) {
   return {
     status,
     manage,
+    // Only the main process can read deployment code. Never send it to the Worker.
+    serverPackage(digest) {
+      for (const entry of entries.values()) {
+        if (entry.info.server && entry.info.digest === digest) return entry
+      }
+    },
     asset(url) {
       for (const { info, record, script, css } of entries.values()) {
         if (info.runtime !== 'native' || !record.enabled) continue

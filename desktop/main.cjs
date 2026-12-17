@@ -4,6 +4,7 @@ const path = require('node:path')
 const { SshConnection } = require('./ssh.cjs')
 const { pluginData } = require('./plugin-data.cjs')
 const { createPlugins } = require('./plugins.cjs')
+const { remoteManager } = require('./remote-plugins.cjs')
 const { createStore } = require('./store.cjs')
 const { startServer } = require('./server.cjs')
 const { createGateway } = require('./gateway.cjs')
@@ -116,6 +117,12 @@ async function start() {
   if (icon && process.platform === 'darwin') app.dock.setIcon(icon)
   store = createStore(app.getPath('userData'), safeStorage)
   const plugins = createPlugins(app.getPath('userData'))
+  const manageRemote = remoteManager({
+    ssh,
+    store,
+    plugins,
+    confirm: async (options) => (await dialog.showMessageBox(win, options)).response === 1,
+  })
   local = await startServer(() => gateway, plugins.asset, plugins.worker)
   const client = session.fromPartition('chamber-isolated', { cache: false })
   const allow = (url) =>
@@ -235,6 +242,20 @@ async function start() {
           return { ok: true }
         case 'plugin': {
           if (data.action === 'status') return plugins.status()
+          if (data.action === 'remote') {
+            const active = currentGateway(data.directory)
+            const opened = epoch
+            return await manageRemote(data, {
+              profile: desired.profile,
+              version: state.version,
+              gateway: active,
+              valid: () =>
+                state.phase === 'online' &&
+                epoch === opened &&
+                desired?.profile.id === data.id &&
+                currentGateway(data.directory) === active,
+            })
+          }
           if (data.action === 'settings' || data.action === 'data') {
             const lookup = () =>
               plugins.status().find((p) => p.enabled && p.digest && p.digest === data.digest)
@@ -266,6 +287,8 @@ async function start() {
       }
     } catch (error) {
       if (!error.code && /^[\u4e00-\u9fff]/.test(error.message)) return { error: error.message }
+      if (action === 'plugin' && data?.action === 'remote')
+        return { error: '远端插件操作失败，请检查连接后重新检测' }
       if (action === 'previewImage' || action === 'checkImage')
         return { error: '图片读取失败，请检查连接和文件' }
       if (action === 'saveImage') return { error: '保存图片失败，请检查本地保存位置' }

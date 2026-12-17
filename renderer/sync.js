@@ -1,6 +1,7 @@
 import { useEffect, useState, useMemo, useRef, useCallback } from 'react'
 import { applyDirectoryEvent } from '@/sync/event-reducer'
 import { sortMessagesChronologically } from '@/sync/message-ordering'
+import { projectCommands } from '../desktop/remote-metadata.cjs'
 
 export const clean = (path) => path?.replace(/\/+$/, '') || '/'
 export const leaf = (path) => path?.split('/').pop() || path
@@ -206,6 +207,7 @@ export function useDirectory(directory, sessionID, online, report, pauseQueues) 
       frame = 0,
       recover = 0
     const stream = new EventSource(urlFor('/event', directory))
+    let opened = false
     function recoverSoon() {
       if (!recover)
         recover = setTimeout(() => {
@@ -214,6 +216,8 @@ export function useDirectory(directory, sessionID, online, report, pauseQueues) 
         }, 600)
     }
     stream.onopen = () => {
+      if (opened) reload((n) => n + 1)
+      opened = true
       d.live = true
       update()
       reconcile()
@@ -230,6 +234,8 @@ export function useDirectory(directory, sessionID, online, report, pauseQueues) 
         if (packet.directory && clean(packet.directory) !== clean(directory)) return
         const event = packet.payload || packet
         const p = event.properties || {}
+        if (event.type === 'server.instance.disposed' || event.type === 'global.disposed')
+          reload((n) => n + 1)
         if (p.info?.directory && clean(p.info.directory) !== clean(directory)) return
         if (event.type === 'session.error') {
           pauseQueues(p.sessionID)
@@ -307,6 +313,11 @@ export function useDirectory(directory, sessionID, online, report, pauseQueues) 
         })
         .then((items) => {
           if (!active) return
+          if (name === 'commands') {
+            const { visible, imageLimits } = projectCommands(items)
+            d.imageLimits = imageLimits
+            items = visible
+          }
           if (name === 'models') d.providerDefaults = items.default || {}
           d[name] =
             name === 'models'
@@ -324,6 +335,7 @@ export function useDirectory(directory, sessionID, online, report, pauseQueues) 
         .catch((e) => {
           if (!active) return
           if (name === 'models' || name === 'agent') report(e.message)
+          if (name === 'commands') d.imageLimits = null
           d[name] = name === 'defaults' ? {} : []
           update()
         }),

@@ -5,6 +5,7 @@ import { X } from 'lucide-react'
 import { Icon } from './Messages'
 import Select from './Select'
 import { urlFor } from './sync'
+import { editableProjectConfig } from '../desktop/remote-metadata.cjs'
 
 const json = (value) => JSON.stringify(value, null, 2)
 const actions = {
@@ -116,7 +117,8 @@ export default function ServerActions({
       wait(true)
       api(actions[action].split(' ')[1], { signal: ac.signal })
         .then((value) => {
-          if (!ac.signal.aborted) setBody(json(value))
+          if (!ac.signal.aborted)
+            setBody(json(action === '项目配置' ? editableProjectConfig(value, directory) : value))
         })
         .catch((e) => {
           if (!ac.signal.aborted) fail(e.message)

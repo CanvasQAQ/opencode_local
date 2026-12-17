@@ -1,0 +1,282 @@
+'use strict'
+
+// Optional integration test with an installed OpenCode 1.x. Only an isolated home,
+// a temporary project, generated password and a mock loopback provider are used.
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const os = require('node:os')
+const { randomUUID } = require('node:crypto')
+const { spawn, spawnSync } = require('node:child_process')
+const http = require('node:http')
+const { once } = require('node:events')
+const { setTimeout: pause } = require('node:timers/promises')
+const { archive, readWorker } = require('../plugin-sdk/pack.cjs')
+const { createPlugins } = require('../desktop/plugins.cjs')
+const { createStore } = require('../desktop/store.cjs')
+const { createGateway } = require('../desktop/gateway.cjs')
+const { remoteManager } = require('../desktop/remote-plugins.cjs')
+const { pluginInput, pluginResult } = require('../desktop/remote-files.cjs')
+
+const png =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+const requests = []
+async function respond(req, res) {
+  const chunks = []
+  for await (const chunk of req) chunks.push(chunk)
+  const { model, messages } = JSON.parse(Buffer.concat(chunks))
+  const images = messages.flatMap((m) => m.content).filter((p) => p?.type === 'image_url').length
+  requests.push([model, images])
+  console.log('Mock provider:', model, images)
+  if (model === 'limited' && images > 2) {
+    return res
+      .writeHead(400, { 'content-type': 'application/json' })
+      .end(
+        JSON.stringify({ error: { message: 'maximum two images', type: 'invalid_request_error' } }),
+      )
+  }
+  const read =
+    JSON.stringify(messages).includes('probe tool') && !messages.some((m) => m.role === 'tool')
+  const delta = read
+    ? {
+        role: 'assistant',
+        tool_calls: [
+          {
+            index: 0,
+            id: 'call_read',
+            type: 'function',
+            function: { name: 'read', arguments: JSON.stringify({ filePath: 'sample.png' }) },
+          },
+        ],
+      }
+    : { role: 'assistant', content: 'OK' }
+  res.writeHead(200, { 'content-type': 'text/event-stream' })
+  for (const finish_reason of [null, read ? 'tool_calls' : 'stop']) {
+    const packet = {
+      id: 'chatcmpl-test',
+      object: 'chat.completion.chunk',
+      created: 123,
+      model,
+      choices: [{ index: 0, delta: finish_reason ? {} : delta, finish_reason }],
+    }
+    res.write('data: ' + JSON.stringify(packet) + '\n\n')
+  }
+  res.end('data: [DONE]\n\n')
+}
+async function listen(server) {
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  return server.address().port
+}
+function environment(root, mock) {
+  const model = {
+    attachment: true,
+    modalities: { input: ['text', 'image'], output: ['text'] },
+    limit: { context: 64000, output: 4000 },
+  }
+  const config = {
+    provider: {
+      localtest: {
+        name: 'Local',
+        npm: '@ai-sdk/openai-compatible',
+        options: { baseURL: 'http://127.0.0.1:' + mock + '/v1', apiKey: 'mock' },
+        models: { limited: { name: 'limited', ...model }, wide: { name: 'wide', ...model } },
+      },
+    },
+    enabled_providers: ['localtest'],
+    model: 'localtest/limited',
+    small_model: 'localtest/wide',
+    share: 'disabled',
+    agent: { title: { disable: true }, summary: { disable: true } },
+  }
+  const env = {
+    PATH: process.env.PATH,
+    HOME: root,
+    TMPDIR: root,
+    OPENCODE_TEST_HOME: root,
+    OPENCODE_CONFIG_CONTENT: JSON.stringify(config),
+    OPENCODE_SERVER_PASSWORD: randomUUID(),
+  }
+  for (const k of [
+    'MODELS_FETCH',
+    'DEFAULT_PLUGINS',
+    'AUTOUPDATE',
+    'LSP_DOWNLOAD',
+    'EXTERNAL_SKILLS',
+    'CLAUDE_CODE',
+    'SHARE',
+  ])
+    env['OPENCODE_DISABLE_' + k] = '1'
+  for (const k of ['CACHE', 'DATA', 'CONFIG', 'STATE'])
+    env['XDG_' + k + '_HOME'] = path.join(root, k.toLowerCase())
+  // Our plugin has no imports. Avoid background npm installation in the fixture.
+  for (const folder of ['config/opencode', '.config/opencode', '.opencode', 'project/.opencode']) {
+    const dir = path.join(root, folder)
+    fs.mkdirSync(path.join(dir, 'node_modules'), { recursive: true })
+    const pkg = { dependencies: { '@opencode-ai/plugin': '1.15.13' } }
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify(pkg))
+    fs.writeFileSync(
+      path.join(dir, 'package-lock.json'),
+      JSON.stringify({ lockfileVersion: 3, packages: { '': pkg } }),
+    )
+  }
+  return env
+}
+async function run() {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'chamber-remote-')))
+  const directory = path.join(root, 'project')
+  const mock = http.createServer(respond)
+  const reserve = http.createServer()
+  let server, gateway
+  try {
+    const env = environment(root, await listen(mock))
+    fs.writeFileSync(path.join(directory, 'sample.png'), Buffer.from(png, 'base64'))
+    const port = await listen(reserve)
+    reserve.close()
+    const origin = 'http://127.0.0.1:' + port
+    const headers = {
+      Authorization:
+        'Basic ' + Buffer.from('opencode:' + env.OPENCODE_SERVER_PASSWORD).toString('base64'),
+    }
+    server = spawn('opencode', ['serve', '--hostname', '127.0.0.1', '--port', String(port)], {
+      env,
+      cwd: directory,
+      stdio: 'ignore',
+    })
+    let failed
+    server.once('error', (err) => {
+      failed = err
+    })
+    const call = async (route, body) => {
+      const response = await fetch(origin + route, {
+        signal: AbortSignal.timeout(18000),
+        headers: { ...headers, 'content-type': 'application/json' },
+        method: body ? 'POST' : 'GET',
+        body: JSON.stringify(body),
+      })
+      assert.equal(response.status, 200, route)
+      return response.json()
+    }
+    let health
+    for (let i = 0; i < 100 && !health; i++) {
+      if (failed) throw failed
+      await pause(100)
+      health = await call('/global/health').catch(() => null)
+    }
+    assert.ok(health?.healthy, 'OpenCode Server did not start')
+    console.log('OpenCode', health.version)
+    gateway = createGateway({ origin, headers })
+    const store = createStore(root)
+    const { profile } = store.prepare({ host: 'localhost', startService: false })
+    store.remember(profile)
+    store.workspace(profile.id, { directory, projects: [directory] })
+    const plugins = createPlugins(root)
+    const ssh = {
+      pluginFile(request) {
+        const r = spawnSync('python3', ['-I', '-'], {
+          input: pluginInput(request),
+          encoding: 'utf8',
+          timeout: 8000,
+        })
+        return pluginResult(r.status, r.stdout, request)
+      },
+    }
+    const manager = remoteManager({ store, plugins, ssh, confirm: async () => true })
+    const pkg = readWorker(path.resolve(__dirname, '../modules/context-images'))
+    const importPackage = async () =>
+      (
+        await plugins.manage(
+          { action: 'install', bytes: archive(pkg) },
+          { showMessageBox: async () => ({ response: 1 }) },
+        )
+      )[0].digest
+    let digest = await importPackage()
+    let expected = null
+    const manage = async (operation, n) => {
+      const result = await manager(
+        {
+          operation,
+          directory,
+          digest,
+          expected,
+          settings: { limits: { 'localtest/limited': n } },
+        },
+        { profile, gateway, version: health.version, valid: () => true },
+      )
+      expected = result.hash
+      console.log(operation, result.version, result.loaded, result.warning || '')
+      return result
+    }
+    assert.equal((await manage('check')).hash, null)
+    const session = async () =>
+      '/session/' + (await call('/session', { title: 'Image test' })).id + '/message'
+    let route = await session()
+    const turn = (text, n = 0, modelID = 'limited', noReply = false) =>
+      call(route, {
+        model: { providerID: 'localtest', modelID },
+        noReply,
+        parts: [
+          { type: 'text', text },
+          ...Array.from({ length: n }, (_, i) => ({
+            type: 'file',
+            filename: text + i + '.png',
+            mime: 'image/png',
+            url: 'data:image/png;base64,' + png,
+          })),
+        ],
+      })
+    await turn('old', 2, 'limited', true)
+    await turn('recent', 1, 'limited', true)
+    assert.equal((await turn('continue')).info.error?.data.statusCode, 400)
+    assert.equal((await manage('install', 2)).loaded, true)
+    assert.ok(!(await turn('continue after install')).info.error)
+    await turn('switch', 0, 'wide')
+    assert.equal((await manage('install', 1)).loaded, true)
+    await turn('after rule update')
+    assert.equal(
+      (await call(route)).flatMap((m) => m.parts).filter((p) => p.type === 'file').length,
+      3,
+    )
+    pkg.version = '1.0.1'
+    digest = await importPackage()
+    assert.equal((await manage('install', 2)).loaded, true)
+    route = await session()
+    await turn('probe tool', 2)
+    assert.ok(
+      (await call(route)).flatMap((m) => m.parts).some((p) => p.state?.attachments?.length === 1),
+    )
+    const removed = await manage('remove')
+    assert.equal(removed.hash, null)
+    assert.equal(removed.loaded, false)
+    assert.equal((await turn('after uninstall')).info.error?.data.statusCode, 400)
+    assert.deepEqual(requests, [
+      ['limited', 3],
+      ['limited', 2],
+      ['wide', 3],
+      ['limited', 1],
+      ['limited', 2],
+      ['limited', 2],
+      ['limited', 3],
+    ])
+    console.log(
+      'Verified project installation, updates, tool image limits, preserved history and uninstall',
+    )
+  } finally {
+    gateway?.close()
+    if (server?.pid && server.exitCode === null) {
+      const exited = once(server, 'exit')
+      server.kill()
+      const timer = setTimeout(() => server.kill('SIGKILL'), 2500)
+      await exited
+      clearTimeout(timer)
+    }
+    mock.close()
+    mock.closeAllConnections()
+    reserve.close()
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+}
+run().catch((e) => {
+  console.error(e)
+  process.exitCode = 1
+})

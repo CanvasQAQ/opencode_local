@@ -213,10 +213,59 @@ function createGateway({ origin, headers = {} }) {
       request.on('error', reject)
     })
   }
+  // Fixed, host-only calls through the same tunnel as the renderer. Do not
+  // propagate remote error bodies, follow redirects or accept arbitrary writes.
+  function pluginRequest(directory, path) {
+    return new Promise((resolve, reject) => {
+      const failure = Error('无法读取服务端插件状态，请检查连接和项目访问权限')
+      if (
+        closed ||
+        !['/path', '/command', '/session/status', '/pty', '/instance/dispose'].includes(path)
+      )
+        return reject(failure)
+      const request = track(
+        http.request(
+          {
+            ...base,
+            path: path + '?' + new URLSearchParams({ directory }),
+            method: path === '/instance/dispose' ? 'POST' : 'GET',
+            signal: AbortSignal.timeout(20000),
+            headers: { ...credentials, accept: 'application/json' },
+          },
+          (res) => {
+            res.on('error', () => reject(failure))
+            if (res.statusCode !== 200) {
+              reject(failure)
+              return res.destroy()
+            }
+            let size = 0
+            const chunks = []
+            res.on('data', (chunk) => {
+              size += chunk.length
+              if (size > 4 * 1024 * 1024) {
+                reject(failure)
+                res.destroy()
+              } else chunks.push(chunk)
+            })
+            res.on('end', () => {
+              try {
+                resolve(JSON.parse(Buffer.concat(chunks)))
+              } catch {
+                reject(failure)
+              }
+            })
+          },
+        ),
+      )
+      request.on('error', () => reject(failure))
+      request.end()
+    })
+  }
   return {
     handle,
     upgrade,
     close,
+    pluginRequest,
     download: (...args) => download(readFile, ...args),
     previewImage(directory, file) {
       const signal = AbortSignal.timeout(20000)

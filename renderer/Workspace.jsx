@@ -41,6 +41,7 @@ import Inspector from './Inspector'
 import { PluginButton } from './Plugins'
 import { useProjectPlugins } from './PluginProject'
 import { keyOf } from './permission-lock.cjs'
+import { exceedsImageLimit } from './image-limits.mjs'
 
 function canonicalPath(info) {
   const value = info?.directory
@@ -473,6 +474,7 @@ function Project({
   const current = d.session.find((s) => s.id === id)
   const plugins = useProjectPlugins({
     d,
+    reloadConfig,
     current,
     id,
     api,
@@ -628,6 +630,15 @@ function Project({
         variant: draft.variant,
       }
     if (!job.text && !job.files.length) return
+    const cmd = job.text.match(/^\/([^\s]+)(?:\s+([\s\S]*))?$/)
+    const limit = exceedsImageLimit(d, job, cmd?.[1], () => defaultsFor(d, id, job.agent).model)
+    if (limit) {
+      if (queued) {
+        draft.paused = true
+        update()
+      }
+      return report('当前模型每次最多发送 ' + limit + ' 张图片，请减少图片或分批发送。')
+    }
     if (enqueue && (busy || draft.queue.length)) {
       draft.queue.push(job)
       draft.text = ''
@@ -635,7 +646,6 @@ function Project({
       update()
       return
     }
-    const cmd = job.text.match(/^\/([^\s]+)(?:\s+([\s\S]*))?$/)
     const model = d.models.find((m) => m.key === job.model)
     const split = job.model?.indexOf('/')
     const ref = model

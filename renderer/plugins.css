@@ -201,3 +201,86 @@
   color: var(--muted);
   text-align: center;
 }
+
+.pluginTabs {
+  display: flex;
+  padding: 3px;
+  gap: 2px;
+  border-radius: 9px;
+  background: var(--panel);
+}
+.pluginTabs button {
+  padding: 4px 13px;
+}
+.pluginTabs [aria-selected='true'] {
+  color: var(--text);
+  background: var(--bg);
+  box-shadow: 0 1px 3px #0002;
+}
+.pluginServerLink {
+  gap: 2px;
+  padding: 4px 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.pluginRemoveNote {
+  margin: 4px 6px 2px 28px;
+  color: var(--muted);
+}
+.pluginProject {
+  margin: 14px 6px 0;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.serverPlugin {
+  padding: 10px 6px 16px;
+}
+.serverPlugin p,
+.serverPlugin .pluginError {
+  margin: 6px 0;
+  padding: 0;
+  font-size: 12px;
+}
+.serverPlugin p {
+  color: var(--muted);
+}
+.serverPlugin [role='alert'] {
+  color: var(--danger);
+}
+.pluginLimits {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+  margin: 12px 0;
+}
+.pluginLimits > .ui-select {
+  justify-content: space-between;
+  color: var(--muted);
+}
+.pluginLimits .ui-select-popup {
+  width: anchor-size(width);
+  max-width: 86vw;
+}
+.pluginLimits input[type='number'] {
+  width: 84px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.pluginLimits input[aria-invalid='true'] {
+  border-color: var(--danger);
+}
+.pluginModel {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.serverActions {
+  margin-top: 14px;
+  flex-wrap: wrap;
+}
+.serverActions button[aria-label='从服务端卸载']:hover {
+  color: var(--danger);
+}

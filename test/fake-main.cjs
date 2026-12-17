@@ -7,6 +7,9 @@ const { startFixture } = require('./fixture.cjs')
 
 app.setPath('userData', process.env.CHAMBER_TEST_DATA)
 class SshConnection extends EventEmitter {
+  async pluginFile(request) {
+    return this.fixture.pluginFile(request)
+  }
   async connect() {
     const fixture = this.fixture || (await startFixture())
     app.testDrop = () => this.emit('offline')

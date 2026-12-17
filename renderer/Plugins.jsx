@@ -56,9 +56,10 @@ export function Plugins({ children }) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [visible, show] = useState(false)
-  const [connected, setConnected] = useState(false)
+  const [project, setProject] = useState(null)
   const bridge = useRef(null)
   const preview = useRef(null)
+  const serverDrafts = useRef(new Map())
   const [reloads, setReloads] = useState({})
   async function manage(data) {
     setBusy(true)
@@ -99,7 +100,7 @@ export function Plugins({ children }) {
         plugins,
         bridge,
         preview,
-        setConnected,
+        setProject,
         reloads,
         open: () => show(true),
         warning: !!(plugins.some((p) => p.problem) || error),
@@ -109,7 +110,8 @@ export function Plugins({ children }) {
       {children}
       {visible && (
         <PluginManager
-          {...{ plugins, busy, error, manage, close, connected }}
+          {...{ plugins, busy, error, manage, close, project }}
+          serverDrafts={serverDrafts.current}
           openSettings={(p) => {
             close()
             bridge.current?.settings(p)

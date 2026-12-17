@@ -48,8 +48,28 @@ function activate(api) {
 - 插件、命令和设置 ID 以英文字母开头，后面可以包含数字、下划线、点、连字符，最多 64 个字符，避开原型属性和保留 ID `permission-review`。版本使用三段数字。
 - `permissions` 必填，按需申请。后台插件可以省略 `commands`。在 `activate(api)` 中为每条命令注册同名回调。注册和事件订阅同步返回取消函数，其他 API 返回 Promise，记得 `await` 并处理失败。
 - `settings` 支持 `text`（最多 4096 个字符）和 `boolean`。宿主生成设置表单，按连接、项目和插件保存。插件可以读取自己声明的设置。签名与未签名版本的数据分开存储。
-- 入口运行在独立 Worker 中，使用普通 JavaScript。不要写 `import`、`export` 或依赖 Node.js、DOM、React、客户端内部状态。多文件工程需自行构建成一个独立的 `index.js`，保留顶层 `function activate(api)`。只会打包清单和入口脚本，整个文件不得超过 2 MB。
+- 客户端入口运行在独立 Worker 中，使用普通 JavaScript。不要写 `import`、`export` 或依赖 Node.js、DOM、React、客户端内部状态。多文件工程需自行构建成一个独立的 `index.js`，保留顶层 `function activate(api)`。打包器只读取清单、入口和显式声明的 `server.js`，整个文件不得超过 2 MB。
 - 代码和默认设置对安装者可见，切勿嵌入凭据。普通插件无需签名。签名也不会授予 Worker 额外权限。原生审批扩展使用保留 ID `permission-review`，在客户端源码仓库执行 `npm run plugin:build` 即可免签打包。
+
+## 可选的服务端脚本
+
+双端插件仍使用 API 2。可参考 SDK 中的 `examples/context-images`。只需要服务端功能时，客户端入口可写成 `function activate(api) {}`。在清单中增加以下字段即可启用模型规则编辑。
+
+```json
+{
+  "server": {
+    "entry": "server.js",
+    "imageLimitKey": "limits",
+    "settings": [{ "key": "limits", "type": "modelLimits", "title": "每次请求的图片上限" }]
+  }
+}
+```
+
+`server.js` 使用顶层 `async function activateServer(input, settings)`，返回 OpenCode 服务端钩子对象。不要写静态导入或导出，宿主会创建模块入口。第一项参数是 OpenCode 提供的插件上下文，第二项是部署时保存的项目设置。上例中 `settings.limits` 是以完整 `providerID/modelID` 为键、1 至 9999 整数为值的对象。未设置的模型不在对象内。服务端支持零或一组 `modelLimits`。仅用于图片数量规则时填写 `imageLimitKey`，使客户端可在发送前提示本轮图片超限。没有服务端设置时只需声明 `entry`。
+
+用 `node pack.cjs examples/context-images` 打包。在客户端导入包后，到「服务端」执行检测和部署。用户单独确认每次部署，Worker 不会得到 SSH 或服务器 API 权限。不要在脚本顶层执行操作，初始化逻辑放在 `activateServer` 内。脚本和设置会保存到远端项目，勿嵌入密钥。服务端运行时拥有服务账号的系统权限。
+
+宿主会在钩子初始化后注册 `chamber-managed-<插件 ID>` 命令用于核对加载的包与规则，插件请勿占用此前缀。「已加载」表示客户端核对了运行标记和远端文件，仍需单独验证具体模型与钩子的行为。宿主读取 `server.js` 时只进行语法检查，不在客户端运行服务端脚本。
 
 ## 入口与展示
 

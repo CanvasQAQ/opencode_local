@@ -3,6 +3,7 @@
 const http = require('node:http')
 const { once } = require('node:events')
 const { createHash } = require('node:crypto')
+const { commandName } = require('../desktop/remote-metadata.cjs')
 
 const home = '/work/demo'
 const model = { providerID: 'demo', modelID: 'code' }
@@ -74,6 +75,8 @@ async function startFixture() {
       permission: [],
       question: [],
       ptys: new Map(),
+      plugins: new Map(),
+      markers: [],
     }
     projects.set(directory, db)
     return db
@@ -374,12 +377,20 @@ async function startFixture() {
         return send(providers)
       case '/command':
         return send([
+          ...db.markers,
           {
             name: 'update',
             description: 'demo',
           },
           { name: 'review', description: '检查变更', template: 'demo', hints: [] },
         ])
+      case '/instance/dispose':
+        db.markers = [...db.plugins].map(([id, file]) => ({
+          name: commandName(id),
+          description: file.header,
+          template: 'Show plugin status',
+        }))
+        return send(true)
       case '/skill':
         return send([{ name: 'lint', description: '检查格式' }])
       case '/lsp':
@@ -627,6 +638,18 @@ async function startFixture() {
   return {
     origin: 'http://127.0.0.1:' + server.address().port,
     requests,
+    pluginFile({ action, directory, id, expected, source }) {
+      const files = projects.get(directory).plugins
+      const old = files.get(id)
+      if (action !== 'check' && expected !== (old?.hash ?? null)) throw Error('远端文件已更改')
+      if (action === 'remove') files.delete(id)
+      if (action === 'install')
+        files.set(id, {
+          hash: createHash('sha256').update(source).digest('hex'),
+          header: source.split('\n', 1)[0],
+        })
+      return { hash: null, header: null, writable: true, ...files.get(id) }
+    },
     close() {
       for (const timer of timers) clearInterval(timer)
       for (const socket of sockets) socket.destroy()

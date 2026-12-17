@@ -23,6 +23,7 @@ function readWorker(folder) {
     !manifest.name.trim() ||
     !Array.isArray(manifest.permissions) ||
     'script' in manifest ||
+    'serverScript' in manifest ||
     'css' in manifest
   )
     throw Error('请使用 API 2 的 Worker 插件清单，入口为独立的 index.js')
@@ -32,7 +33,12 @@ function readWorker(folder) {
   // Compile for diagnostics. Never evaluate an input script when packing.
   new Script('"use strict";\n' + script, { filename: 'index.js', lineOffset: -1 })
   if (!script.trim()) throw Error('index.js 不能为空')
-  return { ...manifest, script }
+  if (manifest.server === undefined) return { ...manifest, script }
+  if (manifest.server?.entry !== 'server.js') throw Error('服务端入口必须为 server.js')
+  const serverScript = read('server.js')
+  new Script('"use strict";\n' + serverScript, { filename: 'server.js', lineOffset: -1 })
+  if (!serverScript.trim()) throw Error('server.js 不能为空')
+  return { ...manifest, script, serverScript }
 }
 
 function archive(plugin, signingKey) {

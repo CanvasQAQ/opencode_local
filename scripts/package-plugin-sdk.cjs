@@ -13,6 +13,9 @@ const files = [
   'plugin-sdk/template/index.js',
   'plugin-sdk/examples/session-summary/manifest.json',
   'plugin-sdk/examples/session-summary/index.js',
+  'modules/context-images/manifest.json',
+  'modules/context-images/index.js',
+  'modules/context-images/server.js',
   'desktop/plugin-manifest.cjs',
 ]
 const root = path.join(__dirname, '..')
@@ -29,7 +32,7 @@ with ZipFile(buffer, 'w') as archive:
         source = Path(file)
         if source.is_symlink() or not source.is_file():
             raise ValueError(file)
-        entry = ZipInfo(file.replace('desktop/', 'plugin-sdk/'))
+        entry = ZipInfo(file.replace('desktop/', 'plugin-sdk/').replace('modules/', 'plugin-sdk/examples/'))
         entry.create_system = 3
         entry.external_attr = 0o100644 << 16
         archive.writestr(entry, source.read_bytes(), compress_type=ZIP_DEFLATED)
