@@ -54,6 +54,19 @@ module.exports = async function checkChatFiles({ page, app, data, input, button,
     await link('src/index.js:1').press('Shift+F10')
     await menu.getByRole('button', { name: '复制绝对路径' }).click()
     assert.equal(await page.evaluate(() => window.chatCopy), '/work/demo/src/index.js')
+    await link('src/index.js:1').click({ button: 'right' })
+    await menu.getByRole('button', { name: '下载文件…' }).click()
+    await page.getByRole('progressbar', { name: '下载进度' }).waitFor({ state: 'hidden' })
+    assert.equal(
+      await page.locator('.feedback:is([data-kind=saved], [data-kind=failed])').count(),
+      0,
+    )
+    await link('查看图片 报告 01.png').click({ button: 'right' })
+    await menu.getByRole('button', { name: '下载图片…' }).click()
+    await page.getByText('已下载 saved.png').waitFor()
+    assert.deepEqual(fs.readFileSync(imageFile), original)
+    fs.renameSync(imageFile, path.join(data, 'saved-from-menu.png'))
+    await page.locator('.feedback[data-kind=saved] button').click()
     await link('src/index.js:1').click()
     await page.locator('.ins-marker').waitFor({ state: 'attached' })
     await button('关闭面板').click()

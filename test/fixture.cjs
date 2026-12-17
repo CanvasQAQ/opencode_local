@@ -52,7 +52,7 @@ const files = {
 const png = () =>
   require('node:fs').readFileSync(require('node:path').join(__dirname, '../assets/icon.png'))
 
-async function startFixture() {
+async function startFixture({ pauseDownload } = {}) {
   const requests = [],
     projects = new Map(),
     streams = new Map(),
@@ -436,11 +436,14 @@ async function startFixture() {
           })),
         )
       }
-      case '/api/fs/read/src/index.js':
+      case '/api/fs/read/src/index.js': {
         if (query.get('location[directory]') !== home) return send({}, 400)
-        return res
-          .writeHead(200, { 'Content-Type': 'application/octet-stream' })
-          .end(files['src/index.js'])
+        const bytes = Buffer.from(files['src/index.js'])
+        res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': bytes.length })
+        res.write(bytes.subarray(0, 12))
+        await pauseDownload?.()
+        return res.end(bytes.subarray(12))
+      }
       case '/api/fs/read/output/chart.png':
         if (query.get('location[directory]') !== home) return send({}, 400)
         return res.writeHead(200, { 'Content-Type': 'image/png' }).end(png())

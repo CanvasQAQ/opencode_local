@@ -41,6 +41,7 @@ import Inspector from './Inspector'
 import { PluginButton } from './Plugins'
 import { useProjectPlugins } from './PluginProject'
 import { keyOf } from './permission-lock.cjs'
+import { sessionReminders } from './session-reminders.mjs'
 import { exceedsImageLimit } from './image-limits.mjs'
 
 function canonicalPath(info) {
@@ -510,6 +511,38 @@ function Project({
     archived(false)
     filter('')
   }
+  useEffect(() => {
+    if (!online) return
+    const reminders = sessionReminders(d, {
+      desktop: window.desktop,
+      host: { d, directory, api, attempts, reconcile, update, report },
+      current: () => sid.current,
+      draft: (key) => drafts[prefix + key],
+      approval: (item) => attempts.get(keyOf(directory, item)),
+      open: (key) => {
+        if (sid.current !== key) go(key)
+        else {
+          const card = document.querySelector('.approval-content')
+          if (card) card.focus()
+          else
+            document
+              .querySelector('.transcript article:last-child')
+              ?.scrollIntoView({ block: 'end' })
+        }
+      },
+    })
+    d.reminders = reminders
+    return () => {
+      delete d.reminders
+      reminders.dispose()
+    }
+  }, [d, online, directory, drafts, attempts, api, reconcile, update, report])
+  useEffect(() => {
+    const seen = () => d.reminders?.seen(id)
+    if (document.hasFocus()) seen()
+    window.addEventListener('focus', seen)
+    return () => window.removeEventListener('focus', seen)
+  }, [d, id])
   useEffect(
     () => () => {
       alive.current = false
@@ -594,6 +627,7 @@ function Project({
         })
       } else if (name === 'abort') {
         draft.stopping = true
+        d.reminders?.stop(id)
         draft.paused = draft.queue.length > 0
         update()
         await post(api, url + '/abort')

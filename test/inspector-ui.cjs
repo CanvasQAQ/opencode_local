@@ -4,7 +4,8 @@ const fs = require('node:fs')
 
 module.exports = async function checkInspector({ page, app, data, input, button, output }) {
   const dest = path.join(data, 'local-index.js')
-  await app.evaluate(({ dialog }, filePath) => {
+  await app.evaluate(({ app, dialog }, filePath) => {
+    app.downloadGate = new Promise((resolve) => (app.finishDownload = resolve))
     dialog.showSaveDialog = async (_, options) => ({
       canceled: !options.defaultPath.endsWith('index.js'),
       filePath,
@@ -54,8 +55,18 @@ module.exports = async function checkInspector({ page, app, data, input, button,
   assert.equal(await page.evaluate(() => window.copiedPath), 'src/index.js')
   await button('index.js').press('Shift+F10')
   await button('下载文件…').click()
-  await page.getByText('已下载 index.js').waitFor()
+  const progress = page.getByRole('progressbar', { name: '下载进度' })
+  await page.locator('.feedback').getByText('32%').waitFor()
+  assert.equal(await progress.getAttribute('value'), '12')
+  await button('关闭面板').click()
+  await page.screenshot({ path: path.join(output, 'download-progress.png'), scale: 'css' })
+  assert.equal(fs.existsSync(dest), false)
+  await app.evaluate(({ app }) => app.finishDownload())
+  await page.getByText('已下载 local-index.js').waitFor()
+  await progress.waitFor({ state: 'hidden' })
+  await page.screenshot({ path: path.join(output, 'download-feedback.png'), scale: 'css' })
   assert.equal(fs.readFileSync(dest, 'utf8'), 'export const hello = "Hello, world!"\n')
+  await button('文件').click()
   await page.getByLabel('搜索项目').fill('index')
   await button('src/index.js').click({ button: 'right' })
   await button('复制绝对路径').click()

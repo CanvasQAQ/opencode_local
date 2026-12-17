@@ -1,6 +1,7 @@
 import { createContext, memo, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { AtSign, Clipboard, Copy, Download, Image as Picture, RefreshCw } from 'lucide-react'
 import ContextMenu from './ContextMenu'
+import { useFeedback } from './Feedback'
 import ImageViewer from './ImageViewer'
 import { chatMarkup, attachment } from './chat-markup'
 import { copyImage, imageReader } from './chat-images'
@@ -152,6 +153,7 @@ async function save(file, url) {
 }
 
 export default function ChatFiles({ directory, online, openFile, onMention, children }) {
+  const feedback = useFeedback()
   const [target, menu] = useState(null)
   const [viewer, view] = useState(null)
   const [notice, notify] = useState(null)
@@ -191,11 +193,13 @@ export default function ChatFiles({ directory, online, openFile, onMention, chil
   const file = target?.file
   const getUrl = async () => target.url || reader.load(file, target.turn)
   const copy = (value) => perform(() => navigator.clipboard.writeText(value), '已复制路径')
-  async function download() {
-    if (file.image) return save(file, await getUrl())
-    const result = await window.desktop.download(directory, file.relative)
-    if (result.error) throw Error(result.error)
-    return result.saved
+  function download() {
+    menu(null)
+    feedback.download(filename(file), async (progress) =>
+      file.image
+        ? window.desktop.saveImage(filename(file), await getUrl())
+        : window.desktop.download(directory, file.relative, progress),
+    )
   }
   return (
     <Files.Provider value={actions}>
@@ -238,7 +242,7 @@ export default function ChatFiles({ directory, online, openFile, onMention, chil
             </button>
           )}
           {(file.image || file.relative) && (
-            <button onClick={() => perform(download, '已下载')}>
+            <button onClick={download}>
               <Download size={14} />
               {file.image ? '下载图片…' : '下载文件…'}
             </button>

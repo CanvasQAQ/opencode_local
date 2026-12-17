@@ -338,14 +338,7 @@ async function run() {
     console.log(
       '✓ Full models, agents, commands, paged history, config, shell, init, parts, MCP, worktrees and file links',
     )
-    await send('测试流式消息')
-    await visible('收到：测试流式消息')
-    await button('停止生成').waitFor({ state: 'hidden' })
-    console.log('✓ Streamed a response')
-    await send('请求审批')
-    await button('允许一次').click()
-    await visible('收到：once')
-    await button('停止生成').waitFor({ state: 'hidden' })
+    await require('./reminders-ui.cjs')({ app, page, send, input, button })
     await send('请求审批')
     const alwaysReply = page.waitForRequest(
       (r) => r.url().includes('/permission/') && r.method() === 'POST',
@@ -542,12 +535,6 @@ async function run() {
     assert.equal(await button('添加快速规则').count(), 0)
     await button('拒绝').click()
     await button('停止生成').waitFor({ state: 'hidden' })
-    await send('请提问')
-    await page.getByRole('radio').first().check()
-    await button('提交回答').click()
-    await visible('收到：中文')
-    await button('停止生成').waitFor({ state: 'hidden' })
-    console.log('✓ Replied to an approval and an interactive question')
     await send('长任务')
     await button('停止生成').waitFor()
     await trigger.click()

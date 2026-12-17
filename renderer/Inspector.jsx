@@ -25,6 +25,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import './inspector.css'
 import ContextMenu from './ContextMenu'
+import { useFeedback } from './Feedback'
 import { usePlugin } from './Plugins'
 import Select from './Select'
 
@@ -327,6 +328,7 @@ function FilePreview({ api, file, back, onMention, revision, actions }) {
 }
 
 function Files({ api, directory, revision, onMention, linkedFile }) {
+  const feedback = useFeedback()
   const [query, search] = useState('')
   const [mode, setMode] = useState('files')
   const [file, openFile] = useState(null)
@@ -369,11 +371,9 @@ function Files({ api, directory, revision, onMention, linkedFile }) {
     notify(null)
     busy(true)
     try {
-      const result = await window.desktop.download(directory, target.path)
-      if (result?.error) notify({ text: result.error, error: true })
-      if (result?.saved) notify({ text: '已下载 ' + target.path.split('/').pop() })
-    } catch {
-      notify({ text: '下载失败，请重试', error: true })
+      await feedback.download(target.path.split('/').pop(), (progress) =>
+        window.desktop.download(directory, target.path, progress),
+      )
     } finally {
       busy(false)
     }
@@ -455,9 +455,9 @@ function Files({ api, directory, revision, onMention, linkedFile }) {
           )}
         </ContextMenu>
       )}
-      {(notice || downloading) && (
+      {notice && (
         <div className="ins-feedback" role={notice?.error ? 'alert' : 'status'}>
-          {notice?.text || '正在下载…'}
+          {notice.text}
           {notice?.error && (
             <IconButton label="关闭文件提示" onClick={() => notify(null)}>
               <X size={14} />

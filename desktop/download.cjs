@@ -66,7 +66,7 @@ async function source(get, directory, file) {
   throw Error('旧版服务端未返回完整内容，无法下载此文件')
 }
 
-async function saveFile(name, choose, open) {
+async function saveFile(name, choose, open, progress) {
   const destination = await choose(name)
   if (!destination) return { canceled: true }
   // Never truncate an existing file on a failed request or interrupted transfer.
@@ -74,6 +74,20 @@ async function saveFile(name, choose, open) {
   const part = path.join(temporary, 'file')
   try {
     const stream = await open()
+    // Legacy JSON is already decoded in memory. Only meter raw response bytes.
+    if (progress && stream.headers) {
+      const size = Number(stream.headers['content-length'])
+      const total = Number.isSafeInteger(size) && size > 0 ? size : null
+      let received = 0,
+        next = 0
+      stream.on('data', (chunk) => {
+        received += chunk.length
+        const now = Date.now()
+        if (now < next && received !== total) return
+        next = now + 150
+        progress({ received, total })
+      })
+    }
     await pipeline(stream, fs.createWriteStream(part, { flags: 'wx', mode: 0o600 }))
     await fs.promises.rename(part, destination)
     return { saved: true }
@@ -82,13 +96,13 @@ async function saveFile(name, choose, open) {
   }
 }
 
-async function download(get, directory, file, choose) {
+async function download(get, directory, file, choose, progress) {
   if (
     typeof file !== 'string' ||
     /[\x00-\x1f\x7f]/.test(file) ||
     file.split('/').some((part) => !part || part === '.' || part === '..')
   )
     throw Error('仅支持下载项目内的文件')
-  return saveFile(suggestedName(file), choose, () => source(get, directory, file))
+  return saveFile(suggestedName(file), choose, () => source(get, directory, file), progress)
 }
 module.exports = { download, openFile, saveFile, suggestedName }

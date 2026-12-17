@@ -1,0 +1,58 @@
+.feedback-stack {
+  position: fixed;
+  top: 56px;
+  left: 50%;
+  translate: -50%;
+  z-index: 3;
+  display: grid;
+  justify-items: center;
+  gap: 7px;
+  pointer-events: none;
+}
+.feedback {
+  max-width: min(420px, 48vw);
+  padding: 5px 5px 5px 13px;
+  gap: 9px;
+  font-size: 13px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--elevated);
+  box-shadow: var(--shadow);
+}
+.feedback button {
+  pointer-events: auto;
+  padding: 4px 6px;
+}
+.feedback-content {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.feedback-content span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.feedback-content bdi {
+  color: var(--muted);
+}
+.feedback[data-kind='downloading'] {
+  width: 280px;
+  padding: 9px 13px;
+}
+.feedback[data-kind='downloading'] .feedback-content,
+.feedback-content span {
+  flex: 1;
+}
+.feedback progress {
+  display: block;
+  width: 100%;
+  height: 4px;
+  margin-top: 5px;
+  accent-color: var(--accent);
+}
+.feedback[data-kind='failed'] > svg {
+  color: var(--danger);
+}
+.feedback[data-kind='saved'] > svg {
+  color: var(--success);
+}

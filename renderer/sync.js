@@ -198,6 +198,7 @@ export function useDirectory(directory, sessionID, online, report, pauseQueues) 
       settle('question', '/question', grouped),
       settle('session_status', '/session/status'),
     ])
+    d.reminders?.snapshot()
     if (selected.current && d.session.some((s) => s.id === selected.current))
       await history(selected.current).catch((e) => report(e.message))
   }, [api])
@@ -262,6 +263,7 @@ export function useDirectory(directory, sessionID, online, report, pauseQueues) 
         const result = applyDirectoryEvent(d, event, {
           onRefresh: recoverSoon,
         })
+        d.reminders?.event(event)
         d.pluginEvent?.(event)
         if (result?.materialization) recoverSoon()
         if (

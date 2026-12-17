@@ -1,6 +1,14 @@
 'use strict'
 // Test-only Electron entry point. Replace SSH before loading the production main.
-const { app, dialog } = require('electron')
+const { app, dialog, Notification } = require('electron')
+// Keep UI tests out of the desktop notification center.
+Notification.isSupported = () => true
+Notification.prototype.show = function () {
+  app.lastNotification = this
+}
+Notification.prototype.close = function () {
+  this.emit('close')
+}
 dialog.showMessageBoxSync=()=>1
 const { EventEmitter } = require('node:events')
 const { startFixture } = require('./fixture.cjs')
@@ -11,7 +19,7 @@ class SshConnection extends EventEmitter {
     return this.fixture.pluginFile(request)
   }
   async connect() {
-    const fixture = this.fixture || (await startFixture())
+    const fixture = this.fixture || (await startFixture({ pauseDownload: () => app.downloadGate }))
     app.testDrop = () => this.emit('offline')
     this.fixture = fixture
     return { origin: fixture.origin, headers: {}, version: '1.19.6' }

@@ -1,4 +1,15 @@
-const { app, BrowserWindow, ipcMain, safeStorage, session, Menu, dialog } = require('electron')
+const {
+  app,
+  BrowserWindow,
+  ipcMain,
+  safeStorage,
+  session,
+  Menu,
+  dialog,
+  Notification,
+} = require('electron')
+const reminders = require('./reminders.cjs')
+if (process.platform === 'win32') app.setAppUserModelId('local.chamber.desktop')
 const { existsSync } = require('node:fs')
 const path = require('node:path')
 const { SshConnection } = require('./ssh.cjs')
@@ -160,6 +171,72 @@ async function start() {
     },
   })
   const wc = win.webContents
+  const notifications = new Map()
+  function remind(data, withButtons = true) {
+    const { id, kind, other, permission } = data
+    if (typeof id !== 'string' || id.length > 64) return
+    const old = notifications.get(id)
+    notifications.delete(id)
+    old?.close()
+    if (
+      !Object.hasOwn(reminders, kind) ||
+      (!other && win.isFocused() && !win.isMinimized()) ||
+      !Notification.isSupported()
+    )
+      return
+    const approval = kind === 'permission'
+    const types = {
+      read: '读取文件',
+      edit: '编辑文件',
+      bash: '执行命令',
+      shell: '执行命令',
+      external_directory: '访问外部目录',
+      webfetch: '访问网页',
+      task: '运行子任务',
+    }
+    const category = approval && Object.hasOwn(types, permission) ? ' · ' + types[permission] : ''
+    const note = new Notification({
+      title: app.name,
+      body: reminders[kind] + category + (approval ? '\n点击查看请求详情' : ''),
+      actions:
+        approval && withButtons
+          ? [
+              { type: 'button', text: '允许一次' },
+              { type: 'button', text: '拒绝' },
+            ]
+          : [],
+    })
+    const clear = () => {
+      if (notifications.get(id) === note) notifications.delete(id)
+    }
+    note.once('failed', () => {
+      if (notifications.get(id) !== note) return
+      clear()
+      if (approval && withButtons && !win.isDestroyed()) remind(data, false)
+    })
+    note.on('close', (event) => {
+      // A Windows banner can time out while its actions remain available in Notification Center.
+      if (event?.reason !== 'timedOut') clear()
+    })
+    if (approval && withButtons)
+      note.once('action', (event, index) => {
+        const button = event?.actionIndex ?? index
+        if (notifications.get(id) !== note || wc.isDestroyed() || (button !== 0 && button !== 1))
+          return
+        clear()
+        wc.send('reminder-click', id, button === 0 ? 'once' : 'reject')
+      })
+    note.once('click', () => {
+      if (win.isDestroyed() || notifications.get(id) !== note) return
+      clear()
+      wc.send('reminder-click', id)
+      if (win.isMinimized()) win.restore()
+      win.show()
+      win.focus()
+    })
+    notifications.set(id, note)
+    note.show()
+  }
   wc.setWindowOpenHandler(() => ({ action: 'deny' }))
   wc.on('will-prevent-unload', (event) => {
     const choice = dialog.showMessageBoxSync(win, {
@@ -223,20 +300,36 @@ async function start() {
         case 'workspace':
           if (desired && data.id === desired.profile.id) store.workspace(data.id, data)
           return
+        case 'remind':
+          return remind(data)
         case 'download':
-          return await currentGateway(data.directory).download(
-            data.directory,
-            data.file,
-            destination,
-          )
+        case 'saveImage': {
+          let name
+          const choose = async (suggested) => {
+            const target = await destination(suggested)
+            if (target) name = path.basename(target)
+            return target
+          }
+          const progress = (value) => {
+            if (!wc.isDestroyed()) wc.send('download-progress', data.id, value)
+          }
+          const result =
+            action === 'saveImage'
+              ? await saveImage(data.filename, data.dataUrl, choose)
+              : await currentGateway(data.directory).download(
+                  data.directory,
+                  data.file,
+                  choose,
+                  progress,
+                )
+          return result.saved ? { ...result, name } : result
+        }
         case 'previewImage': {
           const active = currentGateway(data.directory)
           const image = await active.previewImage(data.directory, data.file)
           if (active !== currentGateway(data.directory)) throw Error('连接已变化，请重试')
           return image
         }
-        case 'saveImage':
-          return await saveImage(data.filename, data.dataUrl, destination)
         case 'checkImage':
           checkImage(data)
           return { ok: true }

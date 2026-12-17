@@ -1,4 +1,5 @@
 import lock from './permission-lock.cjs'
+import { replyPermission } from './permission-reply.mjs'
 
 // Nothing from the workspace crosses into a worker except these explicit projections.
 export function sessionInfo(s) {
@@ -107,7 +108,8 @@ export function surface(plugin, data) {
     }),
   }
 }
-async function reply(plugin, { d, directory, api, attempts, reconcile, update }, [id, mode]) {
+async function reply(plugin, host, [id, mode]) {
+  const { d, directory, attempts } = host
   const item = pending(d).find((p) => p.id === id)
   if (!d.live || !item || !['once', 'reject'].includes(mode))
     throw Error('审批请求已变化或回复无效')
@@ -134,24 +136,8 @@ async function reply(plugin, { d, directory, api, attempts, reconcile, update },
     )
   )
     return false
-  if (!d.live || !pending(d).includes(item) || !lock.claimManual(attempts, key))
-    throw Error('审批请求已处理')
-  update()
-  try {
-    const result = await api('/permission/' + encodeURIComponent(id) + '/reply', {
-      method: 'POST',
-      body: { reply: mode },
-    })
-    if (result === false) throw Error('服务端未接受回复')
-    attempts.set(key, { done: true })
-  } catch (e) {
-    attempts.set(key, { failed: true })
-    throw e
-  } finally {
-    update()
-  }
-  await reconcile()
-  return true
+  if (!pending(d).includes(item)) throw Error('审批请求已处理')
+  return replyPermission(host, item, mode)
 }
 
 // Both the RPC method and its arguments are controlled by untrusted code.

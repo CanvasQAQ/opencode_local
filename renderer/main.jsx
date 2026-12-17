@@ -5,6 +5,7 @@ import './style.css'
 import Workspace from './Workspace'
 import Connect from './Connect'
 import { Plugins } from './Plugins'
+import { FeedbackProvider } from './Feedback'
 
 const desktop = window.desktop
 function App() {
@@ -76,6 +77,8 @@ function App() {
 }
 createRoot(document.getElementById('root')).render(
   <Plugins>
-    <App />
+    <FeedbackProvider>
+      <App />
+    </FeedbackProvider>
   </Plugins>,
 )

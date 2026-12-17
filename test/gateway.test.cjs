@@ -405,6 +405,20 @@ test('downloads use the active tunnel, exact project and file bytes, including e
   assert.equal(target.read().length, 0)
 })
 
+test('download progress counts raw bytes and only uses a known total', async (t) => {
+  const target = downloadPath(t)
+  const { gateway } = await setup(t, (req, res) => {
+    if (req.url.includes('known')) res.setHeader('Content-Length', '6')
+    res.writeHead(200, { 'Content-Type': 'application/octet-stream' }).end('中文')
+  })
+  for (const file of ['known', 'chunked']) {
+    const progress = []
+    await gateway.download('/demo', file, () => target.file, (value) => progress.push(value))
+    assert.deepEqual(progress.at(-1), { received: 6, total: file === 'known' ? 6 : null })
+    assert.equal(target.read().toString(), '中文')
+  }
+})
+
 test('legacy text and encoded content are supported but missing binary payloads are never saved', async (t) => {
   const target = downloadPath(t)
   let body = { type: 'text', content: '中文\r\n  ' }
