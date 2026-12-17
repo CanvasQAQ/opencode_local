@@ -56,7 +56,7 @@ module.exports = async function checkChatFiles({ page, app, data, input, button,
     assert.equal(await page.evaluate(() => window.chatCopy), '/work/demo/src/index.js')
     await link('src/index.js:1').click({ button: 'right' })
     await menu.getByRole('button', { name: '下载文件…' }).click()
-    await page.getByRole('progressbar', { name: '下载进度' }).waitFor({ state: 'hidden' })
+    await page.locator('.feedback[data-kind=downloading]').waitFor({ state: 'hidden' })
     assert.equal(
       await page.locator('.feedback:is([data-kind=saved], [data-kind=failed])').count(),
       0,
@@ -66,7 +66,9 @@ module.exports = async function checkChatFiles({ page, app, data, input, button,
     await page.getByText('已下载 saved.png').waitFor()
     assert.deepEqual(fs.readFileSync(imageFile), original)
     fs.renameSync(imageFile, path.join(data, 'saved-from-menu.png'))
-    await page.locator('.feedback[data-kind=saved] button').click()
+    await button('显示位置').click()
+    await page.getByText('找不到文件，可能已移动或删除').waitFor()
+    await button('关闭提醒').click()
     await link('src/index.js:1').click()
     await page.locator('.ins-marker').waitFor({ state: 'attached' })
     await button('关闭面板').click()
@@ -83,8 +85,11 @@ module.exports = async function checkChatFiles({ page, app, data, input, button,
     await button('复制图片').click()
     await page.waitForFunction(() => window.copiedPicture > 0)
     await button('下载图片').click()
-    await dialog.getByText('已下载图片').waitFor()
+    await dialog.getByText('已下载 saved.png').waitFor()
     assert.deepEqual(fs.readFileSync(imageFile), original)
+    await dialog.getByRole('button', { name: '显示位置' }).click()
+    await dialog.locator('.feedback').waitFor({ state: 'hidden' })
+    assert.equal(await app.evaluate(({ app }) => app.revealedFile), imageFile)
     await page.keyboard.press('Escape')
     await dialog.waitFor({ state: 'hidden' })
     assert.equal(await input.inputValue(), '图片预览时要保留的草稿')

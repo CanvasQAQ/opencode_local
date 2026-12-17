@@ -215,6 +215,28 @@ async function run() {
     assert.ok(health?.healthy, 'OpenCode Server did not start')
     console.log('OpenCode', health.version)
     gateway = createGateway({ origin, headers })
+    const sample = 'download test\n'.repeat(32768)
+    const target = path.join(root, 'saved.txt')
+    fs.writeFileSync(path.join(directory, 'sample.txt'), sample)
+    const progress = []
+    await gateway.download(
+      directory,
+      'sample.txt',
+      () => target,
+      (event) => progress.push(event),
+    )
+    const saved = fs.readFileSync(target, 'utf8')
+    if (saved !== sample) {
+      // Some older /file/content versions trim the final newline themselves.
+      const query = new URLSearchParams({ directory, path: 'sample.txt' })
+      const legacy = await call('/file/content?' + query)
+      assert.equal(legacy.content, sample.trimEnd())
+      assert.equal(saved, legacy.content)
+    }
+    const { received, total } = progress.at(-1)
+    assert.ok(received >= Buffer.byteLength(sample))
+    if (total !== null) assert.equal(received, total)
+    console.log('Verified file download and transfer progress', { received, total })
     const skills = '/skill?' + new URLSearchParams({ directory })
     const hasSkill = async () => (await call(skills)).some((s) => s.name === 'reload-probe')
     assert.equal(await hasSkill(), false)

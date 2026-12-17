@@ -20,6 +20,7 @@ contextBridge.exposeInMainWorld('desktop', {
       ipcRenderer.removeListener('download-progress', listener)
     }
   },
+  revealDownload: (id) => invoke('revealDownload', id),
   remind: (id, kind, other = false, permission) => invoke('remind', { id, kind, other, permission }),
   onReminder: (fn) => {
     const listener = (_, id, reply) => fn(id, reply)

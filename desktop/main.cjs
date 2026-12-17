@@ -6,8 +6,11 @@ const {
   session,
   Menu,
   dialog,
+  shell,
   Notification,
 } = require('electron')
+const { randomUUID } = require('node:crypto')
+const { stat } = require('node:fs/promises')
 const reminders = require('./reminders.cjs')
 if (process.platform === 'win32') app.setAppUserModelId('local.chamber.desktop')
 const { existsSync } = require('node:fs')
@@ -274,6 +277,9 @@ async function start() {
   })
   const wc = win.webContents
   const notifications = new Map()
+  // Only recent, successfully saved files can be revealed. Never accept a local
+  // path from the renderer or expose the user's destination folder to it.
+  const savedFiles = new Map()
   function remind(data, withButtons = true) {
     const { id, kind, other, permission } = data
     if (typeof id !== 'string' || id.length > 64) return
@@ -404,12 +410,18 @@ async function start() {
           return
         case 'remind':
           return remind(data)
+        case 'revealDownload': {
+          const target = savedFiles.get(data)
+          if (!target || !(await stat(target).catch(() => null))?.isFile())
+            return { error: '找不到文件，可能已移动或删除' }
+          shell.showItemInFolder(target)
+          return { ok: true }
+        }
         case 'download':
         case 'saveImage': {
-          let name
+          let target
           const choose = async (suggested) => {
-            const target = await destination(suggested)
-            if (target) name = path.basename(target)
+            target = await destination(suggested)
             return target
           }
           const progress = (value) => {
@@ -424,7 +436,11 @@ async function start() {
                   choose,
                   progress,
                 )
-          return result.saved ? { ...result, name } : result
+          if (!result.saved) return result
+          const revealId = randomUUID()
+          savedFiles.set(revealId, target)
+          if (savedFiles.size > 16) savedFiles.delete(savedFiles.keys().next().value)
+          return { ...result, name: path.basename(target), revealId }
         }
         case 'previewImage': {
           const active = currentGateway(data.directory)
@@ -504,6 +520,7 @@ async function start() {
       if (action === 'previewImage' || action === 'checkImage')
         return { error: '图片读取失败，请检查连接和文件' }
       if (action === 'saveImage') return { error: '保存图片失败，请检查本地保存位置' }
+      if (action === 'revealDownload') return { error: '无法打开文件所在位置' }
       if (action === 'download') return { error: '下载失败，请检查连接和本地保存位置' }
       return {
         error: error.code ? '无法读写本地设置' : '无法更新连接设置',

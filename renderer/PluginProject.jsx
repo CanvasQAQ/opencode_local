@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react'
 import { usePlugin } from './Plugins'
+import { Notice } from './Feedback'
 import { CommandPalette, PluginSettings, Modal } from './PluginManager'
 import ContextMenu from './ContextMenu'
 import { dataRequest, matches, messageInfo, permissionInfo, sessionInfo } from './plugin-api.mjs'
@@ -415,9 +416,9 @@ export function useProjectPlugins(ctx) {
     extras: (
       <>
         {notice && (
-          <div role="status" className="notice pluginNotice">
+          <Notice role="status" className="pluginNotice">
             <small>{notice.plugin.name}</small> {notice.title} {notice.body}
-          </div>
+          </Notice>
         )}
         {menu && (
           <ContextMenu

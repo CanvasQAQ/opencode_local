@@ -1,7 +1,7 @@
 import { createContext, memo, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { AtSign, Clipboard, Copy, Download, Image as Picture, RefreshCw } from 'lucide-react'
 import ContextMenu from './ContextMenu'
-import { useFeedback } from './Feedback'
+import { Notice, useFeedback } from './Feedback'
 import ImageViewer from './ImageViewer'
 import { chatMarkup, attachment } from './chat-markup'
 import { copyImage, imageReader } from './chat-images'
@@ -146,12 +146,6 @@ export function ChatAttachment({ part, turn }) {
   )
 }
 
-async function save(file, url) {
-  const result = await window.desktop.saveImage(filename(file), url)
-  if (result.error) throw Error(result.error)
-  return result.saved
-}
-
 export default function ChatFiles({ directory, online, openFile, onMention, children }) {
   const feedback = useFeedback()
   const [target, menu] = useState(null)
@@ -250,12 +244,12 @@ export default function ChatFiles({ directory, online, openFile, onMention, chil
         </ContextMenu>
       )}
       {notice && (
-        <div
-          className={'notice copied' + (notice.error ? ' error' : '')}
+        <Notice
+          className={'copied' + (notice.error ? ' error' : '')}
           role={notice.error ? 'alert' : 'status'}
         >
           {notice.text}
-        </div>
+        </Notice>
       )}
       {viewer && (
         <ImageViewer
@@ -263,7 +257,9 @@ export default function ChatFiles({ directory, online, openFile, onMention, chil
           close={() => view(null)}
           copyImage={() => copyImage(viewer.url)}
           copyPath={() => navigator.clipboard.writeText(viewer.raw)}
-          download={() => save(viewer, viewer.url)}
+          download={() =>
+            feedback.download(viewer.name, () => window.desktop.saveImage(viewer.name, viewer.url))
+          }
         />
       )}
     </Files.Provider>

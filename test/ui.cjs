@@ -742,6 +742,45 @@ async function run() {
     await button('移出队列').click()
     console.log('✓ Reconnected without losing or submitting the draft')
     await require('./service-ui.cjs')({ app, page, button, input, output, send })
+    {
+      const workspace = () =>
+        page.evaluate(async () => (await window.desktop.read()).profiles[0].workspace)
+      const before = await workspace()
+      assert.equal(before.directory, '/work/demo')
+      assert.ok(before.sessionID)
+      const active = page.locator('.sessionLink[aria-current="page"]')
+      const title = await active.getAttribute('title')
+      const other = page.locator('.projects .item').filter({ has: button('other') })
+      const removeOther = async (answer) => {
+        await page.evaluate((answer) => {
+          const original = window.confirm
+          window.lastConfirmation = ''
+          window.confirm = (message) => {
+            window.confirm = original
+            window.lastConfirmation = message
+            return answer
+          }
+        }, answer)
+        await other.hover()
+        await other.getByRole('button', { name: '移除项目' }).click()
+        assert.match(
+          await page.evaluate(() => window.lastConfirmation),
+          /\/work\/other.*远程文件和会话将保留/,
+        )
+      }
+      await removeOther(false)
+      assert.ok(await other.isVisible())
+      assert.deepEqual(await workspace(), before)
+      await removeOther(true)
+      await other.waitFor({ state: 'detached' })
+      await page.waitForFunction(async () => {
+        const { workspace } = (await window.desktop.read()).profiles[0]
+        return !workspace.projects.includes('/work/other')
+      })
+      assert.deepEqual(await workspace(), { ...before, projects: ['/work/demo'] })
+      assert.equal(await active.getAttribute('title'), title)
+      console.log('✓ Cancelled then confirmed project removal without changing the active session')
+    }
     await button('会话操作').click()
     await button('分叉会话').click()
     await button('分支会话').waitFor()

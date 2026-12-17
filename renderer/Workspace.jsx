@@ -4,6 +4,7 @@ import { SessionList, SessionContext } from './SessionList'
 import { referenceHint } from './sessions.mjs'
 import ServerActions from './ServerActions'
 import ServiceMenu, { serviceProgress } from './ServiceMenu'
+import { Notice } from './Feedback'
 import { useCallback, useEffect, useState, useRef } from 'react'
 import {
   CircleCheck,
@@ -411,8 +412,8 @@ export default function Workspace({
         <ProjectPicker initialDirectory={directory} close={() => showPicker(false)} add={select} />
       )}
       {!online && (
-        <div
-          className="notice row serviceNotice"
+        <Notice
+          className="row serviceNotice"
           role={serviceError || status.error ? 'alert' : 'status'}
         >
           {progress && <LoaderCircle className="spin" size={15} />}
@@ -450,10 +451,10 @@ export default function Workspace({
             </Button>
           )}
           {sidebarHidden && <Icon title="断开连接" icon={Power} onClick={disconnect} />}
-        </div>
+        </Notice>
       )}
       {online && (serviceError || error) && (
-        <div className="notice row error" role="alert">
+        <Notice className="row error" role="alert">
           {serviceError || String(error)}
           <Icon
             icon={X}
@@ -463,13 +464,13 @@ export default function Workspace({
               report('')
             }}
           />
-        </div>
+        </Notice>
       )}
       {online && !error && reloaded && reloaded === directory && (
-        <div className="notice row copied" role="status">
+        <Notice className="row copied" role="status">
           <CircleCheck size={15} />
           项目已重新加载
-        </div>
+        </Notice>
       )}
     </div>
   )
@@ -979,9 +980,9 @@ function Project({
         />
       )}
       {copied && (
-        <div className="notice copied" role="status">
+        <Notice className="copied" role="status">
           已复制会话 ID
-        </div>
+        </Notice>
       )}
       <main className="chat">
         <div className="top row">

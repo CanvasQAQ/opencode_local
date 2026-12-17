@@ -3,29 +3,88 @@
   top: 56px;
   left: 50%;
   translate: -50%;
-  z-index: 3;
-  display: grid;
-  justify-items: center;
-  gap: 7px;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: min(640px, 100vw - 32px);
+  gap: 8px;
   pointer-events: none;
 }
-.feedback {
-  max-width: min(420px, 48vw);
-  padding: 5px 5px 5px 13px;
-  gap: 9px;
-  font-size: 13px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--elevated);
-  box-shadow: var(--shadow);
+.notice-list {
+  display: contents;
 }
-.feedback button {
+.notice,
+.feedback,
+.viewer-feedback {
+  --ink: light-dark(#2e2c27, #f4f1eb);
+  --subtle: light-dark(#655f57, #c8c1b7);
+  --alert: light-dark(#a63426, #ffada1);
+  --positive: light-dark(#477434, #a7d78a);
+  --action: light-dark(#97420f, #ffb282);
+  max-width: 100%;
+  padding: 10px 15px;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  background: light-dark(#fffbf6, #302d29);
+  border-radius: 12px;
+  border: 1px solid light-dark(#d7cabc, #5c554e);
+  box-shadow:
+    0 8px 24px light-dark(#402c191c, #0005),
+    0 2px 5px light-dark(#402c1912, #0003);
+}
+.notice:not(.copied, .pluginNotice),
+.feedback {
   pointer-events: auto;
-  padding: 4px 6px;
+}
+.notice:has(> button),
+.feedback {
+  padding: 7px 7px 7px 14px;
+  gap: 10px;
+}
+.notice.error,
+.feedback .error,
+.feedback[data-kind='failed'] > svg,
+.viewer-feedback[data-error] {
+  color: var(--alert);
+}
+.notice.copied > svg,
+.feedback[data-kind='saved'] > svg {
+  color: var(--positive);
+}
+.notice > small,
+.feedback small,
+.feedback-stack :is(.notice, .feedback) > button.icon {
+  color: var(--subtle);
+}
+.feedback .reveal,
+.notice > button[data-slot='button'] {
+  background: color-mix(in srgb, var(--action) 10%, transparent);
+  border: 0;
+  color: var(--action);
+  font-weight: 500;
+  font-size: 12px;
+  padding: 6px 10px;
+  border-radius: 7px;
+}
+.feedback-stack :is(.notice, .feedback) > button.icon:hover {
+  color: var(--ink);
+}
+.feedback .reveal:not(:disabled):hover,
+.notice > button[data-slot='button']:not(:disabled):hover {
+  background: color-mix(in srgb, var(--action) 17%, transparent);
+}
+.feedback {
+  max-width: min(490px, 100%);
+}
+.feedback > button.icon {
+  margin-left: -5px;
 }
 .feedback-content {
   min-width: 0;
-  overflow-wrap: anywhere;
+  flex: 1;
 }
 .feedback-content span {
   white-space: nowrap;
@@ -33,26 +92,42 @@
   text-overflow: ellipsis;
 }
 .feedback-content bdi {
-  color: var(--muted);
+  font-weight: 500;
+}
+.feedback-content small {
+  flex: none;
+  margin-left: auto;
+  white-space: nowrap;
 }
 .feedback[data-kind='downloading'] {
-  width: 280px;
-  padding: 9px 13px;
+  width: 350px;
+  padding: 10px 15px;
+  font-variant-numeric: tabular-nums;
 }
-.feedback[data-kind='downloading'] .feedback-content,
-.feedback-content span {
-  flex: 1;
+.feedback[data-kind='downloading'] > svg {
+  align-self: flex-start;
+  margin-top: 1px;
+}
+.feedback .transfer {
+  gap: 10px;
+  margin-top: 4px;
+  font-size: 12px;
+}
+.feedback .transfer strong {
+  min-width: 4ch;
+  text-align: right;
 }
 .feedback progress {
-  display: block;
-  width: 100%;
-  height: 4px;
-  margin-top: 5px;
-  accent-color: var(--accent);
+  appearance: none;
+  flex: 1;
+  min-width: 0;
+  height: 6px;
 }
-.feedback[data-kind='failed'] > svg {
-  color: var(--danger);
+.feedback progress::-webkit-progress-bar {
+  background: color-mix(in srgb, var(--ink) 14%, transparent);
+  border-radius: 6px;
 }
-.feedback[data-kind='saved'] > svg {
-  color: var(--success);
+.feedback progress::-webkit-progress-value {
+  background: var(--accent);
+  border-radius: 6px;
 }

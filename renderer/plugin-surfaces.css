@@ -13,8 +13,7 @@
 .pluginOutput .row {
   flex-wrap: wrap;
 }
-.pluginOutput small,
-.pluginNotice small {
+.pluginOutput small {
   color: var(--muted);
 }
 .pluginBody {

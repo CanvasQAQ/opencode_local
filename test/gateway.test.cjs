@@ -413,9 +413,53 @@ test('download progress counts raw bytes and only uses a known total', async (t)
   })
   for (const file of ['known', 'chunked']) {
     const progress = []
-    await gateway.download('/demo', file, () => target.file, (value) => progress.push(value))
+    await gateway.download(
+      '/demo',
+      file,
+      () => target.file,
+      (value) => progress.push(value),
+    )
     assert.deepEqual(progress.at(-1), { received: 6, total: file === 'known' ? 6 : null })
     assert.equal(target.read().toString(), '中文')
+  }
+})
+
+test('legacy downloads report JSON bytes before decoding and flush the final chunk', async (t) => {
+  const target = downloadPath(t)
+  const content = '中文\n'.repeat(100)
+  const body = Buffer.from(JSON.stringify({ type: 'text', content }))
+  let finish
+  const { gateway } = await setup(t, (req, res) => {
+    if (req.url.startsWith('/api/fs/read/')) return res.writeHead(404).end()
+    if (req.url.includes('known')) res.setHeader('Content-Length', body.length)
+    res.writeHead(200, { 'Content-Type': 'application/json' })
+    // Wait for the first progress event while a UTF-8 character is incomplete.
+    res.write(body.subarray(0, split))
+    finish = () => res.end(body.subarray(split))
+  })
+  const split = body.indexOf('中') + 1
+  for (const file of ['known', 'chunked']) {
+    const total = file === 'known' ? body.length : null
+    const progress = []
+    const fallback = setTimeout(() => finish(), 2000)
+    try {
+      await gateway.download(
+        '/demo',
+        file,
+        () => target.file,
+        (value) => {
+          progress.push(value)
+          if (value.received === split) finish()
+        },
+      )
+    } finally {
+      clearTimeout(fallback)
+    }
+    assert.deepEqual(progress.slice(-2), [
+      { received: split, total },
+      { received: body.length, total },
+    ])
+    assert.equal(target.read().toString(), content)
   }
 })
 

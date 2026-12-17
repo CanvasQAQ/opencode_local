@@ -52,10 +52,33 @@ async function openFile(get, directory, file, image = false) {
   return { response, legacy: true }
 }
 
-async function source(get, directory, file) {
+// Count the response body before decoding. On legacy servers Content-Length
+// describes the JSON transfer, which can be larger than the saved file.
+async function* measure(response, progress) {
+  const size = Number(response.headers['content-length'])
+  const total = Number.isSafeInteger(size) && size > 0 ? size : null
+  let received = 0
+  let reported = 0
+  let next = 0
+  if (total) progress({ received, total })
+  for await (const chunk of response) {
+    received += chunk.length
+    const now = Date.now()
+    if (now >= next) {
+      progress({ received, total })
+      reported = received
+      next = now + 150
+    }
+    yield chunk
+  }
+  if (reported !== received) progress({ received, total })
+}
+
+async function source(get, directory, file, progress) {
   const { response, legacy } = await openFile(get, directory, file)
-  if (!legacy) return response
-  const data = await json(response)
+  const stream = progress ? measure(response, progress) : response
+  if (!legacy) return stream
+  const data = await json(stream)
   const content = data?.content
   if (typeof content === 'string' && content.length) {
     if (data.encoding === 'base64') {
@@ -66,7 +89,7 @@ async function source(get, directory, file) {
   throw Error('旧版服务端未返回完整内容，无法下载此文件')
 }
 
-async function saveFile(name, choose, open, progress) {
+async function saveFile(name, choose, open) {
   const destination = await choose(name)
   if (!destination) return { canceled: true }
   // Never truncate an existing file on a failed request or interrupted transfer.
@@ -74,20 +97,6 @@ async function saveFile(name, choose, open, progress) {
   const part = path.join(temporary, 'file')
   try {
     const stream = await open()
-    // Legacy JSON is already decoded in memory. Only meter raw response bytes.
-    if (progress && stream.headers) {
-      const size = Number(stream.headers['content-length'])
-      const total = Number.isSafeInteger(size) && size > 0 ? size : null
-      let received = 0,
-        next = 0
-      stream.on('data', (chunk) => {
-        received += chunk.length
-        const now = Date.now()
-        if (now < next && received !== total) return
-        next = now + 150
-        progress({ received, total })
-      })
-    }
     await pipeline(stream, fs.createWriteStream(part, { flags: 'wx', mode: 0o600 }))
     await fs.promises.rename(part, destination)
     return { saved: true }
@@ -103,6 +112,6 @@ async function download(get, directory, file, choose, progress) {
     file.split('/').some((part) => !part || part === '.' || part === '..')
   )
     throw Error('仅支持下载项目内的文件')
-  return saveFile(suggestedName(file), choose, () => source(get, directory, file), progress)
+  return saveFile(suggestedName(file), choose, () => source(get, directory, file, progress))
 }
 module.exports = { download, openFile, saveFile, suggestedName }

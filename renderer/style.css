@@ -339,7 +339,6 @@ strong {
 }
 .actions,
 .suggestions,
-.notice,
 .picker {
   position: absolute;
   z-index: 5;
@@ -374,15 +373,6 @@ strong {
   position: fixed;
   inset: 0;
   z-index: 4;
-}
-.notice {
-  top: 58px;
-  left: 50%;
-  transform: translateX(-50%);
-  padding: 7px 14px;
-  z-index: 10;
-  max-width: 640px;
-  overflow-wrap: anywhere;
 }
 .error {
   color: var(--danger);

@@ -1,5 +1,6 @@
 import { useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { Copy, Download, Link2, LoaderCircle, Minus, Plus, X } from 'lucide-react'
+import { useFeedback } from './Feedback'
 import './image-viewer.css'
 
 const maxZoom = 8
@@ -14,6 +15,7 @@ function Control({ label, icon: Icon, children, ...props }) {
 }
 
 export default function ImageViewer({ image, close, copyImage, copyPath, download }) {
+  const { setViewer } = useFeedback()
   const dialog = useRef(null)
   const stage = useRef(null)
   const drag = useRef(null)
@@ -76,7 +78,7 @@ export default function ImageViewer({ image, close, copyImage, copyPath, downloa
     setBusy(true)
     try {
       const result = await action()
-      if (result !== false && !result?.canceled) setNotice({ text: label })
+      if (label && result !== false && !result?.canceled) setNotice({ text: label })
     } catch (error) {
       setNotice({ text: error?.message || '操作失败', error: true })
     } finally {
@@ -166,7 +168,7 @@ export default function ImageViewer({ image, close, copyImage, copyPath, downloa
             label="下载图片"
             icon={Download}
             disabled={busy}
-            onClick={() => run('已下载图片', download)}
+            onClick={() => run(null, download)}
           />
           <Control label="关闭图片预览" icon={X} onClick={close} />
         </div>
@@ -206,6 +208,7 @@ export default function ImageViewer({ image, close, copyImage, copyPath, downloa
           />
         )}
       </div>
+      <div className="feedback-stack" ref={setViewer} />
       <div role="status" className="viewer-feedback" data-error={notice?.error}>
         {busy ? <LoaderCircle aria-label="正在处理" size={16} className="spin" /> : notice?.text}
       </div>

@@ -89,16 +89,8 @@ dialog.image-viewer {
   left: 50%;
   transform: translateX(-50%);
   max-width: min(560px, 90%);
-  padding: 8px 14px;
-  border-radius: 10px;
-  background: #29292bee;
-  color: #fafafa;
-  overflow-wrap: anywhere;
   pointer-events: none;
 }
 .viewer-feedback:empty {
-  opacity: 0;
-}
-.viewer-feedback[data-error] {
-  color: #ffb9b4;
+  display: none;
 }

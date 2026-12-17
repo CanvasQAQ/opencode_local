@@ -52,7 +52,7 @@ const files = {
 const png = () =>
   require('node:fs').readFileSync(require('node:path').join(__dirname, '../assets/icon.png'))
 
-async function startFixture({ pauseDownload, skill, pauseHistory } = {}) {
+async function startFixture({ pauseDownload, chunkedDownload, skill, pauseHistory } = {}) {
   const requests = [],
     projects = new Map(),
     streams = new Map(),
@@ -455,7 +455,8 @@ async function startFixture({ pauseDownload, skill, pauseHistory } = {}) {
       case '/api/fs/read/src/index.js': {
         if (query.get('location[directory]') !== home) return send({}, 400)
         const bytes = Buffer.from(files['src/index.js'])
-        res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': bytes.length })
+        if (!chunkedDownload?.()) res.setHeader('Content-Length', bytes.length)
+        res.writeHead(200, { 'Content-Type': 'application/octet-stream' })
         res.write(bytes.subarray(0, 12))
         await pauseDownload?.()
         return res.end(bytes.subarray(12))
