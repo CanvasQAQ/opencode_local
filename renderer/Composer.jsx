@@ -82,8 +82,10 @@ export default function Composer({
     d.awaitingStatus.has(sessionID) &&
     !['busy', 'retry'].includes(d.session_status[sessionID]?.type)
   const sendLabel = busy ? '追加指示' : '发送'
+  const hasDefaults =
+    !sessionID || d.loaded[sessionID] || d.message[sessionID]?.some((m) => m.role === 'user')
   useEffect(() => {
-    if (!d.configReady || (sessionID && !d.loaded[sessionID])) return
+    if (!d.configReady || !hasDefaults) return
     const defaults = defaultsFor(d, sessionID, draft.agent)
     let changed = false
     for (const key of ['agent', 'model']) {
@@ -93,7 +95,7 @@ export default function Composer({
       }
     }
     if (changed) update()
-  }, [d.configReady, d.loaded[sessionID], d.agent, d.models, d.defaults, sessionID, draft])
+  }, [d.configReady, hasDefaults, d.agent, d.models, d.defaults, sessionID, draft])
   const selected = d.models.find((m) => m.key === model)
   const set = (delta) => {
     Object.assign(draft, delta)

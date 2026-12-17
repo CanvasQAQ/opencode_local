@@ -2,6 +2,7 @@ import { useEffect, useState, useMemo, useRef, useCallback } from 'react'
 import { applyDirectoryEvent } from '@/sync/event-reducer'
 import { sortMessagesChronologically } from '@/sync/message-ordering'
 import { projectCommands } from '../desktop/remote-metadata.cjs'
+import { byId, createHistory, pages } from './history.mjs'
 
 export const clean = (path) => path?.replace(/\/+$/, '') || '/'
 export const leaf = (path) => path?.split('/').pop() || path
@@ -111,31 +112,7 @@ const grouped = (items) => {
   for (const items of Object.values(map)) items.sort(byId)
   return map
 }
-const byId = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
-async function pages(api, path, { history = false, archive = false } = {}) {
-  const result = new Map()
-  const cursors = new Set()
-  let limit = 250,
-    cursor
-  for (;;) {
-    const query = new URLSearchParams({ limit })
-    if (archive) query.set('archived', 'true')
-    if (cursor) query.set(history ? 'before' : 'cursor', cursor)
-    let next
-    const rows = await api(path + '?' + query, { onCursor: (value) => (next = value) })
-    for (const row of rows) result.set(history ? row.info.id : row.id, row)
-    if (next) {
-      if (cursors.has(next)) throw Error('服务端返回重复分页游标，请刷新')
-      cursors.add(next)
-      cursor = next
-    } else if (!cursor && rows.length === limit) {
-      // Older lists support a growing limit but no cursor.
-      limit *= 2
-    } else break
-  }
-  return [...result.values()]
-}
-export function useDirectory(directory, sessionID, online, report, pauseQueues) {
+export function useDirectory(directory, sessionID, online, report, pauseQueues, projectRevision) {
   const api = useMemo(() => remote(directory), [directory])
   const data = useRef(null)
   if (!data.current) data.current = initial()
@@ -167,61 +144,66 @@ export function useDirectory(directory, sessionID, online, report, pauseQueues) 
     d.ready = true
     update()
   }, [api])
-  const history = useCallback(
-    async (id) => {
-      if (!id) return
-      const key = 'messages:' + id
-      const k = (seq.current[key] = 1 + (seq.current[key] || 0))
-      const rows = await pages(api, '/session/' + id + '/message', { history: true })
-      if (seq.current[key] !== k) return
-      d.message[id] = sortMessagesChronologically(rows.map((r) => r.info))
-      for (const row of rows) d.part[row.info.id] = row.parts.sort(byId)
-      d.loaded[id] = true
-      update()
-    },
-    [api],
+  const history = useMemo(
+    () => createHistory(api, d, sortMessagesChronologically, update, report),
+    [api, d, update, report],
   )
-  const reconcile = useCallback(async () => {
-    const settle = async (key, path, transform = (x) => x) => {
-      const i = (seq.current[key] = (seq.current[key] || 0) + 1)
-      const result = await api(path)
-      if (seq.current[key] === i) {
-        d[key] = transform(result)
-        if (key === 'session_status')
-          for (const s of d.session) d.session_status[s.id] ??= { type: 'idle' }
-        update()
+  const reconcile = useCallback(
+    async (withHistory = true) => {
+      const id = selected.current
+      const reading = withHistory && id && d.session.some((s) => s.id === id) && history.load(id)
+      const settle = async (key, path, transform = (x) => x) => {
+        const i = (seq.current[key] = (seq.current[key] || 0) + 1)
+        const result = await api(path)
+        if (seq.current[key] === i) {
+          d[key] = transform(result)
+          if (key === 'session_status')
+            for (const s of d.session) d.session_status[s.id] ??= { type: 'idle' }
+          update()
+        }
       }
-    }
-    await Promise.allSettled([
-      refresh().catch((e) => report(e.message)),
-      settle('permission', '/permission', grouped),
-      settle('question', '/question', grouped),
-      settle('session_status', '/session/status'),
-    ])
-    d.reminders?.snapshot()
-    if (selected.current && d.session.some((s) => s.id === selected.current))
-      await history(selected.current).catch((e) => report(e.message))
-  }, [api])
+      await Promise.allSettled([
+        refresh().catch((e) => report(e.message)),
+        settle('permission', '/permission', grouped),
+        settle('question', '/question', grouped),
+        settle('session_status', '/session/status'),
+      ])
+      d.reminders?.snapshot()
+      await reading
+    },
+    [api, history, refresh],
+  )
   useEffect(() => {
     if (!online) return
     let active = true,
       frame = 0,
       recover = 0
     const stream = new EventSource(urlFor('/event', directory))
-    let opened = false
-    function recoverSoon() {
+    let opened = false,
+      restoreHistory
+    function recoverSoon(id) {
+      if (id && id === selected.current) restoreHistory = id
       if (!recover)
         recover = setTimeout(() => {
           recover = 0
-          if (active) reconcile()
+          if (active) reconcile(!!restoreHistory && restoreHistory === selected.current)
+          restoreHistory = undefined
         }, 600)
     }
+    // Take the initial snapshot once the stream is subscribed. If the stream
+    // stalls, still show the workspace and catch up when it does connect.
+    let fallback = setTimeout(() => {
+      fallback = null
+      if (active) reconcile(false)
+    }, 500)
     stream.onopen = () => {
+      clearTimeout(fallback)
       if (opened) reload((n) => n + 1)
+      const catchUp = opened || !fallback || d.ready
       opened = true
       d.live = true
       update()
-      reconcile()
+      reconcile(catchUp)
     }
     stream.onerror = () => {
       d.live = false
@@ -247,10 +229,6 @@ export function useDirectory(directory, sessionID, online, report, pauseQueues) 
           seq.current.list++
           if (!d.ready || p.info.time?.archived) recoverSoon()
         }
-        if (event.type.startsWith('message.')) {
-          const sourceID = p.sessionID || p.info?.sessionID || p.part?.sessionID
-          if (sourceID && d.loaded[sourceID]) seq.current['messages:' + sourceID]++
-        }
         if (event.type.startsWith('permission.')) seq.current.permission++
         if (event.type.startsWith('question.')) seq.current.question++
         if (event.type.startsWith('session.')) seq.current.session_status++
@@ -265,14 +243,21 @@ export function useDirectory(directory, sessionID, online, report, pauseQueues) 
         })
         d.reminders?.event(event)
         d.pluginEvent?.(event)
-        if (result?.materialization) recoverSoon()
+        if (
+          event.type.startsWith('message.') &&
+          (result === true || result?.changed || event.type.endsWith('.removed'))
+        )
+          history.event(event.type, p)
+        const missing = result?.materialization
+        if (missing && (!missing.sessionID || missing.sessionID === selected.current))
+          recoverSoon(selected.current)
         if (
           event.type === 'session.idle' ||
           p.status?.type === 'idle' ||
           event.type === 'session.error'
         ) {
           d.revision++
-          recoverSoon()
+          recoverSoon(p.sessionID)
         }
         if (event.type === 'session.diff' || event.type === 'file.edited') d.revision++
         if (!frame)
@@ -281,23 +266,24 @@ export function useDirectory(directory, sessionID, online, report, pauseQueues) 
             update()
           })
       } catch {
-        recoverSoon()
+        recoverSoon(selected.current)
       }
     }
-    reconcile()
     const check = setInterval(() => {
       if (!d.live) reconcile()
     }, 5000)
     return () => {
       active = false
       stream.close()
+      clearTimeout(fallback)
+      history.cancel()
       clearTimeout(recover)
       clearInterval(check)
       cancelAnimationFrame(frame)
       d.live = false
       d.configReady = false
     }
-  }, [online, api, pauseQueues])
+  }, [online, api, pauseQueues, history, reconcile])
   useEffect(() => {
     if (!online) return
     let active = true
@@ -351,18 +337,20 @@ export function useDirectory(directory, sessionID, online, report, pauseQueues) 
     return () => {
       active = false
     }
-  }, [online, api, configRevision])
+  }, [online, api, configRevision, projectRevision])
   const exists = d.session.some((s) => s.id === sessionID)
   useEffect(() => {
     if (!online || !sessionID || !exists) return
-    history(sessionID).catch((e) => report(e.message))
-    api('/session/' + sessionID + '/todo')
+    const controller = new AbortController()
+    const { signal } = controller
+    history.load(sessionID)
+    api('/session/' + sessionID + '/todo', { signal })
       .then((items) => {
         d.todo[sessionID] = items
         update()
       })
       .catch(() => {})
-    api('/session/' + sessionID + '/children')
+    api('/session/' + sessionID + '/children', { signal })
       .then((children) => {
         for (const child of children)
           if (
@@ -375,6 +363,18 @@ export function useDirectory(directory, sessionID, online, report, pauseQueues) 
         update()
       })
       .catch(() => {})
-  }, [sessionID, exists, online])
-  return { reloadConfig: () => reload((n) => n + 1), api, d, refresh, history, reconcile, update }
+    return () => {
+      controller.abort()
+      history.cancel()
+    }
+  }, [sessionID, exists, online, history])
+  return {
+    reloadConfig: () => reload((n) => n + 1),
+    api,
+    d,
+    refresh,
+    history: history.load,
+    reconcile,
+    update,
+  }
 }

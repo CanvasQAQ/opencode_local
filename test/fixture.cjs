@@ -52,7 +52,7 @@ const files = {
 const png = () =>
   require('node:fs').readFileSync(require('node:path').join(__dirname, '../assets/icon.png'))
 
-async function startFixture({ pauseDownload } = {}) {
+async function startFixture({ pauseDownload, skill, pauseHistory } = {}) {
   const requests = [],
     projects = new Map(),
     streams = new Map(),
@@ -408,7 +408,7 @@ async function startFixture({ pauseDownload } = {}) {
         }))
         return send(true)
       case '/skill':
-        return send([{ name: 'lint', description: '检查格式' }])
+        return send([{ name: skill?.() || 'lint', description: '检查格式' }])
       case '/lsp':
         return send([
           {
@@ -565,7 +565,10 @@ async function startFixture({ pauseDownload } = {}) {
           return send(true)
         }
         if (query.has('limit') && s.history.length > 1) {
-          if (query.has('before')) return send(s.history.slice(0, -1))
+          if (query.has('before')) {
+            if (pauseHistory) await pauseHistory()
+            return send(s.history.slice(0, -1))
+          }
           res.setHeader('x-next-cursor', 'previous')
           return send(s.history.slice(-1))
         }

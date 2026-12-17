@@ -18,6 +18,7 @@ import {
 import './connect.css'
 import mark from '../assets/mark.svg'
 import { PluginButton } from './Plugins'
+import ServiceMenu, { serviceProgress } from './ServiceMenu'
 
 const modes = [
   ['system', '跟随系统', Monitor],
@@ -39,6 +40,7 @@ export default function Connect({
   phase,
   error,
   onConnect,
+  onService,
   onForget,
   onCancel,
   theme = 'system',
@@ -47,7 +49,14 @@ export default function Connect({
   const [form, set] = useState(() => initial(profiles[0]))
   const [advanced, expand] = useState(false)
   const [remove, ask] = useState(null)
-  const busy = phase === 'connecting' || phase === 'reconnecting'
+  const [stopped, setStopped] = useState(null)
+  const progress = serviceProgress[phase]
+  const busy = !!progress || phase === 'connecting' || phase === 'reconnecting'
+  async function control(action) {
+    setStopped(null)
+    const result = await onService(action, form)
+    if (result?.stopped) setStopped(form)
+  }
   const reset = (p, edit = false) => {
     set(initial(p))
     ask(null)
@@ -193,7 +202,17 @@ export default function Connect({
           </section>
         )}
         <form className="con-form" autoComplete="off" onSubmit={submit}>
-          <h1>连接到服务器</h1>
+          <div className="con-heading row">
+            <h1>连接到服务器</h1>
+            <div className="spacer" />
+            <ServiceMenu
+              compact
+              profile={form}
+              status={{ phase: stopped === form && !error ? 'stopped' : phase }}
+              disabled={busy || !form.host.trim()}
+              onAction={control}
+            />
+          </div>
           <fieldset disabled={busy}>
             <label>
               SSH 主机
@@ -262,13 +281,16 @@ export default function Connect({
               {error}
             </div>
           )}
+          {!busy && !error && stopped === form && <small role="status">服务已停止</small>}
           {busy ? (
             <div className="con-loading">
               <LoaderCircle size={15} />
-              正在连接…
-              <button type="button" onClick={onCancel}>
-                取消
-              </button>
+              {progress || '正在连接…'}
+              {!progress && (
+                <button type="button" onClick={onCancel}>
+                  取消
+                </button>
+              )}
             </div>
           ) : (
             <Button size="lg" type="submit" className="con-submit" disabled={!form.host.trim()}>

@@ -58,6 +58,7 @@ function App() {
       key={active.id}
       status={status}
       profile={active}
+      onService={(action, directory) => desktop.service({ action, id: active.id, directory })}
       {...{ onTheme, theme, onConnect, onDisconnect: disconnect }}
     />
   ) : (
@@ -67,6 +68,12 @@ function App() {
         phase: status.phase,
         error,
         onConnect,
+        onService: async (action, profile) => {
+          report('')
+          const result = await desktop.service({ action, profile })
+          if (result?.error) report(result.error)
+          return result
+        },
         theme,
         onTheme,
         onCancel: disconnect,

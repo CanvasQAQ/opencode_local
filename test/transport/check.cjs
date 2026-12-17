@@ -243,10 +243,19 @@ async function test() {
         await until(() => connections.size === 0, mode + ' broken SSH connection remained')
         assert.ok(alive(pid), mode + ' service stopped when tunnel was killed')
         assert.equal(await directHealth(), true)
+        const profile = { host: 'local-test', port: remotePort, prefix: launcher }
+        await assert.rejects(
+          ssh.stopService({ ...profile, prefix: launcher + '-missing' }, true),
+          /启动入口/,
+        )
+        // The fixture mimics HTTP health but is not an opencode executable.
+        // On macOS the remote Linux process table is deliberately unavailable.
+        await assert.rejects(ssh.stopService(profile), /无法确认|python3|权限/)
+        assert.equal(await directHealth(), true)
         console.log(
           '✓ ' +
             mode +
-            ' launcher survived disconnect and tunnel loss; reconnect reused one service',
+            ' launcher survived disconnect, tunnel loss and refused unsafe stops; reconnect reused one service',
         )
       } finally {
         readPid()

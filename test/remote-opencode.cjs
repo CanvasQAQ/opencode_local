@@ -215,6 +215,18 @@ async function run() {
     assert.ok(health?.healthy, 'OpenCode Server did not start')
     console.log('OpenCode', health.version)
     gateway = createGateway({ origin, headers })
+    const skills = '/skill?' + new URLSearchParams({ directory })
+    const hasSkill = async () => (await call(skills)).some((s) => s.name === 'reload-probe')
+    assert.equal(await hasSkill(), false)
+    const skillDir = path.join(directory, '.opencode', 'skills', 'reload-probe')
+    fs.mkdirSync(skillDir, { recursive: true })
+    fs.writeFileSync(
+      path.join(skillDir, 'SKILL.md'),
+      '---\nname: reload-probe\ndescription: Local reload test\n---\nTemporary test skill.\n',
+    )
+    assert.equal(await gateway.pluginRequest(directory, '/instance/dispose'), true)
+    assert.equal(await hasSkill(), true)
+    console.log('Verified project reload discovers a new skill')
     const store = createStore(root)
     const { profile } = store.prepare({ host: 'localhost', startService: false })
     store.remember(profile)

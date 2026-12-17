@@ -244,4 +244,4 @@ function remoteManager({ ssh, store, plugins, confirm }) {
   }
 }
 
-module.exports = { deployment, remoteManager }
+module.exports = { deployment, remoteManager, idle }

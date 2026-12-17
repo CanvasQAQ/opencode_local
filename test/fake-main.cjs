@@ -9,17 +9,37 @@ Notification.prototype.show = function () {
 Notification.prototype.close = function () {
   this.emit('close')
 }
-dialog.showMessageBoxSync=()=>1
+dialog.showMessageBoxSync = () => 1
 const { EventEmitter } = require('node:events')
 const { startFixture } = require('./fixture.cjs')
 
 app.setPath('userData', process.env.CHAMBER_TEST_DATA)
+app.olderPage = new Promise((resolve) => {
+  app.releaseHistory = resolve
+})
 class SshConnection extends EventEmitter {
+  async stopService(connection, restart) {
+    app.stopCalls ??= []
+    app.stopCalls.push({ ...connection, restart })
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    if (app.stopError) throw Error(app.stopError)
+    app.stopped = true
+    app.testSkill = 'after-start'
+  }
   async pluginFile(request) {
     return this.fixture.pluginFile(request)
   }
-  async connect() {
-    const fixture = this.fixture || (await startFixture({ pauseDownload: () => app.downloadGate }))
+  async connect(connection) {
+    if (app.stopped && !connection.startService) throw Error('服务尚未启动')
+    app.stopped = false
+    const fixture =
+      this.fixture ||
+      (await startFixture({
+        pauseDownload: () => app.downloadGate,
+        pauseHistory: () => app.olderPage,
+        skill: () => app.testSkill,
+      }))
+    app.requests = fixture.requests
     app.testDrop = () => this.emit('offline')
     this.fixture = fixture
     return { origin: fixture.origin, headers: {}, version: '1.19.6' }

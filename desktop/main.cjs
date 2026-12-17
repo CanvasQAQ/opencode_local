@@ -15,7 +15,7 @@ const path = require('node:path')
 const { SshConnection } = require('./ssh.cjs')
 const { pluginData } = require('./plugin-data.cjs')
 const { createPlugins } = require('./plugins.cjs')
-const { remoteManager } = require('./remote-plugins.cjs')
+const { remoteManager, idle } = require('./remote-plugins.cjs')
 const { createStore } = require('./store.cjs')
 const { startServer } = require('./server.cjs')
 const { createGateway } = require('./gateway.cjs')
@@ -63,6 +63,7 @@ let win,
   epoch = 0,
   timer,
   attempts = 0,
+  serviceBusy = false,
   closing = false
 const ssh = new SshConnection()
 let state = { phase: 'idle' }
@@ -91,33 +92,134 @@ function retry() {
     return
   }
   notify('reconnecting', { attempts })
-  timer = setTimeout(() => open(true), Math.min(1000 * 2 ** (attempts - 1), 8000))
+  timer = setTimeout(() => open('automatic'), Math.min(1000 * 2 ** (attempts - 1), 8000))
 }
 ssh.on('offline', retry)
-async function open(recovery = false) {
+function connected(target, remember) {
+  const { profile } = desired
+  if (remember) store.remember(profile)
+  gateway = createGateway(target)
+  attempts = 0
+  notify('online', {
+    version: target.version,
+    profile: store.read().profiles.find((p) => p.id === profile.id),
+  })
+}
+async function open(mode = 'initial') {
   const current = ++epoch
-  const { profile, connection } = desired
-  if (!recovery) notify('connecting')
+  const { connection } = desired
+  if (mode !== 'automatic') notify('connecting')
   try {
     const target = await ssh.connect(connection)
     if (epoch !== current) return
-    if (!recovery) store.remember(profile)
-    gateway = createGateway(target)
-    attempts = 0
-    notify('online', {
-      version: target.version,
-      profile: store.read().profiles.find((p) => p.id === profile.id),
-    })
+    connected(target, mode === 'initial')
   } catch (error) {
     if (epoch !== current) return
-    if (recovery) return retry()
+    if (mode === 'automatic') return retry()
     const message =
       /[\u4e00-\u9fff]/.test(error.message) && !error.code
         ? error.message
         : '连接失败，请检查主机和本机配置'
-    desired = null
+    if (mode === 'initial') desired = null
     await ssh.disconnect()
-    if (epoch === current) notify('idle', { error: message })
+    if (epoch === current) notify(desired ? 'offline' : 'idle', { error: message })
+  }
+}
+
+async function controlService({ action, id, profile: form, directory }) {
+  if (!['start', 'restart', 'stop', 'reload'].includes(action)) throw Error('未知服务操作')
+  const active = desired
+  if (active ? form || !id || id !== active.profile.id : !form || state.phase !== 'idle')
+    throw Error('连接已变化，请重新选择服务')
+  const request =
+    active || store.prepare(action === 'stop' ? { ...form, startService: false } : form)
+  const { connection, profile } = request
+  const host = (profile.user ? profile.user + '@' : '') + profile.host + ' · 端口 ' + profile.port
+  if (action === 'reload') {
+    const current = gateway
+    const check = () => {
+      const saved = store.read().profiles.find((p) => p.id === id)
+      if (!current || current !== gateway || !directory || saved?.workspace.directory !== directory)
+        throw Error('项目已变化，请重新打开项目')
+    }
+    check()
+    const { response } = await dialog.showMessageBox(win, {
+      type: 'question',
+      message: '重新加载当前项目？',
+      detail:
+        host +
+        '\n' +
+        directory +
+        '\n重新读取技能、命令和配置。连接到此项目的其他客户端也会受到影响。',
+      buttons: ['取消', '重新加载'],
+      defaultId: 0,
+      cancelId: 0,
+    })
+    if (response !== 1) return
+    const call = (path) => {
+      check()
+      return current.pluginRequest(directory, path).catch(() => {
+        throw Error('项目重新加载失败，请检查服务状态')
+      })
+    }
+    if ((await call('/path'))?.directory !== directory) throw Error('服务端项目路径已变化')
+    await idle(call)
+    if ((await call('/instance/dispose')) !== true) throw Error('服务端未能重新加载项目')
+    check()
+    return { reloaded: true }
+  }
+  if (action === 'start' && state.phase === 'online') return
+  if (action !== 'stop' && !connection.prefix) throw Error('请在连接设置中填写启动前缀')
+  if (action !== 'start') {
+    const verb = action === 'restart' ? '重启' : '停止'
+    const { response } = await dialog.showMessageBox(win, {
+      type: 'warning',
+      message: verb + ' OpenCode 服务？',
+      detail:
+        host + '\n会中断此服务上所有项目的任务和终端，影响其他客户端。服务无响应时将强制结束进程。',
+      buttons: ['取消', verb + '服务'],
+      defaultId: 0,
+      cancelId: 0,
+    })
+    if (response !== 1 || closing || active !== desired) return
+  }
+  // Invalidate pending retries before touching the old tunnel. Retain the
+  // workspace while offline and never persist the one-off start override.
+  const current = ++epoch
+  clearTimeout(timer)
+  const wasOnline = state.phase === 'online'
+  desired = request
+  notify({ start: 'starting', restart: 'restarting', stop: 'stopping' }[action])
+  closeGateway()
+  let stopped = false
+  try {
+    if (action !== 'start') {
+      await ssh.stopService(connection, action === 'restart')
+      if (current !== epoch) return
+      stopped = true
+      if (action === 'stop') {
+        if (!active) desired = null
+        notify(active ? 'stopped' : 'idle')
+        return { stopped: true }
+      }
+    }
+    const target = await ssh.connect({ ...connection, startService: true })
+    if (current === epoch) connected(target, !active)
+  } catch (error) {
+    if (current !== epoch) return
+    // A failed identity or launcher check can leave the original server alive.
+    // Only try to reattach. Never relaunch behind a user's stop request.
+    const target =
+      wasOnline && !stopped
+        ? await ssh.connect({ ...connection, startService: false }).catch(() => null)
+        : null
+    if (current !== epoch) return
+    if (target) connected(target, false)
+    else {
+      if (!active) desired = null
+      notify(active ? 'offline' : 'idle')
+    }
+    throw error
   }
 }
 async function start() {
@@ -367,8 +469,19 @@ async function start() {
         case 'forget':
           if (desired?.profile.id !== data) store.forget(data)
           return store.read()
+        case 'service':
+          if (serviceBusy || state.phase === 'connecting')
+            return { error: '正在处理服务操作，请稍后重试' }
+          serviceBusy = true
+          try {
+            return await controlService(data)
+          } finally {
+            serviceBusy = false
+          }
         case 'connect': {
-          if (state.phase === 'connecting') return
+          if (state.phase === 'connecting' || serviceBusy) return
+          if (state.phase === 'offline' && desired && data.id === desired.profile.id)
+            return open('retry')
           const request = store.prepare(data)
           await disconnect()
           desired = request
@@ -380,6 +493,12 @@ async function start() {
       }
     } catch (error) {
       if (!error.code && /^[\u4e00-\u9fff]/.test(error.message)) return { error: error.message }
+      if (action === 'service')
+        return {
+          error: /^SSH [\u4e00-\u9fff]/.test(error.message)
+            ? error.message
+            : '服务操作失败，请检查 SSH 和服务配置',
+        }
       if (action === 'plugin' && data?.action === 'remote')
         return { error: '远端插件操作失败，请检查连接后重新检测' }
       if (action === 'previewImage' || action === 'checkImage')

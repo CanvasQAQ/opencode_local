@@ -5,6 +5,7 @@ contextBridge.exposeInMainWorld('desktop', {
   read: () => invoke('read'),
   connect: (data) => invoke('connect', data),
   disconnect: () => invoke('disconnect'),
+  service: (data) => invoke('service', data),
   forget: (id) => invoke('forget', id),
   workspace: (data) => invoke('workspace', data),
   download: async (directory, file, progress) => {

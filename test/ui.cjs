@@ -67,7 +67,16 @@ async function run() {
       await input.fill(text)
       await input.press('Enter')
     }
+    const historyRequests = () =>
+      app.evaluate(({ app }) =>
+        app.requests.filter((r) => r.path === '/session/ses_demo/message').map((r) => r.url),
+      )
     await visible('已有回复')
+    assert.equal(await page.getByText('你好', exact).count(), 0)
+    await app.evaluate(({ app }) => app.releaseHistory())
+    await visible('你好')
+    assert.equal((await historyRequests()).length, 2)
+    console.log('✓ Displayed latest reply before slow history, fetched each page once')
     await input.waitFor()
     assert.equal(await page.title(), productName)
     await visible(productName)
@@ -732,6 +741,7 @@ async function run() {
     await button('继续发送队列').waitFor()
     await button('移出队列').click()
     console.log('✓ Reconnected without losing or submitting the draft')
+    await require('./service-ui.cjs')({ app, page, button, input, output, send })
     await button('会话操作').click()
     await button('分叉会话').click()
     await button('分支会话').waitFor()
@@ -786,6 +796,7 @@ async function run() {
     assert.equal(await page.getByLabel('服务未运行时自动启动').isChecked(), true)
     for (const label of ['服务用户名', '服务密码', 'SSH 端口'])
       assert.equal(await page.getByLabel(label, exact).count(), 0)
+    await require('./service-ui.cjs').fromConnect({ app, page, button, output })
     await button('新建连接').click()
     await button('高级设置').click()
     assert.equal(await page.getByLabel('服务未运行时自动启动').isChecked(), true)

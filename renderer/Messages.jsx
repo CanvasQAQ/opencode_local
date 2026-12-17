@@ -1,7 +1,7 @@
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import lockManager from './permission-lock.cjs'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { memo, useLayoutEffect, useRef, useState } from 'react'
 import {
   Ellipsis,
   GitFork,
@@ -20,6 +20,7 @@ import { messagesBefore } from '@/sync/message-ordering'
 import { getVisiblePermissionPatterns } from '@/components/chat/permissionCardPatterns'
 import 'katex/dist/katex.min.css'
 import { post } from './sync'
+import { initialHistorySize } from './history.mjs'
 import { copyFragment } from './message-copy'
 export function Icon({ icon: Glyph, title, active, ...rest }) {
   return (
@@ -36,24 +37,39 @@ export function Icon({ icon: Glyph, title, active, ...rest }) {
     </Button>
   )
 }
-function ToolBlock({ label, children }) {
-  if (!children) return null
+function DeferredDetails({ className, summary, children }) {
+  const [opened, setOpened] = useState(false)
+  return (
+    <details
+      className={className}
+      onToggle={(event) => {
+        if (event.currentTarget.open) setOpened(true)
+      }}
+    >
+      <summary>{summary}</summary>
+      {opened && children}
+    </details>
+  )
+}
+const ToolBlock = memo(function ToolBlock({ label, value, json }) {
+  const text = json ? JSON.stringify(value, null, 2) : String(value)
+  if (!text) return null
   return (
     <div className="copy-block">
-      <pre>{children}</pre>
+      <pre>{text}</pre>
       <button type="button" className="copy-fragment" aria-label={label} title={label} />
     </div>
   )
-}
+})
+const toolStatus = { completed: '完成', running: '运行中', error: '失败', pending: '等待' }
 function Part({ part, user, navigate, turn, complete }) {
   if (part.type === 'text' && !part.ignored && !part.synthetic)
     return <ChatText text={part.text || ''} user={user} turn={turn} preview={!user && complete} />
   if (part.type === 'reasoning' && part.text)
     return (
-      <details>
-        <summary>思考过程</summary>
+      <DeferredDetails summary="思考过程">
         <ChatText text={part.text} turn={turn} />
-      </details>
+      </DeferredDetails>
     )
   if (part.type === 'file') return <ChatAttachment part={part} turn={turn} />
   if (part.type === 'agent') return <span className="fileLabel">@{part.name}</span>
@@ -63,29 +79,31 @@ function Part({ part, user, navigate, turn, complete }) {
       sub = s.metadata?.sessionId || s.metadata?.sessionID
     return (
       <>
-        <details className="tool">
-          <summary>
-            <Terminal size={14} />
-            <span>
-              {part.tool}　{s.title || s.input?.command || s.input?.filePath || ''}
-            </span>
-            <small>
-              {{ completed: '完成', running: '运行中', error: '失败', pending: '等待' }[s.status] ||
-                s.status}
-            </small>
-          </summary>
+        <DeferredDetails
+          className="tool"
+          summary={
+            <>
+              <Terminal size={14} />
+              <span>
+                {part.tool}　{s.title || s.input?.command || s.input?.filePath || ''}
+              </span>
+              <small>{toolStatus[s.status] || s.status}</small>
+            </>
+          }
+        >
           {sub && (
             <button onClick={() => navigate(sub)}>
               打开子会话 <ChevronRight size={13} />
             </button>
           )}
-          <ToolBlock label="复制工具输入">{JSON.stringify(s.input, null, 2)}</ToolBlock>
+          <ToolBlock label="复制工具输入" value={s.input} json />
           {(s.output || s.error) && (
-            <ToolBlock label={s.error ? '复制工具错误' : '复制工具输出'}>
-              {String(s.error || s.output)}
-            </ToolBlock>
+            <ToolBlock
+              label={s.error ? '复制工具错误' : '复制工具输出'}
+              value={s.error || s.output}
+            />
           )}
-        </details>
+        </DeferredDetails>
         {Array.isArray(s.attachments) &&
           s.attachments.map((file, i) =>
             file?.url || file?.source?.path ? (
@@ -115,11 +133,9 @@ export function Transcript({
   const rows = messagesBefore(d.message[id] || [], session?.revert?.messageID)
   const ref = useRef(),
     sticky = useRef(true)
-  const [limit, setLimit] = useState(75)
+  const [limit, setLimit] = useState(initialHistorySize)
   const [copied, setCopied] = useState('')
   useLayoutEffect(() => {
-    sticky.current = true
-    setLimit(75)
     const el = ref.current
     const observer = new ResizeObserver(() => {
       if (sticky.current) el.scrollTop = el.scrollHeight

@@ -3,12 +3,15 @@ import { Input } from '@/components/ui/input'
 import { SessionList, SessionContext } from './SessionList'
 import { referenceHint } from './sessions.mjs'
 import ServerActions from './ServerActions'
+import ServiceMenu, { serviceProgress } from './ServiceMenu'
 import { useCallback, useEffect, useState, useRef } from 'react'
 import {
+  CircleCheck,
   Copy,
   FolderPlus,
   Folder,
   ChevronUp,
+  Play,
   Power,
   Archive,
   ArchiveRestore,
@@ -172,17 +175,60 @@ function ProjectPicker({ add, close, initialDirectory }) {
     </div>
   )
 }
-export default function Workspace({ status, profile, theme, onTheme, onDisconnect, onConnect }) {
+export default function Workspace({
+  status,
+  profile,
+  theme,
+  onTheme,
+  onDisconnect,
+  onConnect,
+  onService,
+}) {
   const [ctx, setCtx] = useState(profile.workspace)
   const [picker, showPicker] = useState(false)
   const approvalAttempts = useRef(new Map())
   const [verifiedDirectory, verifyDirectory] = useState('')
   const [collapsed, collapse] = useState(false)
   const [error, report] = useState('')
+  const [serviceState, setServiceState] = useState({})
+  const { busy: serviceBusy, error: serviceError, reloaded } = serviceState
+  const [reloadVersion, reloadProject] = useState(0)
   const drafts = useRef(Object.create(null))
   const { projects, directory, sessionID } = ctx
   const online = status.phase === 'online'
+  const stopped = status.phase === 'stopped'
+  const progress = serviceProgress[status.phase]
+  const projectOpen = !!directory && verifiedDirectory === directory
+  const sidebarHidden = collapsed && projectOpen
   const retryable = status.phase === 'offline' || (status.phase === 'idle' && status.error)
+  useEffect(() => {
+    // Requests made against the previous gateway may have failed during a restart.
+    if (online) report('')
+  }, [online])
+  useEffect(() => {
+    if (!reloaded) return
+    if (!online || error || reloaded !== directory) {
+      setServiceState({})
+      return
+    }
+    const timer = setTimeout(() => setServiceState({}), 2400)
+    return () => clearTimeout(timer)
+  }, [reloaded, online, error, directory])
+  async function service(action) {
+    if (serviceBusy || progress) return
+    setServiceState({ busy: true })
+    report('')
+    try {
+      const result =
+        action === 'reload' ? await onService(action, directory) : await onService(action)
+      if (result?.reloaded === true) {
+        reloadProject((n) => n + 1)
+        setServiceState({ reloaded: directory })
+      } else setServiceState({ error: result?.error })
+    } catch {
+      setServiceState({ error: '服务操作失败，请重试' })
+    }
+  }
   function patch(v) {
     setCtx((current) => ({ ...current, ...v }))
   }
@@ -271,10 +317,14 @@ export default function Workspace({ status, profile, theme, onTheme, onDisconnec
   }
   const side = (list) => (
     <aside className="sidebar">
-      <div className="host row" title={profile.host + ' · ' + (status.version || '')}>
-        <Server size={16} />
-        <b>{profile.host}</b>
-        <i className={online ? 'dot' : 'dot off'} />
+      <div className="host row">
+        <ServiceMenu
+          profile={profile}
+          status={status}
+          onAction={service}
+          disabled={serviceBusy}
+          canReload={projectOpen}
+        />
         <div className="spacer" />
         <Icon title="断开连接" icon={Power} onClick={disconnect} />
       </div>
@@ -291,7 +341,11 @@ export default function Workspace({ status, profile, theme, onTheme, onDisconnec
       <div className="projects">
         {projects.map((path) => (
           <div key={path} className={'row item ' + (path === directory ? 'selected' : '')}>
-            <button title={path} onClick={() => path !== directory && select(path)}>
+            <button
+              title={path}
+              disabled={!online}
+              onClick={() => path !== directory && select(path)}
+            >
               <Folder size={15} />
               <span>
                 {projects.filter((p) => leaf(p) === leaf(path)).length > 1 ? path : leaf(path)}
@@ -315,8 +369,8 @@ export default function Workspace({ status, profile, theme, onTheme, onDisconnec
     </aside>
   )
   return (
-    <div className="workspace">
-      {directory && verifiedDirectory === directory ? (
+    <div className="workspace" data-online={online}>
+      {projectOpen ? (
         <Project
           key={directory}
           serverPort={Number(profile.port)}
@@ -324,6 +378,7 @@ export default function Workspace({ status, profile, theme, onTheme, onDisconnec
             directory,
             sessionID,
             online,
+            reloadVersion,
             side,
             report,
             collapsed,
@@ -340,13 +395,15 @@ export default function Workspace({ status, profile, theme, onTheme, onDisconnec
         <>
           {side(null)}
           <div className="first">
-            {directory ? (
+            {directory && online ? (
               <LoaderCircle className="spin" size={32} />
             ) : (
               <FolderPlus size={38} strokeWidth={1.2} />
             )}
-            <h2>{directory ? '正在打开项目' : '打开远程项目'}</h2>
-            <Button onClick={() => showPicker(true)}>添加项目</Button>
+            <h2>{directory && online ? '正在打开项目' : '打开远程项目'}</h2>
+            <Button disabled={!online} onClick={() => showPicker(true)}>
+              添加项目
+            </Button>
           </div>
         </>
       )}
@@ -354,16 +411,64 @@ export default function Workspace({ status, profile, theme, onTheme, onDisconnec
         <ProjectPicker initialDirectory={directory} close={() => showPicker(false)} add={select} />
       )}
       {!online && (
-        <div className="notice row">
-          {status.error || '连接中断，正在重新连接…'}
-          {retryable && <button onClick={() => onConnect(profile)}>重试</button>}
-          <button onClick={disconnect}>断开</button>
+        <div
+          className="notice row serviceNotice"
+          role={serviceError || status.error ? 'alert' : 'status'}
+        >
+          {progress && <LoaderCircle className="spin" size={15} />}
+          <span>
+            {progress ||
+              serviceError ||
+              status.error ||
+              (stopped ? '服务已停止' : '连接中断，正在重新连接…')}
+          </span>
+          {stopped && (
+            <Button size="sm" disabled={serviceBusy} onClick={() => service('start')}>
+              <Play size={14} />
+              启动服务
+            </Button>
+          )}
+          {sidebarHidden && !stopped && !progress && (
+            <ServiceMenu
+              compact
+              profile={profile}
+              status={status}
+              onAction={service}
+              disabled={serviceBusy}
+            />
+          )}
+          {retryable && (
+            <Button
+              size="sm"
+              disabled={serviceBusy}
+              onClick={() => {
+                setServiceState({})
+                onConnect(profile)
+              }}
+            >
+              重试
+            </Button>
+          )}
+          {sidebarHidden && <Icon title="断开连接" icon={Power} onClick={disconnect} />}
         </div>
       )}
-      {error && (
+      {online && (serviceError || error) && (
         <div className="notice row error" role="alert">
-          {String(error)}
-          <Icon icon={X} title="关闭提示" onClick={() => report('')} />
+          {serviceError || String(error)}
+          <Icon
+            icon={X}
+            title="关闭提示"
+            onClick={() => {
+              setServiceState({})
+              report('')
+            }}
+          />
+        </div>
+      )}
+      {online && !error && reloaded && reloaded === directory && (
+        <div className="notice row copied" role="status">
+          <CircleCheck size={15} />
+          项目已重新加载
         </div>
       )}
     </div>
@@ -377,6 +482,7 @@ function Project({
   inspectorWidth,
   resizeInspector,
   online,
+  reloadVersion,
   drafts,
   side,
   report,
@@ -399,6 +505,7 @@ function Project({
     online,
     report,
     pauseQueues,
+    reloadVersion,
   )
   useEffect(() => {
     if (!online || !d.ready || !d.live) return
@@ -495,7 +602,9 @@ function Project({
   })
   const status = d.session_status[id]?.type
   const busy =
-    !!id && (stopping || d.awaitingStatus.has(id) || status === 'busy' || status === 'retry')
+    online &&
+    !!id &&
+    (stopping || d.awaitingStatus.has(id) || status === 'busy' || status === 'retry')
   const todos = d.todo[id] || []
   const requests = [...(d.permission[id] || []), ...(d.question[id] || [])]
   const childRequest =
@@ -811,6 +920,7 @@ function Project({
         <Icon
           icon={Archive}
           title="已归档"
+          disabled={!online}
           active={archive}
           onClick={() => {
             archived(!archive)
@@ -944,11 +1054,12 @@ function Project({
             </>
           )}
           <div className="spacer" />
-          {(!d.live || !d.configReady) && <small>同步中</small>}
+          {online && (!d.live || !d.configReady) && <small>同步中</small>}
           <Icon icon={Server} title="服务端操作" disabled={!online} onClick={() => manage({})} />
           <Icon
             icon={RotateCw}
             title="刷新"
+            disabled={!online}
             onClick={() => {
               reloadConfig()
               reconcile()
@@ -973,6 +1084,7 @@ function Project({
           ))}
         </div>
         <Transcript
+          key={id}
           messageButton={plugins.messageButton}
           messageContext={plugins.messageContext}
           {...{ d, session: current, action, edit, navigate, manage, directory, online, openFile }}
@@ -985,12 +1097,16 @@ function Project({
           />
         )}
         <footer className="page">
-          {childRequest && (
+          {online && childRequest && (
             <button className="childRequest" onClick={() => go(childRequest.id)}>
               <span>{childRequest.title || '子会话'}</span>待处理
             </button>
           )}
-          {current?.revert && <button onClick={() => action('unrevert')}>恢复已撤销的更改</button>}
+          {current?.revert && (
+            <button disabled={!online} onClick={() => action('unrevert')}>
+              恢复已撤销的更改
+            </button>
+          )}
           {!!todos.length && (
             <div className="todos">
               <button onClick={() => tasks(!showTasks)}>

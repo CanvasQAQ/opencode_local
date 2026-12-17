@@ -50,7 +50,10 @@ function harness(t, options = {}) {
     proc.stdin?.on('data', (data) => {
       proc.data += data
     })
-    proc.stdin?.on('end', () => proc.kill())
+    proc.stdin?.on('end', () => {
+      if (proc.data.includes('OPENCODE_STOP') && options.control) options.control(proc)
+      else proc.kill()
+    })
     launches.push(proc)
     process.nextTick(() => {
       const legacyError = options.legacy && legacyOptionError(args)
@@ -286,6 +289,62 @@ test('do not retry a failed launcher with a standard binary or surface raw error
     (e) => /启动入口/.test(e.message) && !/private/.test(e.message),
   )
   assert.equal(launches.length, 3)
+})
+
+test('stop replaces the tunnel, silences retries and never depends on HTTP', async (t) => {
+  const { connection, requests, launches } = harness(t, { control: (proc) => proc.kill(0) })
+  let offline = 0
+  connection.on('offline', () => offline++)
+  await connection.connect(target)
+  await connection.stopService(target)
+  const control = launches.at(-1)
+  assert.equal(control.args.at(-1), 'sh -s')
+  assert.ok(control.args.includes('ClearAllForwardings=yes'))
+  assert.match(control.data, /exec python3 -I - <<'OPENCODE_STOP'/)
+  assert.match(control.data, /\nport = 4096\n/)
+  assert.ok(!control.data.includes('launcher='))
+  assert.equal(requests.length, 1)
+  assert.ok(launches.every((p) => p.stopped))
+  assert.equal(offline, 0)
+  await connection.connect(target)
+  assert.equal(requests.length, 2)
+})
+
+test('restart preflights the launcher, even when auto-start is off, before touching the service', async (t) => {
+  const { connection, requests, launches } = harness(t, { control: (proc) => proc.kill(101) })
+  for (const prefix of ['', 'bad;input', '../bin', 'x\ny'])
+    await assert.rejects(
+      connection.stopService({ ...target, prefix, startService: false }, true),
+      /前缀/,
+    )
+  assert.equal(launches.length, 0)
+  await assert.rejects(
+    connection.stopService({ ...target, prefix: 'my-launcher', startService: false }, true),
+    /启动入口/,
+  )
+  assert.equal(launches.length, 2)
+  assert.ok(launches[0].args.includes('-G'))
+  const proc = launches[1]
+  assert.match(proc.data, /launcher='my-launcher'[\s\S]+command -v "\$launcher"[\s\S]+exec python3/)
+  assert.ok(!proc.args.join(' ').includes('my-launcher'))
+  assert.equal(requests.length, 0)
+})
+
+test('offline control handles absent and unrelated listeners, and disconnect cancels control', async (t) => {
+  const { connection, requests, launches } = harness(t, {
+    control(proc) {
+      if (launches.length === 1) proc.kill(10)
+      if (launches.length === 2) proc.kill(11)
+    },
+  })
+  await connection.stopService(target)
+  await assert.rejects(connection.stopService(target), /无法确认/)
+  const pending = connection.stopService(target)
+  await new Promise((resolve) => setImmediate(resolve))
+  await connection.disconnect()
+  await assert.rejects(pending, /取消/)
+  assert.ok(launches.every((p) => p.stopped))
+  assert.equal(requests.length, 0)
 })
 
 test('unexpected tunnel failure emits offline once, reconnect makes a fresh tunnel', async (t) => {

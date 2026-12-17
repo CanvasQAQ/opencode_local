@@ -8,6 +8,7 @@ const path = require('node:path')
 const { setTimeout: pause } = require('node:timers/promises')
 const { isDeepStrictEqual } = require('node:util')
 const { maxReply, pluginInput, pluginResult } = require('./remote-files.cjs')
+const { stopScript, stopResult } = require('./serve-process.cjs')
 
 const SSH =
   process.platform === 'win32'
@@ -151,9 +152,7 @@ function probe(origin, headers, signal) {
 
 // Keep the remote command short for Windows OpenSSH. The validated assignments
 // and constant script travel through stdin. The server has its own lifetime.
-const START = `{
-set -eu
-login_shell=\${SHELL:-/bin/sh}
+const findLauncher = `login_shell=\${SHELL:-/bin/sh}
 case "$login_shell" in
   /*)
     if [ -x "$login_shell" ]; then
@@ -165,8 +164,12 @@ case "$login_shell" in
     ;;
 esac
 bin=$(command -v "$launcher" 2>/dev/null) || exit 101
-case "$bin" in /*) test -x "$bin" || exit 101 ;; *) exit 101 ;; esac
+case "$bin" in /*) test -f "$bin" && test -x "$bin" || exit 101 ;; *) exit 101 ;; esac
 command -v nohup >/dev/null 2>&1 || exit 101
+`
+const START = `{
+set -eu
+${findLauncher}
 if command -v setsid >/dev/null 2>&1; then
   set -- nohup setsid "$bin"
 else
@@ -273,7 +276,7 @@ async function within(session, task, ms) {
   }
 }
 
-async function tunnel(session, local) {
+async function checkForwards(session) {
   // -L does not clear inherited LocalForward, RemoteForward or DynamicForward.
   // Reject these before connecting, without changing the user's OpenSSH config.
   let extra = false
@@ -285,7 +288,10 @@ async function tunnel(session, local) {
   const result = await within(session, config.closed, 8000)
   if (result.code !== 0) throw result.diagnostic || fail('无法读取 SSH 配置。')
   if (extra) throw fail('该 SSH 别名配置了额外转发，请使用仅含连接设置的别名。')
+}
 
+async function tunnel(session, local) {
+  await checkForwards(session)
   let listening,
     binding = false
   const ready = new Promise((resolve) => {
@@ -398,11 +404,7 @@ class SshConnection extends EventEmitter {
     super()
     this.#io = { spawn: io.spawn || spawn, freePort: io.freePort || freePort }
   }
-  async connect(input) {
-    const profile = profileOf(input)
-    const previous = this.#session
-    if (previous && isDeepStrictEqual(previous.profile, profile) && !previous.signal.aborted)
-      return previous.result
+  #begin(profile) {
     const controller = new AbortController()
     const session = {
       ...this.#io,
@@ -420,8 +422,21 @@ class SshConnection extends EventEmitter {
         }
       },
     }
+    session.ready = dispose(this.#session)
     this.#session = session
-    session.result = dispose(previous)
+    return session
+  }
+  async connect(input) {
+    const profile = profileOf(input)
+    const previous = this.#session
+    if (
+      previous?.result &&
+      isDeepStrictEqual(previous.profile, profile) &&
+      !previous.signal.aborted
+    )
+      return previous.result
+    const session = this.#begin(profile)
+    session.result = session.ready
       .then(() => open(session))
       .then((result) => {
         session.signal.throwIfAborted()
@@ -435,6 +450,38 @@ class SshConnection extends EventEmitter {
         throw reason instanceof ConnectionError ? reason : fail('SSH 连接失败，请检查连接设置。')
       })
     return session.result
+  }
+  // Independent of the HTTP tunnel and its health monitor. A launcher can
+  // fork and exit, so the SSH child PID cannot identify the actual listener.
+  async stopService(input, restart = false) {
+    const profile = profileOf({ ...input, startService: restart })
+    if (restart && !profile.prefix) throw missingLauncher()
+    const session = this.#begin(profile)
+    try {
+      await session.ready
+      let preflight = ''
+      if (restart) {
+        await checkForwards(session)
+        preflight = "launcher='" + profile.prefix + "'\n" + findLauncher
+      }
+      const control = ssh(session, ['-o', 'ClearAllForwardings=yes'], 'sh -s')
+      control.child.stdin.end(
+        'set -eu\n' +
+          preflight +
+          "exec python3 -I - <<'OPENCODE_STOP'\n" +
+          stopScript(profile.port) +
+          '\nOPENCODE_STOP\n',
+      )
+      const { code, diagnostic } = await within(session, control.closed, 30000)
+      session.signal.throwIfAborted()
+      if (diagnostic) throw diagnostic
+      if (code === 101) throw missingLauncher()
+      if (code === 255) throw fail('SSH 连接中断，请检查服务状态。')
+      stopResult(code)
+    } finally {
+      if (this.#session === session) this.#session = undefined
+      await dispose(session)
+    }
   }
   async pluginFile(request) {
     const session = this.#session
