@@ -3,6 +3,7 @@ const assert = require('node:assert/strict')
 const {
   normalizeRules,
   matchApproval,
+  planRule,
   readOnlyCommand,
 } = require('../modules/auto-approval/rules.cjs')
 const permission = (permission, patterns, command) => ({
@@ -10,6 +11,101 @@ const permission = (permission, patterns, command) => ({
   patterns,
   metadata: { command },
 })
+test('card rules default to suggested prefixes and allow an explicit exact match', () => {
+  const rules = normalizeRules({ commands: ['kept *'], reviewCommands: ['npm publish *'] })
+  const parts = ['env CI=1 npm run lint -- a', 'npm run lint -- b', 'git status', 'kept ok']
+  const request = permission('bash', parts, parts.join(' &&\n  '))
+  const plan = planRule(request, rules, '/work')
+  assert.equal(plan.compound, true)
+  assert.equal(plan.choices.length, 1)
+  const exact = plan.select([])
+  assert.deepEqual(exact.commands, ['kept *', 'npm run lint -- a', 'npm run lint -- b'])
+  assert.equal(exact.development, false)
+  assert.equal(matchApproval(request, exact, '/work').kind, 'compound')
+  const next = permission('bash', ['npm run lint -- c'], 'npm run lint -- c')
+  assert.equal(matchApproval(next, exact, '/work'), null)
+  const selected = plan.select()
+  assert.deepEqual(plan.defaultPrefixes, ['npm run lint *'])
+  assert.deepEqual(plan.select(['npm run lint *', 'unrelated *']), selected)
+  assert.deepEqual(selected.commands, ['kept *', 'npm run lint *'])
+  assert.equal(matchApproval(next, selected, '/work').source, 'npm run lint *')
+  assert.deepEqual(selected.reviewCommands, ['npm publish *'])
+  assert.equal(rules.enabled, false)
+  assert.deepEqual(rules.commands, ['kept *'])
+  assert.equal(planRule(next, selected, '/work'), null)
+  const restart = planRule(next, { ...selected, enabled: false }, '/work')
+  assert.equal(restart.adding, false)
+  assert.deepEqual(restart.select(), selected)
+})
+
+test('prefix defaults preserve exact-only steps, argument boundaries and review overrides', () => {
+  const rules = normalizeRules({ reviewCommands: ['npm run lint -- private'] })
+  const parts = ['npm run lint -- a', 'git -C src status', 'example-tool check file']
+  const request = permission('bash', parts, parts.join(' && '))
+  const plan = planRule(request, rules, '/work')
+  const defaults = plan.select()
+  assert.deepEqual(defaults.commands, [
+    'npm run lint *',
+    'git -C src status',
+    'example-tool check *',
+  ])
+  assert.deepEqual(plan.select(['example-tool check *']).commands, [
+    'npm run lint -- a',
+    'git -C src status',
+    'example-tool check *',
+  ])
+  const matches = (cmd) => matchApproval(permission('bash', [cmd], cmd), defaults, '/work')
+  assert.ok(matches('npm run lint -- b'))
+  assert.ok(matches('example-tool check other'))
+  for (const cmd of ['npm run linter', 'npm run lint -- private', 'git -C other status'])
+    assert.equal(matches(cmd), null)
+})
+
+test('the card never offers a partial approval or overrides mandatory review', () => {
+  const rules = normalizeRules({ reviewCommands: ['npm test *'] })
+  for (const input of [
+    permission('bash', ['npm test'], 'npm test'),
+    permission('bash', ['pwd', 'cat'], 'pwd | cat'),
+    permission('bash', ['pwd', 'rm file'], 'pwd && rm file'),
+    permission('shell', ['other'], 'example-tool check'),
+    permission('shell', ['pwd']),
+    permission('shell', ['cat .env'], 'cat .env'),
+    permission('external_directory', ['/work/**', '/root/.ssh/*']),
+    permission('external_directory', ['/shared/**'], 'cat /private/a'),
+  ])
+    assert.equal(planRule(input, rules, '/work'), null)
+  const request = permission('external_directory', ['/shared/**'], 'cat /shared/a')
+  const plan = planRule(request, rules, '/work')
+  assert.deepEqual(plan.directories, ['/shared'])
+  assert.deepEqual(plan.select().commands, ['cat *'])
+  assert.deepEqual(plan.select([]).commands, ['cat /shared/a'])
+  assert.ok(matchApproval(request, plan.select(), '/work'))
+})
+
+test('a first card save persists rules without persisting enablement or losing legacy imports', async (t) => {
+  const { preferences } = require('../modules/auto-approval/store.cjs')
+  const legacy = { commands: ['old check'], directories: ['/shared'], reviewCommands: ['npm test'] }
+  let stored
+  global.window = {
+    desktop: {
+      async plugin({ value }) {
+        if (value) stored = value
+        return { value: stored, legacy }
+      },
+    },
+  }
+  t.after(() => delete global.window)
+  const context = { profileID: 'p', directory: '/work', digest: 'd' }
+  const { rules } = await preferences(context)
+  const request = permission('bash', ['example check'], 'example check')
+  await preferences(context, planRule(request, rules, context.directory).select())
+  const saved = await preferences(context)
+  assert.equal(saved.rules.enabled, false)
+  assert.deepEqual(saved.rules.commands, ['example check *'])
+  assert.deepEqual(saved.rules.reviewCommands, ['npm test'])
+  assert.deepEqual(saved.legacy, { commands: ['old check'], directories: ['/shared'] })
+})
+
 test('quick approval is opt-in, directory scoped and requires all requested patterns to match', () => {
   const rules = normalizeRules({
     enabled: true,

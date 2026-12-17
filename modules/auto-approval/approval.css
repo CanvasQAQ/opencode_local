@@ -21,8 +21,9 @@
   gap: 10px;
 }
 .approvalSettings header .ruleToggle {
-  font-size: 0;
-  gap: 0;
+  font-size: 12px;
+  gap: 8px;
+  color: var(--muted);
 }
 .approvalSettings header svg {
   stroke-width: 1.7;
@@ -50,6 +51,83 @@
   padding: 0 24px 18px;
   min-height: min(290px, 45vh);
 }
+.approvalSettings:has(.quickRule) {
+  width: min(480px, 94vw);
+}
+.rulesBody.quickRule {
+  min-height: 0;
+  padding-block: 4px 0;
+}
+.quickRule p {
+  margin: 12px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.rulePair,
+.quickRule > .ruleLine {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.rulePair + .rulePair,
+.quickRule > .ruleLine + *:not(.ruleToggle) {
+  margin-top: 10px;
+}
+.ruleLine {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 12px;
+}
+label.ruleLine {
+  cursor: pointer;
+}
+.ruleLine + .ruleLine {
+  border-top: 1px solid var(--border);
+}
+.ruleLine:has(:checked) {
+  background: var(--elevated);
+}
+label.ruleLine:hover {
+  background: var(--hover);
+}
+.ruleLine span {
+  flex: none;
+  color: var(--muted);
+}
+.ruleLine input[type='radio'] {
+  margin: 0;
+  flex: none;
+  align-self: center;
+}
+.ruleLine code,
+.ruleRecord code {
+  font:
+    12px/1.6 Menlo,
+    Consolas,
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ruleRecord {
+  overflow-wrap: anywhere;
+}
+.approvalHistory {
+  min-height: 0;
+  border-top: 1px solid var(--border);
+  padding-bottom: 3px;
+}
+.approvalHistory .ruleRecord:last-child {
+  border: 0;
+}
+.approvalHistory .dim {
+  margin: 32px auto;
+  text-align: center;
+}
+.ruleRecord time {
+  font-variant-numeric: tabular-nums;
+  margin-right: 5px;
+}
 .ruleToggle {
   display: flex;
   align-items: center;
@@ -57,22 +135,28 @@
   justify-content: space-between;
   cursor: pointer;
 }
-.rulesBody .ruleToggle,
+.rulesBody:not(.quickRule) .ruleToggle,
 .ruleRecord {
   padding-block: 15px;
   border-bottom: 1px solid var(--border);
 }
+.quickRule .ruleToggle {
+  padding-block: 15px;
+}
 .ruleToggle small,
-.ruleRecord code,
-.rulesBody > small,
-.ruleBuilder small {
+.ruleRecord small,
+.rulesBody > small {
   display: block;
   margin-top: 4px;
   color: var(--muted);
   font-size: 12px;
   overflow-wrap: anywhere;
 }
-.approvalSettings .ruleToggle input {
+.ruleRecord code {
+  display: block;
+  margin-top: 5px;
+}
+:is(.approvalSettings, .approvalPopup) .ruleToggle input {
   appearance: none;
   flex: none;
   width: 34px;
@@ -92,7 +176,7 @@
   border-radius: 50%;
   background: white;
 }
-.approvalSettings .ruleToggle input:checked {
+:is(.approvalSettings, .approvalPopup) .ruleToggle input:checked {
   background: var(--accent);
 }
 .ruleToggle input:checked::after {
@@ -151,34 +235,76 @@
 .approvalSettings .error {
   padding: 6px 24px;
 }
-.approvalControl {
-  display: inline-flex;
-  align-items: center;
-}
 button.approvalShield {
   anchor-name: --approval-shield;
   interest-delay: 300ms 80ms;
 }
-button.approvalShield[aria-pressed='true'] {
-  color: var(--accent);
+button.approvalShield[aria-expanded='true'] {
+  background: var(--hover);
 }
-button.approvalOptions {
-  width: 18px;
-  margin-left: -3px;
+button.approvalShield[data-enabled='true'] {
+  color: var(--primary-text);
 }
-.approvalHint {
+.approvalHint,
+.approvalPopup {
   position: fixed;
   position-anchor: --approval-shield;
   inset: auto;
-  right: anchor(right);
   bottom: calc(anchor(top) + 8px);
-  border: 0;
   margin: 0;
+  box-shadow: var(--shadow);
+}
+.approvalHint {
+  right: anchor(right);
+  border: 0;
   background: var(--text);
   color: var(--bg);
   padding: 5px 9px;
   font-size: 12px;
   border-radius: 7px;
+}
+.approvalPopup {
+  right: clamp(10px, anchor(right), 100vw - 228px);
+  width: 218px;
+  padding: 6px;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  font-size: 13px;
+}
+.approvalPopup .ruleToggle {
+  cursor: default;
+  margin: 0 8px 5px;
+  padding: 6px 0 11px;
+  border-bottom: 1px solid var(--border);
+}
+.approvalPopup .ruleToggle small {
+  margin-top: 1px;
+}
+.approvalPopup label {
+  display: flex;
+  padding: 8px;
+  margin-right: -8px;
+  cursor: pointer;
+}
+.approvalPopup button {
+  width: 100%;
+  justify-content: start;
+  gap: 10px;
+  padding: 7px 8px;
+}
+.approvalPopup svg {
+  stroke: var(--muted);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .approvalPopup .ruleToggle input::after {
+    transition: transform 140ms ease;
+  }
 }
 .approvalSettings .ruleToggle span {
   min-width: 0;

@@ -1,9 +1,13 @@
 const { matchApproval } = require('./rules.cjs')
+const { fromParts, resolveRequest } = require('./request.cjs')
 const { keyOf } = require('../../renderer/permission-lock.cjs')
 
 function scopedSessions(rows, directory, root) {
+  const clean = (path) => typeof path === 'string' && path && (path.replace(/\/+$/, '') || '/')
+  const project = clean(directory)
+  if (!project) return new Set()
   const sessions = new Map(
-    rows.filter((s) => s.directory === directory && !s.time?.archived).map((s) => [s.id, s]),
+    rows.filter((s) => clean(s.directory) === project && !s.time?.archived).map((s) => [s.id, s]),
   )
   if (root === '*') return new Set(sessions.keys())
   if (!root || !sessions.has(root)) return new Set()
@@ -17,6 +21,18 @@ function scopedSessions(rows, directory, root) {
   return selected
 }
 
+// The event stream and pending list can serialize the same object in different key orders.
+function sameJSON(a, b) {
+  if (a === b) return true
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false
+  if (Array.isArray(a) !== Array.isArray(b)) return false
+  const keys = Object.keys(a)
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every((key) => Object.hasOwn(b, key) && sameJSON(a[key], b[key]))
+  )
+}
+
 // Only requests seen together share this read. Every retry fetches a fresh list.
 function preflight(api) {
   let snapshot
@@ -26,6 +42,7 @@ function preflight(api) {
 function startApproval({
   initialCheck,
   item,
+  parts,
   api,
   attempts,
   directory,
@@ -36,7 +53,10 @@ function startApproval({
   delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 }) {
   const key = keyOf(directory, item)
-  if (attempts.has(key) || !matchApproval(item, rules, directory)) return
+  if (attempts.has(key) || !rules?.enabled || item.questions) return
+  // Inactive sessions may have no message history in the renderer.
+  let snapshot = fromParts(item, parts)
+  if (snapshot && !matchApproval(snapshot, rules, directory)) return
   const ac = new AbortController()
   const job = {
     posting: false,
@@ -47,12 +67,18 @@ function startApproval({
   }
   attempts.set(key, job)
   const active = () => !ac.signal.aborted && attempts.get(key) === job
-  const finish = (state, label) => {
+  const finish = (match) => {
     const refresh = active()
     job.done = true
     job.posting = false
     if (attempts.get(key) === job) attempts.set(key, { done: true })
-    record({ id: item.id, permission: item.permission, rule: label, state })
+    record({
+      id: item.id,
+      permission: item.permission,
+      rule: match.label,
+      source: match.source,
+      state: '已自动批准',
+    })
     update()
     if (refresh) void reconcile()
   }
@@ -76,16 +102,41 @@ function startApproval({
           void reconcile()
           return
         }
-        const match = matchApproval(current, rules, directory)
         if (
-          !match ||
+          current.questions ||
           current.permission !== item.permission ||
-          JSON.stringify(current.metadata) !== JSON.stringify(item.metadata) ||
-          JSON.stringify(current.tool) !== JSON.stringify(item.tool) ||
-          JSON.stringify(current.patterns) !== JSON.stringify(item.patterns)
+          !sameJSON(current.metadata, item.metadata) ||
+          !sameJSON(current.tool, item.tool) ||
+          !sameJSON(current.patterns, item.patterns)
         ) {
           attempts.set(key, { failed: true })
+          record({ id: item.id, permission: item.permission, state: '请求已变化，需手动确认' })
           void reconcile()
+          return
+        }
+        const request = await resolveRequest(
+          current,
+          api,
+          AbortSignal.any([ac.signal, AbortSignal.timeout(12000)]),
+        )
+        if (!active()) return
+        if (!request) {
+          // The permission event can arrive before the running part is readable.
+          if (n < 2) continue
+          attempts.delete(key)
+          record({ id: item.id, permission: item.permission, state: '无法确认命令原文' })
+          return
+        }
+        if (snapshot && !sameJSON(request.metadata, snapshot.metadata)) {
+          attempts.set(key, { failed: true })
+          record({ id: item.id, permission: item.permission, state: '无法确认命令原文' })
+          return
+        }
+        snapshot = request
+        const match = matchApproval(request, rules, directory)
+        if (!match) {
+          // A background lookup can reveal a non-match. Revisit it on rule changes.
+          attempts.delete(key)
           return
         }
         job.posting = true
@@ -96,7 +147,7 @@ function startApproval({
           signal: AbortSignal.timeout(15000),
         })
         if (ok === false) throw Object.assign(Error('服务端未接受回复'), { status: 403 })
-        finish('已自动批准', match.label)
+        finish(match)
         return
       } catch (e) {
         job.posting = false

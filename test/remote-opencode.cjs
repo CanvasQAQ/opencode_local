@@ -17,10 +17,17 @@ const { createStore } = require('../desktop/store.cjs')
 const { createGateway } = require('../desktop/gateway.cjs')
 const { remoteManager } = require('../desktop/remote-plugins.cjs')
 const { pluginInput, pluginResult } = require('../desktop/remote-files.cjs')
+const { resolveRequest } = require('../modules/auto-approval/request.cjs')
+const { normalizeRules } = require('../modules/auto-approval/rules.cjs')
+const { startApproval } = require('../modules/auto-approval/runner.cjs')
 
 const png =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
 const requests = []
+const shellCases = [
+  { prompt: 'probe pwd', command: 'pwd', approve: true },
+  { prompt: 'probe pipe', command: 'pwd | cat', approve: false },
+]
 async function respond(req, res) {
   const chunks = []
   for await (const chunk of req) chunks.push(chunk)
@@ -35,23 +42,27 @@ async function respond(req, res) {
         JSON.stringify({ error: { message: 'maximum two images', type: 'invalid_request_error' } }),
       )
   }
-  const read =
-    JSON.stringify(messages).includes('probe tool') && !messages.some((m) => m.role === 'tool')
-  const delta = read
+  const prompt = messages.some((m) => m.role === 'tool') ? '' : JSON.stringify(messages)
+  const shell = shellCases.find((probe) => prompt.includes(probe.prompt))
+  const tool = shell ? 'bash' : prompt.includes('probe tool') ? 'read' : null
+  const args = shell
+    ? { command: shell.command, description: shell.prompt }
+    : { filePath: 'sample.png' }
+  const delta = tool
     ? {
         role: 'assistant',
         tool_calls: [
           {
             index: 0,
-            id: 'call_read',
+            id: 'call_' + tool,
             type: 'function',
-            function: { name: 'read', arguments: JSON.stringify({ filePath: 'sample.png' }) },
+            function: { name: tool, arguments: JSON.stringify(args) },
           },
         ],
       }
     : { role: 'assistant', content: 'OK' }
   res.writeHead(200, { 'content-type': 'text/event-stream' })
-  for (const finish_reason of [null, read ? 'tool_calls' : 'stop']) {
+  for (const finish_reason of [null, tool ? 'tool_calls' : 'stop']) {
     const packet = {
       id: 'chatcmpl-test',
       object: 'chat.completion.chunk',
@@ -75,6 +86,7 @@ function environment(root, mock) {
     limit: { context: 64000, output: 4000 },
   }
   const config = {
+    permission: { bash: 'ask' },
     provider: {
       localtest: {
         name: 'Local',
@@ -122,6 +134,43 @@ function environment(root, mock) {
   }
   return env
 }
+async function checkApproval(call, directory, { command, approve }) {
+  let item
+  for (let i = 0; i < 100 && !item; i++) {
+    await pause(80)
+    item = (await call('/permission')).find((p) => p.permission === 'bash')
+  }
+  assert.ok(item, 'Expected a bash request for ' + command)
+  const replies = []
+  const api = (route, { body, signal } = {}) => {
+    if (body) replies.push(body)
+    return call(route, body, signal)
+  }
+  assert.equal((await resolveRequest(item, api))?.metadata.command, command)
+  // Some servers expose the same patterns for "pwd | cat" and "pwd && cat".
+  // Both commands are allowed individually, but the pipe must remain manual.
+  const rules = normalizeRules({
+    enabled: true,
+    readOnlyCommands: false,
+    compound: true,
+    commands: ['pwd', 'cat'],
+  })
+  const records = []
+  const job = startApproval({
+    api,
+    item,
+    directory,
+    rules,
+    attempts: new Map(),
+    record: (r) => records.push(r),
+    reconcile() {},
+    update() {},
+  })
+  await job?.promise
+  assert.deepEqual(replies, approve ? [{ reply: 'once' }] : [])
+  if (approve) assert.equal(records[0]?.id, item.id)
+  else await call('/permission/' + item.id + '/reply', { reply: 'reject' })
+}
 async function run() {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'chamber-remote-')))
   const directory = path.join(root, 'project')
@@ -147,9 +196,9 @@ async function run() {
     server.once('error', (err) => {
       failed = err
     })
-    const call = async (route, body) => {
+    const call = async (route, body, signal = AbortSignal.timeout(18000)) => {
       const response = await fetch(origin + route, {
-        signal: AbortSignal.timeout(18000),
+        signal,
         headers: { ...headers, 'content-type': 'application/json' },
         method: body ? 'POST' : 'GET',
         body: JSON.stringify(body),
@@ -209,7 +258,7 @@ async function run() {
     }
     assert.equal((await manage('check')).hash, null)
     const session = async () =>
-      '/session/' + (await call('/session', { title: 'Image test' })).id + '/message'
+      '/session/' + (await call('/session', { title: 'Plugin test' })).id + '/message'
     let route = await session()
     const turn = (text, n = 0, modelID = 'limited', noReply = false) =>
       call(route, {
@@ -261,6 +310,11 @@ async function run() {
     console.log(
       'Verified project installation, updates, tool image limits, preserved history and uninstall',
     )
+    for (const probe of shellCases) {
+      route = await session()
+      await Promise.all([turn(probe.prompt), checkApproval(call, directory, probe)])
+    }
+    console.log('Verified a single automatic approval and manual handling of a pipeline')
   } finally {
     gateway?.close()
     if (server?.pid && server.exitCode === null) {

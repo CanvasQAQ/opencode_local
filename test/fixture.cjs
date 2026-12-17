@@ -283,6 +283,22 @@ async function startFixture({ pauseDownload } = {}) {
         ask.patterns = ['example-tool check']
         ask.metadata.command = 'example-tool check'
       }
+      // OpenCode 1.15 sends a tool reference and split patterns, without command metadata.
+      if (['未匹配命令', '组合请求', '变更参数', '组合危险'].includes(text)) {
+        const { info } = add(s, 'assistant', '')
+        ask.tool = { messageID: info.id, callID: id('call') }
+        const part = {
+          ...ask.tool,
+          sessionID,
+          type: 'tool',
+          tool: 'bash',
+          id: id('prt'),
+          state: { status: 'running', input: { command: ask.metadata.command, workdir: directory } },
+        }
+        ask.metadata = {}
+        s.history.at(-1).parts.push(part)
+        emit(directory, 'message.part.updated', { sessionID, part, time: Date.now() })
+      }
       db.permission.push(ask)
       emit(directory, 'permission.asked', ask)
     } else if (text === '请提问') {
@@ -541,6 +557,7 @@ async function startFixture({ pauseDownload } = {}) {
         if (messageID) {
           const row = s.history.find((r) => r.info.id === messageID)
           if (!row) return send({}, 404)
+          if (!partID && method === 'GET') return send(row)
           if (partID && method === 'PATCH')
             row.parts = row.parts.map((p) => (p.id === partID ? body : p))
           if (partID && method === 'DELETE') row.parts = row.parts.filter((p) => p.id !== partID)

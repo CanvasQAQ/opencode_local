@@ -134,7 +134,7 @@ function developmentCommand([program, ...args]) {
   return Object.hasOwn(tasks, name) && tasks[name].split(' ').includes(args[0])
 }
 function listed(list, command) {
-  return list.some((rule) =>
+  return list.find((rule) =>
     rule.endsWith(' *')
       ? command === rule.slice(0, -2) || command.startsWith(rule.slice(0, -1))
       : command === rule,
@@ -221,9 +221,12 @@ function matchesStep(step, rules, roots) {
   )
     return null
   if (variants.some((v) => listed(rules.reviewCommands || [], v))) return null
-  if (listed(rules.commands, command)) return 'command'
-  if (rules.readOnlyCommands && readOnlyCommand(command)) return 'readOnly'
-  if (rules.development && developmentCommand(words)) return 'development'
+  const custom = listed(rules.commands, command)
+  if (custom) return { kind: 'command', source: custom }
+  if (rules.readOnlyCommands && readOnlyCommand(command))
+    return { kind: 'readOnly', source: '常用查询命令' }
+  if (rules.development && developmentCommand(words))
+    return { kind: 'development', source: '项目开发命令' }
   return null
 }
 
@@ -233,8 +236,8 @@ function shellApproval(raw, patterns, rules, roots) {
   const grouped =
     steps.length > 1 || steps[0].wrapped || raw.trim().includes('\n') || patterns.length > 1
   if (grouped && !rules.compound) return null
-  const kinds = steps.map((step) => matchesStep(step, rules, roots))
-  if (kinds.some((kind) => !kind)) return null
+  const matches = steps.map((step) => matchesStep(step, rules, roots))
+  if (matches.some((match) => !match)) return null
   for (const pattern of patterns) {
     if (pattern === raw) continue
     const parts = commandSteps(pattern)
@@ -247,7 +250,11 @@ function shellApproval(raw, patterns, rules, roots) {
     )
       return null
   }
-  return { kind: grouped ? 'compound' : kinds[0], label: steps.map((s) => s.command).join(' · ') }
+  return {
+    kind: grouped ? 'compound' : matches[0].kind,
+    label: steps.map((s) => s.command).join(' · '),
+    source: [...new Set(matches.map((m) => m.source))].join(' · '),
+  }
 }
 
 // Offer literal, token-bounded prefixes. Avoid suggesting unrestricted
@@ -318,8 +325,53 @@ function matchApproval(item, rules, directory) {
     return null
   return { kind: 'file', label: patterns.join(', ') }
 }
+
+// Plan the smallest change that covers this entire request. The card and
+// automatic replies use the same matcher, including manual-review overrides.
+function planRule(item, rules, directory) {
+  const shell = ['bash', 'shell'].includes(item.permission)
+  const external = item.permission === 'external_directory'
+  if ((!shell && !external) || !Array.isArray(item.patterns) || item.questions) return null
+  const roots = external ? item.patterns.map(directoryRoot) : []
+  if (roots.some((root) => !root)) return null
+  const directories = [...new Set(roots)].filter(
+    (path) => !rules.directories.some((root) => within(root, path)),
+  )
+  const raw = item.metadata?.command
+  const suggestion = commandSuggestions(raw)
+  if ((shell || raw != null) && !suggestion) return null
+  const compound =
+    !rules.compound && !!(suggestion?.compound || (shell && item.patterns.length > 1))
+  const value = {
+    ...rules,
+    enabled: true,
+    compound: rules.compound || compound,
+    directories: [...rules.directories, ...directories],
+  }
+  const groups = new Map()
+  for (const exact of suggestion?.exact || []) {
+    if (shellApproval(exact, [], value, [directory, ...value.directories])) continue
+    const prefix = listed(suggestion.prefixes, exact)
+    const key = prefix || exact
+    if (!groups.has(key)) groups.set(key, { exact: [], prefix })
+    groups.get(key).exact.push(exact)
+  }
+  const choices = [...groups.values()]
+  const adding = choices.length > 0 || directories.length > 0
+  if (rules.enabled && !adding && !compound) return null
+  const defaultPrefixes = choices.map((choice) => choice.prefix).filter(Boolean)
+  function select(prefixes = defaultPrefixes) {
+    const selected = choices.flatMap(({ exact, prefix }) =>
+      prefix && prefixes.includes(prefix) ? [prefix] : exact,
+    )
+    return { ...value, commands: [...new Set([...rules.commands, ...selected])] }
+  }
+  const match = matchApproval(item, select(), directory)
+  return match ? { select, defaultPrefixes, directories, choices, compound, match, adding } : null
+}
 module.exports = {
   commandSuggestions,
+  planRule,
   normalizeRules,
   matchApproval,
   directoryRoot,
