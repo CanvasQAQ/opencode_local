@@ -3,6 +3,7 @@ import { applyDirectoryEvent } from '@/sync/event-reducer'
 import { sortMessagesChronologically } from '@/sync/message-ordering'
 import { projectCommands } from '../desktop/remote-metadata.cjs'
 import { byId, createHistory, pages } from './history.mjs'
+import { isTemporary, retryCleanup } from './consultation-api.mjs'
 
 export const clean = (path) => path?.replace(/\/+$/, '') || '/'
 export const leaf = (path) => path?.split('/').pop() || path
@@ -88,6 +89,7 @@ const initial = () => ({
   sessionTotal: 0,
   session_status: {},
   awaitingStatus: new Map(),
+  temporary: new Set(),
   session_diff: {},
   message: {},
   part: {},
@@ -112,7 +114,15 @@ const grouped = (items) => {
   for (const items of Object.values(map)) items.sort(byId)
   return map
 }
-export function useDirectory(directory, sessionID, online, report, pauseQueues, projectRevision) {
+export function useDirectory(
+  directory,
+  sessionID,
+  online,
+  report,
+  pauseQueues,
+  projectRevision,
+  profileID,
+) {
   const api = useMemo(() => remote(directory), [directory])
   const data = useRef(null)
   if (!data.current) data.current = initial()
@@ -126,6 +136,7 @@ export function useDirectory(directory, sessionID, online, report, pauseQueues, 
   const refresh = useCallback(async () => {
     const k = (seq.current.list = 1 + (seq.current.list || 0))
     const rows = await pages(api, '/session')
+    void retryCleanup(profileID, directory, report)
     if (d.includeArchives) {
       try {
         const inclusive = await pages(api, '/experimental/session', { archive: true })
@@ -137,8 +148,11 @@ export function useDirectory(directory, sessionID, online, report, pauseQueues, 
       }
     }
     if (k !== seq.current.list) return
+    for (const s of rows) if (isTemporary(s)) d.temporary.add(s.id)
     d.session = rows
-      .filter((s) => s.directory && clean(s.directory) === clean(directory))
+      .filter(
+        (s) => !d.temporary.has(s.id) && s.directory && clean(s.directory) === clean(directory),
+      )
       .sort(byId)
     d.sessionTotal = d.session.length
     d.ready = true
@@ -207,6 +221,7 @@ export function useDirectory(directory, sessionID, online, report, pauseQueues, 
     }
     stream.onerror = () => {
       d.live = false
+      d.pauseConsultation?.()
       pauseQueues()
       update()
     }
@@ -217,8 +232,15 @@ export function useDirectory(directory, sessionID, online, report, pauseQueues, 
         if (packet.directory && clean(packet.directory) !== clean(directory)) return
         const event = packet.payload || packet
         const p = event.properties || {}
-        if (event.type === 'server.instance.disposed' || event.type === 'global.disposed')
+        // Creation can arrive before POST returns. Don't let private planning or
+        // answer events reach the transcript, plugins, approvals or reminders.
+        if (event.type.startsWith('session.') && isTemporary(p.info)) d.temporary.add(p.info.id)
+        const sid = p.sessionID || p.info?.sessionID || p.part?.sessionID || p.info?.id
+        if (d.temporary.has(sid)) return
+        if (event.type === 'server.instance.disposed' || event.type === 'global.disposed') {
+          d.pauseConsultation?.()
           reload((n) => n + 1)
+        }
         if (p.info?.directory && clean(p.info.directory) !== clean(directory)) return
         if (event.type === 'session.error') {
           pauseQueues(p.sessionID)

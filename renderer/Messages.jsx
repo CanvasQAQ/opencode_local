@@ -22,6 +22,8 @@ import 'katex/dist/katex.min.css'
 import { post } from './sync'
 import { initialHistorySize } from './history.mjs'
 import { copyFragment } from './message-copy'
+import { ConsultationRecord } from './Consultation'
+import { readRecord } from './consultation-api.mjs'
 export function Icon({ icon: Glyph, title, active, ...rest }) {
   return (
     <Button
@@ -183,10 +185,13 @@ export function Transcript({
           {rows.slice(-limit).map((m) => {
             const parts = d.part[m.id] || [],
               user = m.role === 'user'
-            const text = parts
-              .filter((p) => p.type === 'text' && !p.synthetic)
-              .map((p) => p.text)
-              .join('\n')
+            const record = user && readRecord(parts)
+            const text = record
+              ? record.rounds.map(({ question, answer }) => question + '\n' + answer).join('\n\n')
+              : parts
+                  .filter((p) => p.type === 'text' && !p.synthetic)
+                  .map((p) => p.text)
+                  .join('\n')
             return (
               <article
                 key={m.id}
@@ -225,14 +230,14 @@ export function Transcript({
                         }
                       />
                     )}
-                    {user && (
+                    {user && !record && (
                       <Icon
                         title="编辑并重新发送"
                         icon={Pencil}
                         onClick={() => edit(text, parts)}
                       />
                     )}
-                    {user && (
+                    {user && !record && (
                       <Icon
                         title="重试此消息"
                         icon={RotateCcw}
@@ -249,16 +254,20 @@ export function Transcript({
                     )}
                   </div>
                 </header>
-                {parts.map((p, i) => (
-                  <Part
-                    key={p.id || i}
-                    part={p}
-                    user={user}
-                    navigate={navigate}
-                    turn={m.id}
-                    complete={!!m.time?.completed || d.session_status[id]?.type === 'idle'}
-                  />
-                ))}
+                {record ? (
+                  <ConsultationRecord {...record} />
+                ) : (
+                  parts.map((p, i) => (
+                    <Part
+                      key={p.id || i}
+                      part={p}
+                      user={user}
+                      navigate={navigate}
+                      turn={m.id}
+                      complete={!!m.time?.completed || d.session_status[id]?.type === 'idle'}
+                    />
+                  ))
+                )}
                 {m.error && <p className="error">{m.error.data?.message || m.error.name}</p>}
               </article>
             )

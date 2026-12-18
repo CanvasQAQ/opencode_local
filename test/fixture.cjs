@@ -92,6 +92,7 @@ async function startFixture({ pauseDownload, chunkedDownload, skill, pauseHistor
       title: params.title || '新建会话',
       time: { created: now, updated: now },
       parentID: params.parentID,
+      permission: params.permission,
     }
     const s = { info, history: [] }
     projects.get(directory).sessions.set(info.id, s)
@@ -223,13 +224,20 @@ async function startFixture({ pauseDownload, chunkedDownload, skill, pauseHistor
     s.timer = timer
   }
   function prompt(db, s, body) {
+    const receipt = body.parts?.find((p) => p.metadata?.localConsultation)
     const text = body.command
       ? '/' + body.command + ' ' + body.arguments
       : body.parts
-          ?.filter((p) => p.type === 'text')
+          ?.filter((p) => p.type === 'text' && !(receipt && p.synthetic))
           .map((p) => p.text)
           .join('') || '附件'
     add(s, 'user', text, body.messageID)
+    if (receipt) {
+      const row = s.history.at(-1)
+      const part = { ...receipt, id: id('prt'), messageID: row.info.id, sessionID: s.info.id }
+      row.parts.push(part)
+      emit(s.info.directory, 'message.part.updated', { sessionID: s.info.id, part })
+    }
     state(s, 'busy')
     const { directory, id: sessionID } = s.info
     if (

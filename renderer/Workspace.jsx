@@ -1,7 +1,7 @@
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { SessionList, SessionContext } from './SessionList'
-import { referenceHint } from './sessions.mjs'
+import { promptSettings, referenceHint } from './sessions.mjs'
 import ServerActions from './ServerActions'
 import ServiceMenu, { serviceProgress } from './ServiceMenu'
 import { Notice } from './Feedback'
@@ -47,6 +47,7 @@ import { useProjectPlugins } from './PluginProject'
 import { keyOf } from './permission-lock.cjs'
 import { sessionReminders } from './session-reminders.mjs'
 import { exceedsImageLimit } from './image-limits.mjs'
+import { useConsultation } from './useConsultation'
 
 function canonicalPath(info) {
   const value = info?.directory
@@ -58,6 +59,15 @@ function canonicalPath(info) {
   )
     throw Error('服务端未返回有效的项目路径')
   return clean(value)
+}
+
+function hasUnsentWork(draft) {
+  return (
+    draft.text ||
+    draft.queue.length ||
+    draft.files.length ||
+    (draft.consultation && draft.consultation.phase !== 'done')
+  )
 }
 
 function ProjectPicker({ add, close, initialDirectory }) {
@@ -298,22 +308,26 @@ export default function Workspace({
   }
   useEffect(() => {
     function beforeClose(event) {
-      if (
-        Object.values(drafts.current).some(
-          (item) => item.text || item.queue.length || item.files.length,
-        )
-      )
-        event.preventDefault()
+      if (Object.values(drafts.current).some(hasUnsentWork)) event.preventDefault()
     }
     addEventListener('beforeunload', beforeClose)
     return () => removeEventListener('beforeunload', beforeClose)
   }, [])
-  const disconnect = () => {
+  const disconnect = async () => {
+    const items = Object.values(drafts.current)
     if (
-      Object.values(drafts.current).some((x) => x.text || x.files.length || x.queue.length) &&
-      !confirm('断开连接将丢弃未发送的草稿和队列，继续吗？')
+      items.some(hasUnsentWork) &&
+      !confirm('断开连接将丢弃草稿、队列和未发送的询问结果，继续吗？')
     )
       return
+    // Allow cancellation and verified cleanup to use this connection.
+    const active = items.map((item) => item.consultation).filter((run) => run?.controller)
+    for (const run of active) run.controller.abort()
+    if (active.length)
+      await Promise.race([
+        Promise.allSettled(active.map((run) => run.turn)),
+        new Promise((resolve) => setTimeout(resolve, 2500)),
+      ])
     onDisconnect()
   }
   const side = (list) => (
@@ -507,6 +521,7 @@ function Project({
     report,
     pauseQueues,
     reloadVersion,
+    profileID,
   )
   useEffect(() => {
     if (!online || !d.ready || !d.live) return
@@ -581,6 +596,19 @@ function Project({
   const { sending, stopping } = draft
   const canSubmit = online && d.ready && d.configReady
   const current = d.session.find((s) => s.id === id)
+  const consultation = useConsultation({
+    api,
+    d,
+    draft,
+    id,
+    directory,
+    profileID,
+    online: canSubmit,
+    reloadVersion,
+    submit,
+    report,
+    update,
+  })
   const plugins = useProjectPlugins({
     d,
     reloadConfig,
@@ -736,6 +764,7 @@ function Project({
           auto: false,
         })
       } else if (name === 'abort') {
+        consultation.stop()
         draft.stopping = true
         d.reminders?.stop(id)
         draft.paused = draft.queue.length > 0
@@ -762,18 +791,19 @@ function Project({
       }
     }
   }
-  async function submit({ enqueue, queued, custom } = {}) {
+  async function submit({ enqueue, queued, custom, receipt } = {}) {
     if (!online || draft.sending || draft.stopping || !alive.current) return
     if (!canSubmit) return report('正在恢复会话和服务设置，草稿已保留')
+    if (receipt && (!id || sid.current !== id || !d.live)) return
     const job = queued ||
       custom || {
-        text: draft.text.trim(),
-        files: draft.files,
+        text: receipt ? '' : draft.text.trim(),
+        files: receipt ? [] : draft.files,
         agent: draft.agent,
         model: draft.model,
         variant: draft.variant,
       }
-    if (!job.text && !job.files.length) return
+    if (!receipt && !job.text && !job.files.length) return
     const cmd = job.text.match(/^\/([^\s]+)(?:\s+([\s\S]*))?$/)
     const limit = exceedsImageLimit(d, job, cmd?.[1], () => defaultsFor(d, id, job.agent).model)
     if (limit) {
@@ -790,13 +820,6 @@ function Project({
       update()
       return
     }
-    const model = d.models.find((m) => m.key === job.model)
-    const split = job.model?.indexOf('/')
-    const ref = model
-      ? { modelID: model.id, providerID: model.providerID }
-      : split > 0
-        ? { providerID: job.model.slice(0, split), modelID: job.model.slice(split + 1) }
-        : undefined
     if (queued) draft.queue.shift()
     draft.sending = true
     update()
@@ -807,7 +830,13 @@ function Project({
       if (accepted) return
       accepted = true
       draft.sending = false
-      if (!queued && !custom && draft.text.trim() === job.text && draft.files === job.files) {
+      if (
+        !receipt &&
+        !queued &&
+        !custom &&
+        draft.text.trim() === job.text &&
+        draft.files === job.files
+      ) {
         draft.text = ''
         draft.files = []
       }
@@ -829,12 +858,10 @@ function Project({
         delete drafts[prefix]
         if (!sid.current) go(target)
       }
-      const body = {
-        agent: job.agent || undefined,
-        variant: job.variant || undefined,
-      }
-      if (job.model) body.model = cmd ? job.model : ref
-      if (cmd)
+      const body = promptSettings(d.models, job)
+      if (cmd && job.model) body.model = job.model
+      if (receipt) body.parts = receipt
+      else if (cmd)
         Object.assign(body, {
           command: cmd[1],
           arguments: cmd[2] || '',
@@ -849,7 +876,11 @@ function Project({
       // Hold local queue delivery until the next status event or a fresh status read.
       d.awaitingStatus.set(target, started)
       update()
-      await post(api, '/session/' + target + (cmd ? '/command' : '/prompt_async'), body)
+      await api('/session/' + target + (cmd ? '/command' : '/prompt_async'), {
+        method: 'POST',
+        body,
+        signal: receipt ? AbortSignal.timeout(20000) : undefined,
+      })
       accept()
       if (d.awaitingStatus.get(target) === started) {
         setTimeout(async () => {
@@ -862,6 +893,7 @@ function Project({
           update()
         }, 650)
       }
+      return true
     } catch (e) {
       if (queued && !accepted) draft.queue.unshift(queued)
       draft.paused = draft.queue.length > 0
@@ -1138,6 +1170,7 @@ function Project({
           <Composer
             {...{
               api,
+              consultation,
               d,
               sessionID: id,
               draft,

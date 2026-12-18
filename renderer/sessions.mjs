@@ -1,3 +1,19 @@
+// Shared by normal sends and the isolated planner, including provider/model
+// names that contain more than one slash.
+export function promptSettings(models, { agent, model, variant }) {
+  const selected = models.find((m) => m.key === model)
+  const split = model?.indexOf('/')
+  return {
+    agent: agent || undefined,
+    variant: variant || undefined,
+    model: selected
+      ? { modelID: selected.id, providerID: selected.providerID }
+      : split > 0
+        ? { providerID: model.slice(0, split), modelID: model.slice(split + 1) }
+        : undefined,
+  }
+}
+
 export function matchesSession(session, query) {
   const term = query.trim().toLowerCase()
   return (

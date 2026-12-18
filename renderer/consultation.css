@@ -1,0 +1,164 @@
+.consultTrigger {
+  anchor-name: --consult-trigger;
+  interest-delay: 300ms 80ms;
+}
+.consultTrigger[aria-disabled='true'] {
+  cursor: default;
+  opacity: 0.5;
+}
+.consultTrigger[aria-expanded='true'] {
+  background: var(--select);
+}
+.consultHint,
+.consultPopup {
+  position: fixed;
+  position-anchor: --consult-trigger;
+  inset: auto;
+  bottom: calc(anchor(top) + 8px);
+  margin: 0;
+  box-shadow: var(--shadow);
+}
+.consultHint {
+  left: anchor(left);
+  padding: 5px 9px;
+  font-size: 12px;
+  color: var(--bg);
+  background: var(--text);
+  border: 0;
+  border-radius: 7px;
+}
+.consultPopup {
+  left: clamp(10px, anchor(left), 100vw - 366px);
+  width: min(356px, 100vw - 20px);
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  font-size: 13px;
+  padding: 6px;
+}
+.consultHeading {
+  margin: 0 0 4px 9px;
+  justify-content: space-between;
+}
+.consultSearch {
+  background: var(--hover);
+  color: var(--muted);
+  padding: 0 9px;
+  margin: 0 2px 6px;
+  border-radius: 7px;
+}
+.consultSearch:focus-within {
+  box-shadow: inset 0 0 0 1px var(--interactive-focus-ring);
+}
+.consultSearch input:not([data-slot]) {
+  flex: 1;
+  padding: 6px 0;
+  background: transparent;
+  color: var(--text);
+  border: 0;
+  outline: none;
+}
+.consultChoices {
+  max-height: min(46vh, 310px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 4px;
+}
+.consultChoices [role='status'] {
+  text-align: center;
+  padding: 12px;
+  color: var(--muted);
+}
+.consultChoices button {
+  width: 100%;
+  min-height: 40px;
+  padding: 6px 9px;
+  gap: 9px;
+  text-align: left;
+  outline-offset: -2px;
+}
+.consultChoices button:focus-visible {
+  background: var(--hover);
+}
+.consultChoices svg {
+  color: var(--muted);
+}
+.consultChoices button > span:first-of-type {
+  flex: 1;
+}
+.consultChoices button > span:first-of-type,
+.consultChoices button span small,
+.consultRecord summary span,
+.consultAsking {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.consultChoices button span small {
+  display: block;
+}
+.consultAction {
+  color: var(--primary-text);
+  font-size: 12px;
+}
+.consultStatus {
+  margin: -3px 4px 5px;
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--border);
+}
+.consultProgress {
+  flex-wrap: wrap;
+  min-height: 30px;
+  overflow-wrap: anywhere;
+}
+.consultProgress > span {
+  flex: 1 1 158px;
+}
+.consultProgress > div {
+  margin-left: auto;
+}
+.consultProgress button:not(.icon) {
+  padding: 3px 11px;
+  border: 1px solid var(--border);
+}
+.consultProgress button:first-child:not(:only-child, .icon) {
+  color: var(--primary-text);
+  font-weight: 550;
+}
+.consultRecord {
+  font-size: 13px;
+  color: var(--muted);
+}
+.consultRecord summary {
+  width: fit-content;
+  max-width: 100%;
+  padding: 4px 0;
+  white-space: nowrap;
+}
+.consultRecord summary:hover {
+  color: var(--text);
+}
+.consultRecord[open] summary svg:last-child {
+  transform: rotate(180deg);
+}
+.consultRecord dl {
+  margin: 5px 0 8px 6px;
+  border-left: 2px solid var(--border);
+  padding-left: 12px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.consultStatus dl {
+  max-height: min(23vh, 200px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.consultRecord dl > div + div {
+  margin-top: 10px;
+}
+.consultRecord dd {
+  margin: 2px 0 0;
+  color: var(--text);
+}

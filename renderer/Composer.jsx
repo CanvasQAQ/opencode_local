@@ -13,11 +13,13 @@ import {
   LoaderCircle,
 } from 'lucide-react'
 import ModelPicker from './ModelPicker'
+import { ConsultationPicker, ConsultationStatus } from './Consultation'
 import Select from './Select'
 import { mentionServerQuery, rankFileMentionResults } from '@/components/chat/fileMentionResults'
 import { toServerFileUrl } from '@/components/chat/composer/attachments/filePaths'
 import { buildUserMessageHistorySnapshot } from '@/sync/user-message-history'
 import { matchesSession, mentionAt } from './sessions.mjs'
+import { readRecord } from './consultation-api.mjs'
 import { Icon } from './Messages'
 import { defaultsFor, leaf } from './sync'
 
@@ -64,6 +66,7 @@ export default function Composer({
   handle,
   compact,
   permissionControl,
+  consultation,
 }) {
   const input = useRef(),
     picker = useRef(),
@@ -257,10 +260,14 @@ export default function Composer({
       if (at && !result && online) return
       if (!locked && !e.repeat) submit({ enqueue })
     } else if (e.key === 'ArrowUp' && !text && sessionID) {
-      const rows = buildUserMessageHistorySnapshot(d, sessionID).history
-      if (rows.length) {
+      const { records } = buildUserMessageHistorySnapshot(d, sessionID)
+      const last = records.findLast(
+        ({ parts }) => !readRecord(parts) && parts.some((p) => p.type === 'text' && p.text),
+      )
+      const previous = last?.parts.find((p) => p.type === 'text' && p.text)
+      if (previous) {
         e.preventDefault()
-        set({ text: rows.at(-1).text })
+        set({ text: previous.text })
       }
     }
   }
@@ -275,6 +282,9 @@ export default function Composer({
   }
   return (
     <div className="composer">
+      {consultation?.run && (
+        <ConsultationStatus key={sessionID} consultation={consultation} online={online && d.live} />
+      )}
       {queue.length > 0 && (
         <div className="queued" role="group" aria-label="消息队列">
           {draft.paused && (
@@ -403,72 +413,82 @@ export default function Composer({
             e.target.value = ''
           }}
         />
-        <Icon title="添加附件" icon={Paperclip} onClick={() => picker.current.click()} />
-        <Select
-          label="Agent"
-          value={agent}
-          options={d.agent.map((a) => a.name)}
-          placeholder={!d.configReady ? '加载 Agent…' : agent ? '原 Agent 不可用' : '选择 Agent'}
-          searchable={d.agent.length > 10}
-          onChange={(agent) => set({ agent })}
-        />
-        <ModelPicker
-          key={'picker-' + sessionID}
-          models={d.models}
-          ready={d.configReady}
-          {...{ selected, model, variant }}
-          change={set}
-          focus={() => input.current?.focus()}
-        />
-        <div className="spacer" />
-        {permissionControl}
-        <Usage
-          key={sessionID}
-          {...{ d, sessionID, selected, compact }}
-          disabled={!online || busy || sending || !sessionID}
-        />
-        {(busy || queue.length > 0) && hasContent && !stopping && (
-          <Icon
-            icon={Clock3}
-            title="加入队列 · Alt+Enter"
-            aria-label="加入队列"
-            aria-keyshortcuts="Alt+Enter"
-            disabled={locked}
-            onClick={() => {
-              submit({ enqueue: true })
-              input.current.focus()
-            }}
+        <div className="row toolbarChoices">
+          <Icon title="添加附件" icon={Paperclip} onClick={() => picker.current.click()} />
+          {consultation && (
+            <ConsultationPicker
+              key={sessionID + ':' + consultation.enabled}
+              {...{ d, sessionID, consultation }}
+              focus={() => input.current?.focus()}
+            />
+          )}
+          <Select
+            label="Agent"
+            value={agent}
+            options={d.agent.map((a) => a.name)}
+            placeholder={!d.configReady ? '加载 Agent…' : agent ? '原 Agent 不可用' : '选择 Agent'}
+            searchable={d.agent.length > 10}
+            onChange={(agent) => set({ agent })}
           />
-        )}
-        {(!busy || (hasContent && !stopping)) && (
-          <Button
-            size="icon"
-            className="send"
-            disabled={locked || !hasContent}
-            title={sendLabel + ' · Enter'}
-            aria-label={sendLabel}
-            aria-keyshortcuts="Enter"
-            onClick={() => {
-              submit()
-              input.current.focus()
-            }}
-          >
-            {sending ? <LoaderCircle size={17} className="spin" /> : <ArrowUp size={18} />}
-          </Button>
-        )}
-        {busy && (
-          <Button
-            size="icon"
-            variant="neutral"
-            className="send stop"
-            title="停止生成"
-            aria-label="停止生成"
-            disabled={!online || stopping || starting}
-            onClick={stop}
-          >
-            {stopping ? <LoaderCircle className="spin" /> : <Square fill="currentColor" />}
-          </Button>
-        )}
+          <ModelPicker
+            key={'picker-' + sessionID}
+            models={d.models}
+            ready={d.configReady}
+            {...{ selected, model, variant }}
+            change={set}
+            focus={() => input.current?.focus()}
+          />
+        </div>
+        <div className="row toolbarActions">
+          {permissionControl}
+          <Usage
+            key={sessionID}
+            {...{ d, sessionID, selected, compact }}
+            disabled={!online || busy || sending || !sessionID}
+          />
+          {(busy || queue.length > 0) && hasContent && !stopping && (
+            <Icon
+              icon={Clock3}
+              title="加入队列 · Alt+Enter"
+              aria-label="加入队列"
+              aria-keyshortcuts="Alt+Enter"
+              disabled={locked}
+              onClick={() => {
+                submit({ enqueue: true })
+                input.current.focus()
+              }}
+            />
+          )}
+          {(!busy || (hasContent && !stopping)) && (
+            <Button
+              size="icon"
+              className="send"
+              disabled={locked || !hasContent}
+              title={sendLabel + ' · Enter'}
+              aria-label={sendLabel}
+              aria-keyshortcuts="Enter"
+              onClick={() => {
+                submit()
+                input.current.focus()
+              }}
+            >
+              {sending ? <LoaderCircle size={17} className="spin" /> : <ArrowUp size={18} />}
+            </Button>
+          )}
+          {busy && (
+            <Button
+              size="icon"
+              variant="neutral"
+              className="send stop"
+              title="停止生成"
+              aria-label="停止生成"
+              disabled={!online || stopping || starting}
+              onClick={stop}
+            >
+              {stopping ? <LoaderCircle className="spin" /> : <Square fill="currentColor" />}
+            </Button>
+          )}
+        </div>
       </div>
     </div>
   )

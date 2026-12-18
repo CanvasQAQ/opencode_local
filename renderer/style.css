@@ -601,8 +601,22 @@ footer.page {
   font-size: 14px;
   line-height: 1.55;
 }
-.toolbar {
+.toolbar,
+.toolbarChoices,
+.toolbarActions {
   gap: 3px;
+}
+.toolbar,
+.toolbarActions {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+.toolbarChoices {
+  flex: 1 1 248px;
+}
+.toolbarActions {
+  margin-left: auto;
+  justify-content: flex-end;
 }
 .toolbar .ui-select {
   border: 0;
@@ -615,19 +629,6 @@ footer.page {
 }
 .toolbar .ui-select:is(:hover, [aria-expanded='true']) {
   background: var(--hover);
-}
-@container (max-width: 368px) {
-  .toolbar {
-    flex-wrap: wrap;
-    row-gap: 2px;
-  }
-  .toolbar .spacer {
-    flex: 0 0 100%;
-    height: 0;
-  }
-  .toolbar .spacer + * {
-    margin-left: auto;
-  }
 }
 button.send {
   flex-shrink: 0;

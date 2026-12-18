@@ -98,6 +98,11 @@ async function run() {
         document.querySelector('button[aria-label="模型与思考强度"]')?.value === 'demo/code',
     )
     const picker = button('模型与思考强度')
+    if (process.argv[2] === 'consultation') {
+      await require('./consultation-ui.cjs')({ app, page, button, input, send, visible, output })
+      assert.deepEqual(errors, [])
+      return
+    }
     const trigger = button('上下文与费用')
     const details = page.getByLabel('用量详情')
     const hint = page.getByRole('tooltip', { name: '上下文已用 37%' })
@@ -810,6 +815,7 @@ async function run() {
     await require('./chat-files-ui.cjs')({ page, app, data, input, button, output, send })
     assert.equal(hits, 0)
     await require('./session-ui.cjs')({ page, input, button, output })
+    await require('./consultation-ui.cjs')({ app, page, button, input, send, visible, output })
     await button('终端').click()
     const connection = page.waitForEvent('websocket')
     await button('新建终端').click()

@@ -349,8 +349,8 @@ async function start() {
   wc.on('will-prevent-unload', (event) => {
     const choice = dialog.showMessageBoxSync(win, {
       type: 'warning',
-      message: '有尚未发送的草稿或队列',
-      detail: '退出后这些内容会被清除。',
+      message: '还有未发送的内容',
+      detail: '退出后会清除草稿、队列和未发送的询问结果。',
       buttons: ['继续编辑', '放弃并退出'],
       cancelId: 0,
       defaultId: 0,
