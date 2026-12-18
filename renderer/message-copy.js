@@ -48,21 +48,24 @@ async function copyTable(table) {
   }
 }
 
-const feedback = new WeakMap()
-export async function copyFragment(button) {
+function copyFragment(button) {
   const target = button.parentElement.matches('code')
     ? button.parentElement
     : button.previousElementSibling
+  if (target.matches('table')) return copyTable(target)
+  // Marked terminates fenced code with a newline. Do not paste an
+  // extra Enter into a terminal. Leave tool output and indentation alone.
+  const value = target.matches('pre:has(> code)')
+    ? target.textContent.replace(/\n$/, '')
+    : target.textContent
+  return navigator.clipboard.writeText(value)
+}
+
+const feedback = new WeakMap()
+export async function copyContent(button, markdown) {
   try {
-    if (target.matches('table')) await copyTable(target)
-    else {
-      // Marked terminates fenced code with a newline. Do not paste an
-      // extra Enter into a terminal. Leave tool output and indentation alone.
-      const value = target.matches('pre:has(> code)')
-        ? target.textContent.replace(/\n$/, '')
-        : target.textContent
-      await navigator.clipboard.writeText(value)
-    }
+    if (markdown === undefined) await copyFragment(button)
+    else await navigator.clipboard.writeText(markdown)
     button.dataset.result = 'success'
     button.title = '已复制'
   } catch {

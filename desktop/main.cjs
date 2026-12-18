@@ -8,6 +8,7 @@ const {
   dialog,
   shell,
   Notification,
+  nativeTheme,
 } = require('electron')
 const { randomUUID } = require('node:crypto')
 const { stat } = require('node:fs/promises')
@@ -87,8 +88,8 @@ async function disconnect() {
   await ssh.disconnect()
 }
 function retry() {
+  if (!desired || ['stopping', 'stopped', 'restarting', 'starting'].includes(state.phase)) return
   closeGateway()
-  if (!desired) return
   clearTimeout(timer)
   if (++attempts > 4) {
     notify('offline', { error: '连接中断，请检查网络后重试' })
@@ -99,13 +100,16 @@ function retry() {
 }
 ssh.on('offline', retry)
 function connected(target, remember) {
-  const { profile } = desired
-  if (remember) store.remember(profile)
+  const { profile, connection } = desired
+  connection.port = profile.port = target.port
+  delete connection.resume
+  if (remember) desired.profile = store.remember(profile)
+  else store.service(profile, false)
   gateway = createGateway(target)
   attempts = 0
   notify('online', {
     version: target.version,
-    profile: store.read().profiles.find((p) => p.id === profile.id),
+    profile: store.read().profiles.find((p) => p.id === desired.profile.id),
   })
 }
 async function open(mode = 'initial') {
@@ -113,7 +117,9 @@ async function open(mode = 'initial') {
   const { connection } = desired
   if (mode !== 'automatic') notify('connecting')
   try {
-    const target = await ssh.connect(connection)
+    const target = await ssh.connect(
+      mode === 'initial' ? connection : { ...connection, resume: true },
+    )
     if (epoch !== current) return
     connected(target, mode === 'initial')
   } catch (error) {
@@ -137,7 +143,14 @@ async function controlService({ action, id, profile: form, directory }) {
   const request =
     active || store.prepare(action === 'stop' ? { ...form, startService: false } : form)
   const { connection, profile } = request
-  const host = (profile.user ? profile.user + '@' : '') + profile.host + ' · 端口 ' + profile.port
+  const confirmedPort = connection.port
+  if (action !== 'start' && !confirmedPort) throw Error('请先连接服务，或在高级设置中指定服务端口')
+  const host =
+    (profile.user ? profile.user + '@' : '') +
+    profile.host +
+    (profile.sshPort ? ' · SSH ' + profile.sshPort : '') +
+    ' · 服务端口 ' +
+    confirmedPort
   if (action === 'reload') {
     const current = gateway
     const check = () => {
@@ -172,7 +185,8 @@ async function controlService({ action, id, profile: form, directory }) {
     return { reloaded: true }
   }
   if (action === 'start' && state.phase === 'online') return
-  if (action !== 'stop' && !connection.prefix) throw Error('请在连接设置中填写启动前缀')
+  if (action !== 'stop' && connection.prefixUnavailable)
+    throw Error('无法读取以前的启动前缀，请重新填写')
   if (action !== 'start') {
     const verb = action === 'restart' ? '重启' : '停止'
     const { response } = await dialog.showMessageBox(win, {
@@ -185,6 +199,10 @@ async function controlService({ action, id, profile: form, directory }) {
       cancelId: 0,
     })
     if (response !== 1 || closing || active !== desired) return
+    if (connection.port !== confirmedPort) throw Error('服务端口已变化，请重新确认')
+    // Persist the confirmed intent before the SSH command so app exit or
+    // disconnection during stop cannot trigger a launch on next startup.
+    if (action === 'stop') store.service(profile, true)
   }
   // Invalidate pending retries before touching the old tunnel. Retain the
   // workspace while offline and never persist the one-off start override.
@@ -201,12 +219,13 @@ async function controlService({ action, id, profile: form, directory }) {
       if (current !== epoch) return
       stopped = true
       if (action === 'stop') {
+        connection.resume = true
         if (!active) desired = null
         notify(active ? 'stopped' : 'idle')
         return { stopped: true }
       }
     }
-    const target = await ssh.connect({ ...connection, startService: true })
+    const target = await ssh.connect({ ...connection, startService: true, resume: !!confirmedPort })
     if (current === epoch) connected(target, !active)
   } catch (error) {
     if (current !== epoch) return
@@ -214,7 +233,7 @@ async function controlService({ action, id, profile: form, directory }) {
     // Only try to reattach. Never relaunch behind a user's stop request.
     const target =
       wasOnline && !stopped
-        ? await ssh.connect({ ...connection, startService: false }).catch(() => null)
+        ? await ssh.connect({ ...connection, startService: false, resume: true }).catch(() => null)
         : null
     if (current !== epoch) return
     if (target) connected(target, false)
@@ -254,6 +273,8 @@ async function start() {
   )
   client.setPermissionCheckHandler((_, permission) => permission === 'clipboard-sanitized-write')
   client.on('will-download', (e) => e.preventDefault())
+  const { theme } = store.read()
+  const dark = theme === 'dark' || (theme === 'system' && nativeTheme.shouldUseDarkColors)
   win = new BrowserWindow({
     icon,
     width: 1260,
@@ -261,7 +282,7 @@ async function start() {
     minWidth: 880,
     minHeight: 600,
     show: false,
-    backgroundColor: '#f8f8f7',
+    backgroundColor: dark ? '#1d1d1f' : '#ffffff',
     webPreferences: {
       session: client,
       preload: path.join(__dirname, 'preload.cjs'),

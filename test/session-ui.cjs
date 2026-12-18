@@ -84,4 +84,95 @@ module.exports = async function checkSessionUI({ page, input, button, output }) 
   page.off('request', observe)
   assert.deepEqual(fetched, [])
   console.log('✓ Nested sessions, context copy, caret mentions and ID-only cross-session lookup')
+
+  const target = page.locator('.sessionLink[title$="' + child.id + '"]')
+  const menu = page.getByRole('dialog', { name: '会话快捷操作' })
+  const rightClick = () => target.click({ button: 'right' })
+  const response = (method, path = '') =>
+    page.waitForResponse(
+      (r) =>
+        r.request().method() === method &&
+        new URL(r.url()).pathname === '/api/session/' + child.id + path,
+    )
+  const answer = (yes) =>
+    page.evaluate((yes) => {
+      const original = window.confirm
+      window.confirm = (message) => {
+        window.lastConfirmation = message
+        window.confirm = original
+        return yes
+      }
+    }, yes)
+  await input.fill('保留当前草稿')
+  await target.click()
+  await button('模型与思考强度').click()
+  await button('Fast').click()
+  await input.fill('长任务')
+  await input.press('Enter')
+  await button('停止生成').waitFor()
+  await button('分支会话').click()
+  await rightClick()
+  for (const name of ['分叉会话', '压缩上下文', '归档会话', '删除会话'])
+    assert.equal(await button(name).isDisabled(), true)
+  assert.equal(await button('重命名').isEnabled(), true)
+  await page.keyboard.press('Escape')
+  await target.click()
+  await button('停止生成').click()
+  await button('发送').waitFor()
+  await input.fill('保留子会话草稿')
+  await button('更名测试').click({ button: 'right' })
+  await button('删除会话').click()
+  await page.getByRole('alert').filter({ hasText: '未发送的内容' }).waitFor()
+  assert.equal(await input.inputValue(), '保留子会话草稿')
+  await button('关闭提示').click()
+  await button('分支会话').click()
+  await target.press('Shift+F10')
+  await button('重命名').click()
+  const name = page.getByLabel('会话名称', { exact: true })
+  assert.equal(await name.inputValue(), child.title)
+  await name.fill('重连策略')
+  const rename = response('PATCH')
+  await name.press('Enter')
+  assert.deepEqual((await rename).request().postDataJSON(), { title: '重连策略' })
+  await button('重连策略').waitFor()
+  await rightClick()
+  await answer(true)
+  const summary = response('POST', '/summarize')
+  await button('压缩上下文').click()
+  assert.deepEqual((await summary).request().postDataJSON(), {
+    modelID: 'fast',
+    providerID: 'local',
+    auto: false,
+  })
+  assert.ok(await page.evaluate((id) => window.lastConfirmation.includes(id), child.id))
+  await rightClick()
+  await button('归档会话').click()
+  await target.waitFor({ state: 'detached' })
+  await button('已归档').click()
+  await rightClick()
+  await button('恢复会话').click()
+  await target.waitFor({ state: 'detached' })
+  await button('已归档').click()
+  await rightClick()
+  const fork = response('POST', '/fork')
+  await button('分叉会话').click()
+  const created = await (await fork).json()
+  const copy = page.locator('.sessionLink[title$="' + created.id + '"]')
+  await copy.waitFor()
+  for (const yes of [false, true]) {
+    await answer(yes)
+    await copy.click({ button: 'right' })
+    await button('删除会话').click()
+    await menu.waitFor({ state: 'hidden' })
+    assert.ok(await page.evaluate((id) => window.lastConfirmation.includes(id), created.id))
+    await copy.waitFor({ state: yes ? 'detached' : 'visible' })
+  }
+  assert.equal(await button('分支会话').getAttribute('aria-current'), 'page')
+  assert.equal(await input.inputValue(), '保留当前草稿')
+  await input.fill('')
+  await target.click()
+  assert.equal(await input.inputValue(), '保留子会话草稿')
+  await input.fill('')
+  await button('分支会话').click()
+  console.log('✓ Right-click commands targeted the inactive child and preserved both drafts')
 }

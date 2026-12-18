@@ -55,6 +55,21 @@ export function chatMarkup(text, directory, user) {
     root
       .querySelectorAll('img,video,iframe,audio,source,object,embed,link,form,style')
       .forEach((el) => el.remove())
+    // Some providers decorate a Markdown disclosure with a literal triangle.
+    // Strip only the marker on thinking labels. Keep inline formatting and code.
+    root.querySelectorAll('details[data-md-details] > summary').forEach((summary) => {
+      const label = summary.textContent.trimStart()
+      const marker = /^[▶▷▸▼▽▾]\uFE0F?\s*(?=思考|推理|think(?:ing)?\b|reasoning\b)/i.exec(label)
+      if (!marker) return
+      const walker = document.createTreeWalker(summary, NodeFilter.SHOW_TEXT)
+      while (walker.nextNode()) {
+        const node = walker.currentNode
+        if (!node.data.trim()) continue
+        if (!node.parentElement.closest('code'))
+          node.data = node.data.trimStart().slice(marker[0].length)
+        break
+      }
+    })
     labelImages(root, text, directory, link)
     root.querySelectorAll('[href],[src],[srcset]').forEach((el) => {
       if (el.tagName === 'A') {

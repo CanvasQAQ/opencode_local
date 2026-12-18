@@ -1,6 +1,16 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { mentionAt, referenceHint, sessionTree } = require('../renderer/sessions.mjs')
+const { mentionAt, referenceHint, sessionFamily, sessionTree } = require('../renderer/sessions.mjs')
+
+test('deletion checks all known descendants regardless of list order, filters or cycles', () => {
+  const sessions = [
+    { id: 'nested', parentID: 'child' },
+    { id: 'unrelated' },
+    { id: 'parent', parentID: 'nested' },
+    { id: 'child', parentID: 'parent', time: { archived: 1 } },
+  ]
+  assert.deepEqual(sessionFamily(sessions, 'parent'), new Set(['parent', 'child', 'nested']))
+})
 
 test('mentions work at a Chinese caret, with full-width @, and ignore mail', () => {
   assert.deepEqual(mentionAt('参考@方案，继续', 5), { start: 2, end: 5, query: '方案' })

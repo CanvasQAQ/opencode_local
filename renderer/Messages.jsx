@@ -1,15 +1,16 @@
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import lockManager from './permission-lock.cjs'
-import { memo, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
+  Brain,
+  CircleAlert,
   Ellipsis,
   GitFork,
-  Clipboard,
+  MessageCircleQuestion,
   RotateCcw,
   Undo2,
   Pencil,
-  Check,
   ChevronRight,
   ShieldCheck,
   Terminal,
@@ -21,7 +22,8 @@ import { getVisiblePermissionPatterns } from '@/components/chat/permissionCardPa
 import 'katex/dist/katex.min.css'
 import { post } from './sync'
 import { initialHistorySize } from './history.mjs'
-import { copyFragment } from './message-copy'
+import { copyContent } from './message-copy'
+import { messageParts } from './message-parts.mjs'
 import { ConsultationRecord } from './Consultation'
 import { readRecord } from './consultation-api.mjs'
 export function Icon({ icon: Glyph, title, active, ...rest }) {
@@ -42,13 +44,11 @@ export function Icon({ icon: Glyph, title, active, ...rest }) {
 function DeferredDetails({ className, summary, children }) {
   const [opened, setOpened] = useState(false)
   return (
-    <details
-      className={className}
-      onToggle={(event) => {
-        if (event.currentTarget.open) setOpened(true)
-      }}
-    >
-      <summary>{summary}</summary>
+    <details className={className}>
+      <summary onClick={() => setOpened(true)}>
+        {summary}
+        <ChevronRight size={14} className="disclosureArrow" aria-hidden="true" />
+      </summary>
       {opened && children}
     </details>
   )
@@ -63,33 +63,60 @@ const ToolBlock = memo(function ToolBlock({ label, value, json }) {
     </div>
   )
 })
-const toolStatus = { completed: '完成', running: '运行中', error: '失败', pending: '等待' }
-function Part({ part, user, navigate, turn, complete }) {
-  if (part.type === 'text' && !part.ignored && !part.synthetic)
-    return <ChatText text={part.text || ''} user={user} turn={turn} preview={!user && complete} />
-  if (part.type === 'reasoning' && part.text)
+const toolStatus = { completed: '已完成', running: '运行中', error: '失败', pending: '等待中' }
+function Part({ part, user, navigate, turn, complete, last }) {
+  if (part.type === 'text' && part.text)
+    return <ChatText text={part.text} user={user} turn={turn} preview={!user && complete} />
+  if (part.type === 'reasoning' && !user) {
+    const live = last && !complete && !part.closed && !part.time?.end
+    const seconds = Math.round((part.time?.end - part.time?.start) / 1000)
+    const label = live ? '思考中' : seconds > 0 ? '已思考 ' + seconds + ' 秒' : '已思考'
+    const icon = live ? <LoaderCircle className="spin" size={14} /> : <Brain size={15} />
+    const summary = (
+      <>
+        {icon}
+        {label}
+      </>
+    )
+    if (!part.text?.trim()) return live && <div className="row dim">{summary}</div>
     return (
-      <DeferredDetails summary="思考过程">
+      <DeferredDetails className="reasoning" summary={summary}>
         <ChatText text={part.text} turn={turn} />
       </DeferredDetails>
     )
+  }
   if (part.type === 'file') return <ChatAttachment part={part} turn={turn} />
   if (part.type === 'agent') return <span className="fileLabel">@{part.name}</span>
+  if (part.type === 'subtask')
+    return <span className="fileLabel">{part.description || part.agent}</span>
   if (part.type === 'compaction') return <small>已压缩上下文</small>
+  if (part.type === 'retry')
+    return (
+      <small className="row">
+        <RotateCcw size={14} /> 第 {part.attempt} 次重试 {part.error?.data?.message}
+      </small>
+    )
   if (part.type === 'tool') {
     const s = part.state || {},
       sub = s.metadata?.sessionId || s.metadata?.sessionID
+    const title = [part.tool, s.title || s.input?.command || s.input?.filePath]
+      .filter(Boolean)
+      .join('  ')
     return (
       <>
         <DeferredDetails
           className="tool"
           summary={
             <>
-              <Terminal size={14} />
-              <span>
-                {part.tool}　{s.title || s.input?.command || s.input?.filePath || ''}
-              </span>
-              <small>{toolStatus[s.status] || s.status}</small>
+              {s.status === 'running' ? (
+                <LoaderCircle size={14} className="spin" />
+              ) : (
+                <Terminal size={15} />
+              )}
+              <span title={title}>{title}</span>
+              <small className={s.status === 'error' ? 'error' : undefined}>
+                {toolStatus[s.status] || s.status}
+              </small>
             </>
           }
         >
@@ -117,32 +144,111 @@ function Part({ part, user, navigate, turn, complete }) {
   }
   return null
 }
-export function Transcript({
-  d,
-  session,
+function Message({
+  m,
+  parts,
+  complete,
   action,
   edit,
   navigate,
   manage,
-  openFile,
-  directory,
-  online,
-  onMention,
   messageButton,
   messageContext,
 }) {
+  const user = m.role === 'user'
+  const record = user && readRecord(parts)
+  const visible = useMemo(() => messageParts(parts, user, complete), [parts, user, complete])
+  const text = record
+    ? record.rounds.map(({ question, answer }) => question + '\n' + answer).join('\n\n')
+    : visible
+        .filter((p) => p.type === 'text')
+        .map((p) => p.text)
+        .join('\n')
+  const author = user ? '你' : m.agent || 'OpenCode'
+  const copy = text && (
+    <button
+      type="button"
+      className="icon copy-message"
+      title="复制消息"
+      aria-label="复制消息"
+      onClick={(e) => copyContent(e.currentTarget, text)}
+    />
+  )
+  return (
+    <article
+      aria-label={author}
+      onContextMenu={(e) => messageContext?.(e, m)}
+      className={user ? 'user' : 'assistant'}
+    >
+      {record ? (
+        <ConsultationRecord {...record} />
+      ) : (
+        visible.map((p, i) => (
+          <Part
+            key={p.id || i}
+            part={p}
+            user={user}
+            navigate={navigate}
+            turn={m.id}
+            complete={complete}
+            last={i === visible.length - 1}
+          />
+        ))
+      )}
+      {m.error && (
+        <p className="row error">
+          <CircleAlert size={15} />
+          {m.error.data?.message || m.error.name}
+        </p>
+      )}
+      <footer className="row messageActions">
+        {!user && copy}
+        {user && !record && (
+          <>
+            <Icon title="编辑并重新发送" icon={Pencil} onClick={() => edit(text, parts)} />
+            <Icon title="重试此消息" icon={RotateCcw} onClick={() => edit(text, parts, true)} />
+          </>
+        )}
+        <Icon title="从此处分叉" icon={GitFork} onClick={() => action('fork', m.id)} />
+        {user && <Icon title="撤销至此消息" icon={Undo2} onClick={() => action('revert', m.id)} />}
+        {messageButton?.(m)}
+        <Icon
+          title="管理消息"
+          icon={Ellipsis}
+          onClick={() => manage({ action: '修改消息片段', messageID: m.id, parts })}
+        />
+        {user && copy}
+        <span>
+          {!user && author}
+          {m.time?.created && (
+            <time>
+              {new Date(m.time.created).toLocaleTimeString([], {
+                hour: '2-digit',
+                minute: '2-digit',
+              })}
+            </time>
+          )}
+        </span>
+      </footer>
+    </article>
+  )
+}
+
+const nearBottom = (el) => el.scrollHeight - el.scrollTop - el.clientHeight < 90
+
+export function Transcript({ d, session, openFile, directory, online, onMention, ...actions }) {
   const id = session?.id
   const rows = messagesBefore(d.message[id] || [], session?.revert?.messageID)
   const ref = useRef(),
     sticky = useRef(true)
   const [limit, setLimit] = useState(initialHistorySize)
-  const [copied, setCopied] = useState('')
   useLayoutEffect(() => {
     const el = ref.current
     const observer = new ResizeObserver(() => {
       if (sticky.current) el.scrollTop = el.scrollHeight
     })
     observer.observe(el.querySelector('.page'))
+    observer.observe(el)
     return () => observer.disconnect()
   }, [id])
   useLayoutEffect(() => {
@@ -154,12 +260,20 @@ export function Transcript({
       className="transcript"
       onClick={(e) => {
         const copy = e.target.closest('button.copy-fragment')
-        if (copy) return copyFragment(copy)
+        if (copy) return copyContent(copy)
+        // Expanding a long tool or thought at the bottom should keep the
+        // disclosure in place instead of jumping to the end of its contents.
+        if (e.target.closest('summary')) {
+          const el = e.currentTarget
+          sticky.current = false
+          requestAnimationFrame(() => {
+            sticky.current = nearBottom(el)
+          })
+        }
       }}
       ref={ref}
       onScroll={(e) => {
-        const el = e.currentTarget
-        sticky.current = el.scrollHeight - el.scrollTop - el.clientHeight < 90
+        sticky.current = nearBottom(e.currentTarget)
       }}
     >
       <ChatFiles key={id} {...{ directory, online, openFile, onMention }}>
@@ -182,96 +296,15 @@ export function Transcript({
           {!rows.length && (
             <div className="empty">{id && !d.loaded[id] ? '正在读取会话…' : '新会话'}</div>
           )}
-          {rows.slice(-limit).map((m) => {
-            const parts = d.part[m.id] || [],
-              user = m.role === 'user'
-            const record = user && readRecord(parts)
-            const text = record
-              ? record.rounds.map(({ question, answer }) => question + '\n' + answer).join('\n\n')
-              : parts
-                  .filter((p) => p.type === 'text' && !p.synthetic)
-                  .map((p) => p.text)
-                  .join('\n')
-            return (
-              <article
-                key={m.id}
-                onContextMenu={(e) => messageContext?.(e, m)}
-                className={user ? 'user' : 'assistant'}
-              >
-                <header>
-                  {user ? '你' : m.agent || 'OpenCode'}
-                  <time>
-                    {m.time?.created
-                      ? new Date(m.time.created).toLocaleTimeString([], {
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })
-                      : ''}
-                  </time>
-                  <div className="row messageActions">
-                    {messageButton?.(m)}
-                    <Icon
-                      title="管理消息"
-                      icon={Ellipsis}
-                      onClick={() => manage({ action: '修改消息片段', messageID: m.id, parts })}
-                    />
-                    {text && (
-                      <Icon
-                        title="复制消息"
-                        icon={copied === m.id ? Check : Clipboard}
-                        onClick={() =>
-                          navigator.clipboard
-                            .writeText(text)
-                            .then(() => {
-                              setCopied(m.id)
-                              setTimeout(() => setCopied(''), 1200)
-                            })
-                            .catch(() => {})
-                        }
-                      />
-                    )}
-                    {user && !record && (
-                      <Icon
-                        title="编辑并重新发送"
-                        icon={Pencil}
-                        onClick={() => edit(text, parts)}
-                      />
-                    )}
-                    {user && !record && (
-                      <Icon
-                        title="重试此消息"
-                        icon={RotateCcw}
-                        onClick={() => edit(text, parts, true)}
-                      />
-                    )}
-                    <Icon title="从此处分叉" icon={GitFork} onClick={() => action('fork', m.id)} />
-                    {user && (
-                      <Icon
-                        title="撤销至此消息"
-                        icon={Undo2}
-                        onClick={() => action('revert', m.id)}
-                      />
-                    )}
-                  </div>
-                </header>
-                {record ? (
-                  <ConsultationRecord {...record} />
-                ) : (
-                  parts.map((p, i) => (
-                    <Part
-                      key={p.id || i}
-                      part={p}
-                      user={user}
-                      navigate={navigate}
-                      turn={m.id}
-                      complete={!!m.time?.completed || d.session_status[id]?.type === 'idle'}
-                    />
-                  ))
-                )}
-                {m.error && <p className="error">{m.error.data?.message || m.error.name}</p>}
-              </article>
-            )
-          })}
+          {rows.slice(-limit).map((m) => (
+            <Message
+              key={m.id}
+              m={m}
+              parts={d.part[m.id] || []}
+              complete={!!m.time?.completed || !!m.error || d.session_status[id]?.type === 'idle'}
+              {...actions}
+            />
+          ))}
         </div>
       </ChatFiles>
     </div>
@@ -311,7 +344,7 @@ export function Approval({ item, api, report, reconcile, renderAction, directory
   return (
     <div className="approval">
       <strong>
-        <ShieldCheck size={16} />
+        {ask ? <MessageCircleQuestion size={16} /> : <ShieldCheck size={16} />}
         {ask ? '需要你的回答' : '请求权限 · ' + item.permission}
       </strong>
       <div
@@ -330,6 +363,7 @@ export function Approval({ item, api, report, reconcile, renderAction, directory
                 <label className="choice" key={o.label}>
                   <input
                     type={q.multiple ? 'checkbox' : 'radio'}
+                    name={q.multiple ? undefined : item.id + '-' + i}
                     checked={answers[i]?.includes(o.label) || false}
                     onChange={(e) => {
                       setOther({ ...other, [i]: '' })
@@ -344,7 +378,7 @@ export function Approval({ item, api, report, reconcile, renderAction, directory
                     }}
                   />
                   {o.label}
-                  <small>{o.description}</small>
+                  {o.description && o.description !== o.label && <small>{o.description}</small>}
                 </label>
               ))}
               {q.custom !== false && (

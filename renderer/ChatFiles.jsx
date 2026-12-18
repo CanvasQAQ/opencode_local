@@ -1,4 +1,13 @@
-import { createContext, memo, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  createContext,
+  memo,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { AtSign, Clipboard, Copy, Download, Image as Picture, RefreshCw } from 'lucide-react'
 import ContextMenu from './ContextMenu'
 import { Notice, useFeedback } from './Feedback'
@@ -88,6 +97,27 @@ function Thumbnail({ file, turn }) {
   )
 }
 
+function Markup({ html, ...props }) {
+  const ref = useRef()
+  useLayoutEffect(() => {
+    // A streamed Markdown block can replace a native disclosure on every
+    // delta. Preserve its user's choice and keyboard focus across updates.
+    const root = ref.current
+    const summaries = () => root.querySelectorAll('details[data-md-details] > summary')
+    const previous = summaries()
+    const focused = document.activeElement
+    root.innerHTML = html // Only the sanitized output of chatMarkup.
+    if (previous.length)
+      summaries().forEach((summary, i) => {
+        const old = previous[i]
+        if (!old || old.textContent !== summary.textContent) return
+        summary.parentElement.open = old.parentElement.open
+        if (old === focused) summary.focus({ preventScroll: true })
+      })
+  }, [html])
+  return <div ref={ref} {...props} />
+}
+
 export const ChatText = memo(function ChatText({ text, user, turn, preview }) {
   const { directory, open, showMenu } = useContext(Files)
   const { blocks, files } = useMemo(
@@ -97,9 +127,9 @@ export const ChatText = memo(function ChatText({ text, user, turn, preview }) {
   const pick = (e) => files[e.target.closest('button[data-chat-ref]')?.dataset.chatRef]
   return blocks.map(({ html, images }, i) => (
     <div key={i} className="chat-text">
-      <div
+      <Markup
         className={user ? 'userText' : 'markdown'}
-        dangerouslySetInnerHTML={{ __html: html }}
+        html={html}
         {...interactions(
           (e) => {
             const file = pick(e)

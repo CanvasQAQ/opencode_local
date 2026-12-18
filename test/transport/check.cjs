@@ -44,6 +44,8 @@ async function test() {
   const fixture = await startFixture()
   const remote = Number(new URL(fixture.origin).port)
   const allowedPorts = new Set([remote])
+  const autoPort = path.join(dir, 'auto.port')
+  let syntheticLinux = false
   const connections = new Set()
   const shells = new Set()
   const servicePids = new Set()
@@ -71,6 +73,8 @@ async function test() {
       else auth.reject()
     })
     conn.on('tcpip', (accept, reject, info) => {
+      if (syntheticLinux && fs.existsSync(autoPort))
+        allowedPorts.add(Number(fs.readFileSync(autoPort, 'utf8')))
       if (info.destIP !== '127.0.0.1' || !allowedPorts.has(info.destPort)) return reject()
       const sock = net.connect(info.destPort, '127.0.0.1')
       sockets.add(sock)
@@ -94,7 +98,10 @@ async function test() {
         const stream = acceptExec()
         const child = spawn(plugin ? 'python3' : '/bin/sh', plugin ? ['-I', '-'] : ['-s'], {
           cwd: dir,
-          env: { ...process.env, SHELL: '/bin/sh' },
+          env: {
+            ...process.env,
+            SHELL: syntheticLinux ? path.join(dir, 'login-shell') : '/bin/sh',
+          },
           stdio: ['pipe', 'pipe', 'pipe'],
         })
         shells.add(child)
@@ -104,7 +111,12 @@ async function test() {
           child.stdin.end()
           child.kill('SIGHUP')
         })
-        stream.pipe(child.stdin)
+        if (syntheticLinux && plugin) {
+          // Never inspect real processes in a local discovery test.
+          let source = ''
+          stream.on('data', (chunk) => (source += chunk))
+          stream.on('end', () => child.stdin.end(source.replace('proc = "/proc"', 'proc = "."')))
+        } else stream.pipe(child.stdin)
         child.stdout.pipe(stream, { end: false })
         child.stderr.pipe(stream.stderr, { end: false })
         child.on('close', (code) => {
@@ -182,6 +194,43 @@ async function test() {
     await ssh.disconnect()
     await until(() => connections.size === 0, 'SSH connection remained after fixture disconnect')
     console.log('✓ System OpenSSH -> authenticated loopback tunnel -> fixture session')
+
+    // The fixture is healthy, but it is not a managed OpenCode listener.
+    // Exercise the real launch script and bind(0) against that conflict, then
+    // find the detached replacement without an explicit port or saved profile.
+    syntheticLinux = true
+    fs.mkdirSync(path.join(dir, 'net'))
+    fs.writeFileSync(path.join(dir, 'net/tcp'), 'local_address\n')
+    fs.writeFileSync(path.join(dir, 'login-shell'), '#!/bin/sh\necho "$PWD:$PATH"\n', {
+      mode: 0o700,
+    })
+    const autoPid = path.join(dir, 'auto.pid')
+    fs.writeFileSync(
+      path.join(dir, 'opencode'),
+      '#!/bin/sh\n[ "$1" = serve ] || exit 1\nexec ' +
+        [process.execPath, path.join(__dirname, 'service.cjs'), autoPid].map(quote).join(' ') +
+        ' "$@"\n',
+      { mode: 0o700 },
+    )
+    const managed = await ssh.connect({
+      host: 'local-test',
+      port: remote,
+      autoPort: true,
+      sshPort: port,
+    })
+    assert.notEqual(managed.port, remote)
+    const pid = Number(fs.readFileSync(autoPid, 'utf8'))
+    servicePids.add(pid)
+    assert.equal((await (await fetch(managed.origin)).json()).pid, pid)
+    await ssh.disconnect()
+    const found = await ssh.connect({ host: 'local-test', startService: false })
+    assert.equal(found.port, managed.port)
+    assert.equal((await (await fetch(found.origin)).json()).pid, pid)
+    await ssh.disconnect()
+    syntheticLinux = false
+    console.log(
+      '✓ Automatic conflict recovery, direct opencode launch and host-only managed service reuse',
+    )
 
     for (const mode of ['foreground', 'exit102']) {
       const remotePort = await freePort()

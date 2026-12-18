@@ -1,6 +1,22 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const { randomUUID } = require('node:crypto')
+const emptyWorkspace = () => ({ projects: [], directory: '', sessionID: '' })
+const sameLogin = (a, b) =>
+  a.host === b.host &&
+  (a.user || '') === (b.user || '') &&
+  Number(a.sshPort || 0) === Number(b.sshPort || 0)
+function port(value) {
+  if (value == null || value === '') return undefined
+  if (
+    !['number', 'string'].includes(typeof value) ||
+    !/^\d{1,5}$/.test(value) ||
+    +value < 1 ||
+    +value > 65535
+  )
+    throw Error('端口应为 1 到 65535 之间的整数')
+  return +value
+}
 const validPath = (p) =>
   typeof p === 'string' &&
   p.startsWith('/') &&
@@ -20,30 +36,17 @@ function createStore(dir, safe) {
   // record until the user replaces it, so a temporary keychain error is reversible.
   let migrated = false
   db.profiles = db.profiles.map((p) => {
-    const {
-      username,
-      password,
-      sshPort,
-      trustConfiguredModels,
-      hasSecret,
-      clearSecrets,
-      ...profile
-    } = p
+    const { username, password, trustConfiguredModels, hasSecret, clearSecrets, ...profile } = p
     if (
-      [
-        'username',
-        'password',
-        'sshPort',
-        'trustConfiguredModels',
-        'hasSecret',
-        'clearSecrets',
-      ].some((key) => key in p)
+      ['username', 'password', 'trustConfiguredModels', 'hasSecret', 'clearSecrets'].some(
+        (key) => key in p,
+      )
     )
       migrated = true
     if (profile.secret) {
       try {
         const previous = JSON.parse(safe.decryptString(Buffer.from(profile.secret, 'base64')))
-        if (profile.prefix === undefined) profile.prefix = String(previous.prefix || '')
+        if (!profile.prefix) profile.prefix = String(previous.prefix || '')
         delete profile.secret
         migrated = true
       } catch {}
@@ -54,19 +57,20 @@ function createStore(dir, safe) {
   function read() {
     return {
       theme: db.theme,
-      profiles: db.profiles.map(
-        ({ id, host, user, port, prefix, auto, startService, workspace, secret }) => ({
-          id,
-          host,
-          user,
-          port,
-          auto,
-          startService,
-          workspace,
-          prefix: prefix || '',
-          ...(secret ? { prefixUnavailable: true } : {}),
-        }),
-      ),
+      profiles: db.profiles.map((p) => ({
+        id: p.id,
+        host: p.host,
+        user: p.user,
+        sshPort: p.sshPort,
+        port: p.port,
+        autoPort: p.autoPort,
+        auto: p.auto,
+        startService: p.startService,
+        stopped: p.stopped,
+        workspace: p.workspace,
+        prefix: p.prefix || '',
+        ...(p.secret ? { prefixUnavailable: true } : {}),
+      })),
     }
   }
   function prepare(raw) {
@@ -76,39 +80,83 @@ function createStore(dir, safe) {
       if (s.length > limit || /[\x00-\x1f\x7f]/.test(s)) throw Error('设置内容不合法')
       return s
     }
-    const account = {
+    const requested = port(raw.port)
+    const autoPort = raw.autoPort === true || requested === undefined
+    const login = {
       host: value('host').trim(),
       user: value('user').trim(),
-      port: Number(raw.port || 4096),
+      sshPort: port(raw.sshPort),
     }
-    const same = existing && Object.entries(account).every(([k, v]) => existing[k] === v)
+    const same =
+      existing && sameLogin(existing, login) && (autoPort || port(existing.port) === requested)
+    // An automatically chosen port belongs to this exact SSH account. Do not
+    // carry a stale hint across edits or trust a hint supplied by the renderer.
+    const account = {
+      ...login,
+      autoPort,
+      port: autoPort ? (same ? port(existing.port) : undefined) : requested,
+    }
     const profile = {
       ...account,
       id: same ? existing.id : randomUUID(),
       prefix: value('prefix', 512).trim(),
       auto: raw.auto !== false,
       startService: raw.startService !== false,
-      workspace: same ? existing.workspace : { projects: [], directory: '', sessionID: '' },
+      workspace: same ? existing.workspace : emptyWorkspace(),
     }
-    if (profile.startService && !profile.prefix)
-      throw Error(existing?.secret ? '无法读取以前的启动前缀，请重新填写' : '请填写启动前缀')
+    const unavailable = existing?.secret && !profile.prefix
+    if (profile.startService && unavailable) throw Error('无法读取以前的启动前缀，请重新填写')
     return {
       profile,
       connection: {
         ...account,
         prefix: profile.prefix,
         startService: profile.startService,
+        ...(unavailable ? { prefixUnavailable: true } : {}),
+        ...(same && existing.stopped ? { resume: true } : {}),
       },
     }
   }
   function remember(profile) {
     // Keep plugin settings across reconnects without exposing them in connection history.
-    const { secret, ...existing } = db.profiles.find((p) => p.id === profile.id) || {}
+    let existing = db.profiles.find((p) => p.id === profile.id)
+    // Clearing a pinned port may discover another instance. Keep the old
+    // profile and its private plugin settings separate in that case.
+    if (
+      existing &&
+      !existing.autoPort &&
+      profile.autoPort &&
+      port(existing.port) !== profile.port
+    ) {
+      profile = { ...profile, id: randomUUID(), workspace: emptyWorkspace() }
+      existing = undefined
+    }
+    if (profile.prefix && existing) delete existing.secret
     db.profiles = [
-      { ...existing, ...profile },
+      { ...existing, ...profile, stopped: false },
       ...db.profiles.filter((p) => p.id !== profile.id),
     ].slice(0, 30)
+    updateService(profile, false)
     save()
+    return profile
+  }
+  function updateService(profile, stopped) {
+    let changed = false
+    for (const saved of db.profiles) {
+      if (!sameLogin(saved, profile)) continue
+      // Reconnection may move an automatic service but must not overwrite
+      // the current workspace or plugin settings with an old snapshot.
+      if (!stopped && saved.id === profile.id && saved.port !== profile.port) {
+        saved.port = profile.port
+        changed = true
+      }
+      // A stop issued from a new form must silence matching history too.
+      if (profile.port && Number(saved.port) === profile.port && !!saved.stopped !== stopped) {
+        saved.stopped = stopped
+        changed = true
+      }
+    }
+    return changed
   }
   function workspace(id, ctx) {
     const profile = db.profiles.find((p) => p.id === id)
@@ -134,6 +182,9 @@ function createStore(dir, safe) {
     read,
     prepare,
     remember,
+    service(profile, stopped) {
+      if (updateService(profile, stopped)) save()
+    },
     workspace,
     settings(plugin, { id, directory, value }) {
       const profile = db.profiles.find((p) => p.id === id)

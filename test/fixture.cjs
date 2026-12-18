@@ -143,7 +143,18 @@ async function startFixture({ pauseDownload, chunkedDownload, skill, pauseHistor
   }
   function finish(s, text) {
     const { directory, id: sessionID } = s.info
-    const { info, part } = add(s, 'assistant', '')
+    const { info, part: first } = add(s, 'assistant', '')
+    let part = first
+    const explain = text === '这个项目的入口文件导出了什么？'
+    if (explain) {
+      const start = Date.now()
+      Object.assign(part, {
+        type: 'reasoning',
+        text: '检查入口文件的导出声明。',
+        time: { start, end: start + 80 },
+      })
+      emit(directory, 'message.part.updated', { sessionID, part, time: start })
+    }
     if (text === '生成一张测试图') {
       text = [
         '结果保存在 /tmp/报告 01.png。',
@@ -179,7 +190,7 @@ async function startFixture({ pauseDownload, chunkedDownload, skill, pauseHistor
         emit(directory, 'message.part.updated', { sessionID, part: extra, time: Date.now() })
       }
     }
-    if (text.startsWith('复制片段测试 ')) {
+    if (explain || text.startsWith('复制片段测试 ')) {
       const tool = {
         id: id('prt'),
         type: 'tool',
@@ -195,7 +206,18 @@ async function startFixture({ pauseDownload, chunkedDownload, skill, pauseHistor
       s.history.at(-1).parts.push(tool)
       emit(directory, 'message.part.updated', { sessionID, part: tool, time: Date.now() })
     }
-    const pieces = ['收到：', text]
+    if (explain) {
+      // Stream the answer after the tool, preserving part order on history reload.
+      part = { id: id('prt'), type: 'text', sessionID, messageID: info.id, text: '' }
+      s.history.at(-1).parts.push(part)
+      emit(directory, 'message.part.updated', { sessionID, part, time: Date.now() })
+    }
+    const pieces = explain
+      ? [
+          '入口文件 [src/index.js](src/index.js) 只导出了一个常量 **hello**。\n\n',
+          '```js\n' + files['src/index.js'] + '```\n\n这是具名导出，值为 “Hello, world!”。文件中没有默认导出。',
+        ]
+      : ['收到：', text]
     const timer = setInterval(() => {
       const delta = pieces.shift()
       part.text += delta
@@ -588,14 +610,7 @@ async function startFixture({ pauseDownload, chunkedDownload, skill, pauseHistor
           [...db.sessions.values()].filter((c) => c.info.parentID === key).map((c) => c.info),
         )
       case 'todo':
-        return send([
-          {
-            id: 'one',
-            content: '确认变更',
-            priority: 'high',
-            status: 'pending',
-          },
-        ])
+        return send(s.todos ?? [{ content: '确认变更', priority: 'high', status: 'pending' }])
       case 'diff':
         return send(diff)
       case 'command':
@@ -670,6 +685,12 @@ async function startFixture({ pauseDownload, chunkedDownload, skill, pauseHistor
   return {
     origin: 'http://127.0.0.1:' + server.address().port,
     requests,
+    setTodos(directory, sessionID, todos, status) {
+      const s = projects.get(directory).sessions.get(sessionID)
+      s.todos = todos
+      if (status) state(s, status)
+      emit(directory, 'todo.updated', { sessionID, todos })
+    },
     pluginFile({ action, directory, id, expected, source }) {
       const files = projects.get(directory).plugins
       const old = files.get(id)

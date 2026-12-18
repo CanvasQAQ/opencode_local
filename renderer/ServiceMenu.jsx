@@ -32,7 +32,13 @@ export default function ServiceMenu({
   const { phase, version } = status
   const busy = disabled || !!serviceProgress[phase] || phase === 'connecting'
   const host = (profile.user ? profile.user + '@' : '') + profile.host
-  const detail = (compact ? host : states[phase]) + ' · 端口 ' + profile.port
+  const detail = [
+    compact ? host : states[phase],
+    profile.sshPort && 'SSH ' + profile.sshPort,
+    'OpenCode ' + (profile.port || '自动'),
+  ]
+    .filter(Boolean)
+    .join(' · ')
   useLayoutEffect(() => {
     if (busy) popup.current.hidePopover()
   }, [busy])
@@ -95,11 +101,16 @@ export default function ServiceMenu({
         )}
         {phase !== 'stopped' && (
           <>
-            <button type="button" onClick={() => choose('restart')}>
+            <button type="button" disabled={!profile.port} onClick={() => choose('restart')}>
               <RotateCw size={15} />
               重启服务
             </button>
-            <button type="button" className="serviceStop" onClick={() => choose('stop')}>
+            <button
+              type="button"
+              disabled={!profile.port}
+              className="serviceStop"
+              onClick={() => choose('stop')}
+            >
               <Square size={15} />
               停止服务
             </button>

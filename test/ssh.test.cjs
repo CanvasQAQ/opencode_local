@@ -52,7 +52,13 @@ function harness(t, options = {}) {
     })
     proc.stdin?.on('end', () => {
       if (proc.data.includes('OPENCODE_STOP') && options.control) options.control(proc)
-      else proc.kill()
+      else if (proc.data.includes('OPENCODE_LOCAL_PORT')) {
+        if (options.discover) options.discover(proc)
+        else {
+          proc.stdout.write('warning\nOPENCODE_LOCAL_PORT 4096\n')
+          proc.kill(0)
+        }
+      } else proc.kill()
     })
     launches.push(proc)
     process.nextTick(() => {
@@ -91,7 +97,7 @@ function harness(t, options = {}) {
     })
     return req
   })
-  const connection = new SshConnection({ spawn, freePort: async () => 57890 })
+  const connection = new SshConnection({ spawn, freePort: options.freePort || (async () => 57890) })
   t.after(() => connection.disconnect())
   return { connection, launches, requests }
 }
@@ -145,8 +151,11 @@ test('honor SSH alias defaults, no HTTP password required for an existing server
   const { connection, launches } = harness(t)
   const { headers } = await connection.connect({ host: 'dev_alias' })
   assert.deepEqual(headers, {})
-  assert.ok(!launches[1].args.includes('-p'))
-  assert.ok(!launches[1].args.includes('-l'))
+  assert.equal(launches.length, 3)
+  assert.ok(launches.every(({ args }) => !args.includes('-p') && !args.includes('-l')))
+  assert.ok(launches[1].args.includes('ClearAllForwardings=yes'))
+  assert.match(launches[1].data, /launcher='opencode'/)
+  assert.ok(launches[2].args.includes('127.0.0.1:57890:127.0.0.1:4096'))
   let offline = 0
   connection.on('offline', () => offline++)
   await connection.disconnect()
@@ -176,7 +185,7 @@ test('reject untrusted arguments before any command or request', async (t) => {
   ]) {
     await assert.rejects(connection.connect({ ...target, startService: true, prefix }), /前缀/)
   }
-  for (const patch of [{ port: 0 }, { user: '-l' }])
+  for (const patch of [{ port: 0 }, { user: '-l' }, { sshPort: 65536 }, { sshPort: '22 -o' }])
     await assert.rejects(connection.connect({ ...target, ...patch }))
   assert.equal(launches.length, 0)
 })
@@ -236,9 +245,7 @@ test('start only after two port refusals, passing launcher arguments through ope
   const launcher = launches[2]
   assert.equal(launcher.args.at(-1), 'sh -s')
   assert.ok(launcher.data.startsWith("launcher='/opt/test/xxx'\nport=4096\n"))
-  assert.ok(
-    launcher.data.includes('"$@" opencode serve --hostname 127.0.0.1 --port "$port" --no-mdns'),
-  )
+  assert.ok(launcher.data.includes('"$@" serve --hostname 127.0.0.1 --port "$port" --no-mdns'))
   assert.equal(launcher.stdin.writableEnded, false)
   assert.deepEqual(result.headers, {})
   assert.ok(requests.every(({ config }) => !config.headers.Authorization))
@@ -312,7 +319,7 @@ test('stop replaces the tunnel, silences retries and never depends on HTTP', asy
 
 test('restart preflights the launcher, even when auto-start is off, before touching the service', async (t) => {
   const { connection, requests, launches } = harness(t, { control: (proc) => proc.kill(101) })
-  for (const prefix of ['', 'bad;input', '../bin', 'x\ny'])
+  for (const prefix of ['bad;input', '../bin', 'x\ny'])
     await assert.rejects(
       connection.stopService({ ...target, prefix, startService: false }, true),
       /前缀/,
@@ -524,4 +531,99 @@ test('accepts compatible 1.x releases and builds', async (t) => {
       assert.equal((await connection.connect(target)).version, version)
     })
   }
+})
+
+test('automatic discovery, override, reconnect and service control keep the three ports separate', async (t) => {
+  const { connection, launches, requests } = harness(t, {
+    discover(proc) {
+      proc.stdout.write('some banner\nOPENCODE_LOCAL_PORT 32783\n')
+      proc.kill(0)
+    },
+    control: (proc) => proc.kill(0),
+  })
+  const profile = { host: 'dev', user: 'alice', sshPort: '2222', port: '', startService: false }
+  const result = await connection.connect(profile)
+  assert.equal(result.port, 32783)
+  assert.equal(requests[0].url, 'http://127.0.0.1:57890/global/health')
+  assert.ok(launches[2].args.includes('127.0.0.1:57890:127.0.0.1:32783'))
+  assert.match(launches[1].data, /launch = ""/)
+  const offline = once(connection, 'offline')
+  launches[2].kill(255)
+  await offline
+  const saved = { ...profile, port: result.port, autoPort: true }
+  await connection.connect(saved)
+  assert.match(launches[4].data, /port = 32783/)
+  await connection.stopService(saved, true)
+  assert.match(launches.at(-1).data, /launcher='opencode'[\s\S]*port = 32783/)
+  assert.ok(
+    launches.every(
+      ({ args }) =>
+        args[args.indexOf('-p') + 1] === '2222' &&
+        args[args.indexOf('-l') + 1] === 'alice' &&
+        args.includes('StrictHostKeyChecking=yes'),
+    ),
+  )
+  await assert.rejects(connection.stopService({ host: 'dev' }), /指定服务端口/)
+})
+
+test('never retry or launch after discovery reports ambiguity, SSH failure, invalid output or HTTP auth', async (t) => {
+  for (const [code, output, msg] of [
+    [0, 'OPENCODE_LOCAL_PORT 65536', /端口/],
+    [0, 'OPENCODE_LOCAL_PORT 4096\nOPENCODE_LOCAL_PORT 1234', /端口/],
+    [12, '', /用户/],
+    [16, '', /自动启动/],
+    [17, '', /多个/],
+    [127, '', /python3/],
+    [255, '', /SSH/],
+  ])
+    await t.test('exit ' + code, async (t) => {
+      const { connection, launches, requests } = harness(t, {
+        discover(proc) {
+          proc.stdout.write('PRIVATE\n' + output + '\n')
+          proc.kill(code)
+        },
+      })
+      await assert.rejects(
+        connection.connect({ host: 'alias' }),
+        (error) => msg.test(error.message) && !error.message.includes('PRIVATE'),
+      )
+      assert.equal(launches.length, 2)
+      assert.equal(requests.length, 0)
+    })
+  const { connection, launches, requests } = harness(t, { replies: [{ status: 401 }] })
+  await assert.rejects(connection.connect({ host: 'alias' }), /访问认证/)
+  assert.equal(launches.length, 3)
+  assert.equal(requests.length, 1)
+  assert.ok(launches.every((p) => p.stopped))
+})
+
+test('retry one local bind race without sending requests to the occupied local port', async (t) => {
+  let local = 57888
+  const { connection, launches, requests } = harness(t, {
+    freePort: async () => ++local,
+    forward(proc) {
+      if (local === 57890) return proc.stderr.write(ready)
+      proc.stderr.write('bind [127.0.0.1]:57889: Address already in use\n')
+      proc.kill(255)
+    },
+  })
+  await connection.connect(target)
+  assert.equal(launches.length, 3)
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0].url, 'http://127.0.0.1:57890/global/health')
+})
+
+test('a newly started service may reset before readiness, but HTTP authentication never triggers retries', async (t) => {
+  const { connection, requests, launches } = harness(t, {
+    discover(proc) {
+      proc.stdout.write('OPENCODE_LOCAL_PORT 40212 started\n')
+      proc.kill(0)
+    },
+    replies: [{ reset: true }, { body: healthy }, { status: 401 }],
+  })
+  assert.equal((await connection.connect({ host: 'dev' })).port, 40212)
+  await connection.disconnect()
+  await assert.rejects(connection.connect({ host: 'dev' }), /访问认证/)
+  assert.equal(requests.length, 3)
+  assert.equal(launches.length, 6)
 })

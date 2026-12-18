@@ -33,6 +33,7 @@ class SshConnection extends EventEmitter {
     return this.fixture.pluginFile(request)
   }
   async connect(connection) {
+    app.lastConnection = { ...connection }
     if (app.stopped && !connection.startService) throw Error('服务尚未启动')
     app.stopped = false
     const fixture =
@@ -44,9 +45,15 @@ class SshConnection extends EventEmitter {
         skill: () => app.testSkill,
       }))
     app.requests = fixture.requests
+    app.setTodos = fixture.setTodos
     app.testDrop = () => this.emit('offline')
     this.fixture = fixture
-    return { origin: fixture.origin, headers: {}, version: '1.19.6' }
+    return {
+      origin: fixture.origin,
+      headers: {},
+      version: '1.19.6',
+      port: app.testServicePort ?? connection.port ?? 4096,
+    }
   }
   async disconnect() {
     this.fixture?.close()

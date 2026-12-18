@@ -1,0 +1,84 @@
+.todos {
+  margin-block: 2px 6px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 20px;
+}
+.todos > button,
+.todos li {
+  display: flex;
+  gap: 9px;
+  padding: 5px 12px;
+}
+.todos svg {
+  flex: none;
+}
+.todos > button {
+  width: 100%;
+  min-height: 32px;
+  text-align: left;
+  border-radius: 9px;
+}
+.todos > button span:first-of-type {
+  color: var(--text);
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.todoCount {
+  flex: none;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.todos ol {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  max-height: min(28vh, 224px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-radius: 6px;
+}
+.todos li {
+  align-items: flex-start;
+  padding-block: 4px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.todos li svg {
+  margin-top: 2.5px;
+}
+.todos li[data-status='in_progress'] {
+  color: var(--text);
+  font-weight: 550;
+}
+.todos li[data-status='pending'] span {
+  color: color-mix(in srgb, var(--text) 55%, var(--muted));
+}
+.todos li[data-status='cancelled'] span {
+  text-decoration: line-through;
+}
+footer.page:has(.approval, .queued, .chips) .todos ol {
+  max-height: min(15vh, 150px);
+}
+/* Keep approval actions and the composer toolbar reachable when both panels
+   share a short window. Long drafts, attachments and queues scroll in place. */
+footer.page:has(.todos):has(.approval) {
+  .approval {
+    max-height: min(29vh, 360px);
+  }
+  .todos ol {
+    max-height: min(10vh, 150px);
+  }
+  .composer textarea {
+    max-height: 11vh;
+  }
+  :is(.chips, .queueItems) {
+    max-height: min(6vh, 112px);
+  }
+}
+@media (max-height: 720px) {
+  footer.page:has(.todos) :is(.chips, .queueItems) {
+    max-height: 6vh;
+  }
+}

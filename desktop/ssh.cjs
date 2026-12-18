@@ -8,7 +8,7 @@ const path = require('node:path')
 const { setTimeout: pause } = require('node:timers/promises')
 const { isDeepStrictEqual } = require('node:util')
 const { maxReply, pluginInput, pluginResult } = require('./remote-files.cjs')
-const { stopScript, stopResult } = require('./serve-process.cjs')
+const { discoverScript, stopScript, stopResult } = require('./serve-process.cjs')
 
 const SSH =
   process.platform === 'win32'
@@ -43,7 +43,7 @@ class ConnectionError extends Error {}
 const fail = (message) => new ConnectionError(message)
 const cancelled = () => fail('连接已取消。')
 const unavailable = () => fail('无法连接指定的 OpenCode 服务，请检查服务状态和远端端口。')
-const missingLauncher = () => fail('启动入口不可用，请检查前缀或连接已运行的服务。')
+const missingLauncher = () => fail('启动入口不可用，请检查远端 opencode 或高级设置中的启动前缀。')
 
 function port(value) {
   if (
@@ -75,10 +75,14 @@ function profileOf(input) {
       /^(?:opencode|env|sh|bash|dash|exec|command|eval|nohup)$/i.test(path.posix.basename(prefix)))
   )
     throw fail('启动前缀只能填写一个程序名或绝对路径。')
+  const remotePort = input.port == null || input.port === '' ? undefined : port(input.port)
   return {
     host,
     user,
-    port: port(input.port ?? 4096),
+    sshPort: input.sshPort == null || input.sshPort === '' ? undefined : port(input.sshPort),
+    port: remotePort,
+    autoPort: input.autoPort === true || !remotePort,
+    resume: !!input.resume && !!remotePort,
     startService,
     prefix: startService ? prefix : '',
   }
@@ -167,6 +171,9 @@ bin=$(command -v "$launcher" 2>/dev/null) || exit 101
 case "$bin" in /*) test -f "$bin" && test -x "$bin" || exit 101 ;; *) exit 101 ;; esac
 command -v nohup >/dev/null 2>&1 || exit 101
 `
+function launcher(prefix) {
+  return "launcher='" + (prefix || 'opencode') + "'\n"
+}
 const START = `{
 set -eu
 ${findLauncher}
@@ -175,7 +182,9 @@ if command -v setsid >/dev/null 2>&1; then
 else
   set -- nohup "$bin"
 fi
-"$@" opencode serve --hostname 127.0.0.1 --port "$port" --no-mdns </dev/null >/dev/null 2>&1 &
+if [ "$launcher" != opencode ]; then set -- "$@" opencode; fi
+export OPENCODE_LOCAL_MANAGED_PORT="$port"
+"$@" serve --hostname 127.0.0.1 --port "$port" --no-mdns </dev/null >/dev/null 2>&1 &
 pid=$!
 status=0
 wait "$pid" || status=$?
@@ -196,9 +205,10 @@ function classifySSH(line) {
 }
 
 function ssh(session, flags, command, { onOutput, onDiagnostic, outputLimit } = {}) {
-  const { host, user } = session.profile
+  const { host, user, sshPort } = session.profile
   session.signal.throwIfAborted()
   const args = [...SSH_OPTIONS, ...flags]
+  if (sshPort) args.push('-p', String(sshPort))
   if (user) args.push('-l', user)
   args.push('--', host)
   if (command) args.push(command)
@@ -290,47 +300,89 @@ async function checkForwards(session) {
   if (extra) throw fail('该 SSH 别名配置了额外转发，请使用仅含连接设置的别名。')
 }
 
-async function tunnel(session, local) {
-  await checkForwards(session)
+async function discover(session) {
+  const { port: saved, startService, prefix, resume } = session.profile
+  const ports = []
+  const command = ssh(session, ['-o', 'ClearAllForwardings=yes'], 'python3 -I -', {
+    outputLimit: 16384,
+    onOutput(line) {
+      const match = /^OPENCODE_LOCAL_PORT (\d{1,5})( started)?$/.exec(line)
+      if (match) ports.push(match)
+    },
+  })
+  command.child.stdin.end(
+    discoverScript(saved, startService ? launcher(prefix) + START : '', resume),
+  )
+  const { code, diagnostic } = await within(session, command.closed, 55000)
+  session.signal.throwIfAborted()
+  if (diagnostic) throw diagnostic
+  if (code === 101) throw missingLauncher()
+  if (code === 11 || code === 12)
+    throw fail('无法核实服务进程或所属用户，请检查远端服务或在高级设置中指定端口。')
+  if (code === 16) throw fail('未找到可用的 OpenCode 服务，请指定服务端口或开启自动启动。')
+  if (code === 17) throw fail('找到多个 OpenCode 服务，请在高级设置中指定服务端口。')
+  if (code === 18 || code === 19) throw fail('启动后无法确认服务，请重试或检查远端启动前缀和端口。')
+  if (code === 255) throw fail('SSH 连接失败，请检查主机和认证设置。')
+  if (code !== 0 || ports.length !== 1)
+    throw fail('无法自动选择端口，请检查远端 python3 和 /proc，或在高级设置中指定服务端口。')
+  return { port: port(ports[0][1]), started: !!ports[0][2] }
+}
+
+async function tunnel(session, remote) {
+  const local = await session.freePort()
   let listening,
-    binding = false
+    binding = false,
+    bound = false,
+    conflict = false
   const ready = new Promise((resolve) => {
     listening = resolve
   })
   session.refusals = 0
   const forward = ssh(
     session,
-    ['-v', '-N', '-L', LOOPBACK + ':' + local + ':' + LOOPBACK + ':' + session.profile.port],
+    ['-v', '-N', '-L', LOOPBACK + ':' + local + ':' + LOOPBACK + ':' + remote],
     null,
     {
       onDiagnostic(line) {
+        if (/^bind(?: \[[^\]]+\]:\d+)?: .*address already in use/i.test(line)) conflict = true
         // Do not submit an Authorization header to the temporary port before
         // OpenSSH reports a successful bind. The first log precedes bind(2);
         // listener creation and entry into the client loop both follow it.
         if (line.includes('Local forwarding listening on ' + LOOPBACK + ' port ' + local + '.'))
           binding = true
-        if (binding && /channel \d+: new port-listener|Entering interactive session\./.test(line))
-          listening()
+        if (binding && /channel \d+: new port-listener|Entering interactive session\./.test(line)) {
+          bound = true
+          listening(local)
+        }
         if (/open failed: connect failed: connection refused/i.test(line)) session.refusals++
         if (/open failed: administratively prohibited/i.test(line)) session.fail(classifySSH(line))
       },
     },
   )
-  forward.closed.then(({ diagnostic }) =>
-    session.fail(diagnostic || fail('SSH 隧道已关闭，请检查主机和认证设置。')),
-  )
-  await within(session, ready, 24000)
+  forward.closed.then(({ diagnostic }) => {
+    if (!bound && conflict && !diagnostic) listening(null)
+    else session.fail(diagnostic || fail('SSH 隧道已关闭，请检查主机和认证设置。'))
+  })
+  return within(session, ready, 24000)
 }
 
 async function open(session) {
-  const local = await session.freePort()
-  await tunnel(session, local)
-  const { prefix, startService, port } = session.profile
+  await checkForwards(session)
+  const { prefix, startService, autoPort } = session.profile
+  const { port, started } = autoPort ? await discover(session) : session.profile
+  const local = (await tunnel(session, port)) || (await tunnel(session, port))
+  if (!local) throw fail('本机 SSH 转发端口被占用，请重试。')
   const origin = 'http://' + LOOPBACK + ':' + local
   const headers = {}
   const check = () => probe(origin, headers, session.signal)
   let version = await check()
-  if (!version && startService) {
+  // The listener can precede HTTP readiness. Only a reset before headers
+  // returns null. Authentication, protocol and redirect errors still abort.
+  for (let i = 0; started && !version && i < 3; i++) {
+    await pause(300, null, { signal: session.signal })
+    version = await check()
+  }
+  if (!version && startService && !autoPort) {
     // A reset alone is ambiguous. Require two explicit refusals from OpenSSH
     // before starting anything. Never start on a timeout or an HTTP error.
     await pause(250, null, { signal: session.signal })
@@ -340,13 +392,12 @@ async function open(session) {
     if (!version) {
       await pause(150, null, { signal: session.signal })
       if (session.refusals === count) throw unavailable()
-      if (!prefix) throw missingLauncher()
-      const launcher = ssh(session, ['-o', 'ClearAllForwardings=yes'], 'sh -s')
-      launcher.closed.then(({ code, diagnostic }) => {
+      const command = ssh(session, ['-o', 'ClearAllForwardings=yes'], 'sh -s')
+      command.closed.then(({ code, diagnostic }) => {
         if (diagnostic || (code !== 0 && code !== 102))
           session.fail(diagnostic || missingLauncher())
       })
-      launcher.child.stdin.write("launcher='" + prefix + "'\nport=" + port + '\n' + START)
+      command.child.stdin.write(launcher(prefix) + 'port=' + port + '\n' + START)
       const deadline = Date.now() + 35000
       while (!version && Date.now() < deadline) {
         await pause(400, null, { signal: session.signal })
@@ -369,7 +420,7 @@ async function open(session) {
   }
   session.timer = setTimeout(monitor, 8000)
   session.timer.unref()
-  return { origin, headers, version }
+  return { origin, headers, version, port }
 }
 
 function dispose(session) {
@@ -455,14 +506,14 @@ class SshConnection extends EventEmitter {
   // fork and exit, so the SSH child PID cannot identify the actual listener.
   async stopService(input, restart = false) {
     const profile = profileOf({ ...input, startService: restart })
-    if (restart && !profile.prefix) throw missingLauncher()
+    if (!profile.port) throw fail('请先连接服务或指定服务端口。')
     const session = this.#begin(profile)
     try {
       await session.ready
       let preflight = ''
       if (restart) {
         await checkForwards(session)
-        preflight = "launcher='" + profile.prefix + "'\n" + findLauncher
+        preflight = launcher(profile.prefix) + findLauncher
       }
       const control = ssh(session, ['-o', 'ClearAllForwardings=yes'], 'sh -s')
       control.child.stdin.end(

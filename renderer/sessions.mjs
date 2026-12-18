@@ -21,6 +21,19 @@ export function matchesSession(session, query) {
   )
 }
 
+// Deletion can cascade even when children are collapsed or hidden by a filter.
+export function sessionFamily(sessions, id) {
+  const children = new Map()
+  for (const s of sessions) {
+    if (!s.parentID) continue
+    if (!children.has(s.parentID)) children.set(s.parentID, [])
+    children.get(s.parentID).push(s.id)
+  }
+  const related = new Set([id])
+  for (const parent of related) for (const child of children.get(parent) || []) related.add(child)
+  return related
+}
+
 // A reference is a pointer, never a request to fetch or replay another transcript.
 // Only describe the remote server's own loopback API, never the desktop gateway.
 export function referenceHint(text, sessions, current, port) {

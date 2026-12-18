@@ -1,9 +1,26 @@
 const assert = require('node:assert/strict')
 
 module.exports = async function checkMessageCopy({ page, button, input, send }) {
+  await send('这个项目的入口文件导出了什么？')
+  const reply = page.locator('article.assistant').filter({ hasText: '文件中没有默认导出' })
+  const summary = reply.locator('details.reasoning > summary')
+  await summary.waitFor()
+  await button('停止生成').waitFor({ state: 'hidden' })
+  assert.equal(await summary.innerText(), '已思考')
+  const arrow = summary.locator('.disclosureArrow')
+  const direction = () => arrow.evaluate((el) => getComputedStyle(el).transform)
+  assert.equal(await direction(), 'none')
+  await summary.press('Enter')
+  await reply.getByText('检查入口文件的导出声明。').waitFor()
+  assert.notEqual(await direction(), 'none')
+  await summary.press('Space')
+  assert.equal(await summary.evaluate((el) => document.activeElement === el), true)
+  assert.equal(await direction(), 'none')
   const js = 'const text = "<tag> & 中文"\nif (text) {\n  console.log(text)\n}'
   const sample = [
     '复制片段测试 `git status --short`',
+    '',
+    ...Array.from({ length: 36 }, (_, i) => '- 第 ' + (i + 1) + ' 行'),
     '',
     '| 文件 | 内容 |',
     '| --- | --- |',
@@ -13,6 +30,14 @@ module.exports = async function checkMessageCopy({ page, button, input, send }) 
     '```js',
     js,
     '```',
+    '',
+    '<details><summary>▶ 思考过程</summary>',
+    ...Array.from({ length: 40 }, (_, i) => '- 示例内容 ' + i),
+    '</details>',
+    '',
+    '<details><summary>▾ **Thinking**</summary>正文</details>',
+    '',
+    '<details><summary>`▶ 思考示例`</summary>保留行内代码</details>',
   ].join('\n')
   await send(sample)
   const message = page.locator('article.assistant').filter({ hasText: '复制片段测试' })
@@ -34,6 +59,40 @@ module.exports = async function checkMessageCopy({ page, button, input, send }) 
     }
   })
   try {
+    const copyReply = reply.getByRole('button', { name: '复制消息' })
+    await copyReply.press('Enter')
+    const markdown = await page.evaluate(() => window.fragment.value)
+    assert.match(markdown, /^入口文件 \[src\/index\.js\]\(src\/index\.js\).*\*\*hello\*\*/)
+    assert.doesNotMatch(markdown, /检查入口文件|已思考|已完成/)
+    assert.equal(await copyReply.getAttribute('data-result'), 'success')
+    const labels = message.locator('details[data-md-details] > summary')
+    const disclosure = labels.first()
+    assert.equal(await disclosure.innerText(), '思考过程')
+    assert.equal(await labels.nth(1).innerText(), 'Thinking')
+    assert.equal(await labels.nth(1).locator('strong').count(), 1)
+    assert.equal(await labels.locator('code').innerText(), '▶ 思考示例')
+    await page.locator('.transcript').evaluate((el) => (el.scrollTop = el.scrollHeight))
+    const before = await disclosure.boundingBox()
+    await disclosure.press('Space')
+    await message.getByText('示例内容 0', { exact: true }).waitFor()
+    assert.ok(Math.abs((await disclosure.boundingBox()).y - before.y) < 2)
+    await disclosure.press('Enter')
+    for (const article of [
+      message,
+      page.locator('article.user').filter({ hasText: '复制片段测试' }),
+    ]) {
+      assert.ok(
+        await article.evaluate((row) => {
+          const actions = row.querySelector('.messageActions')
+          return (
+            actions === row.lastElementChild &&
+            actions.querySelectorAll('[aria-label="复制消息"]').length === 1 &&
+            actions.getBoundingClientRect().top >=
+              actions.previousElementSibling.getBoundingClientRect().bottom
+          )
+        }),
+      )
+    }
     await copy('复制表格').click()
     await page.waitForFunction(() => window.fragment?.html)
     const { value, html } = await page.evaluate(() => window.fragment)
@@ -46,7 +105,7 @@ module.exports = async function checkMessageCopy({ page, button, input, send }) 
     assert.equal(await copy('复制代码块').getAttribute('data-result'), 'success')
     await copy('复制行内代码').first().click()
     assert.equal(await page.evaluate(() => window.fragment.value), 'git status --short')
-    await copy('复制行内代码').last().click()
+    await message.locator('table').getByRole('button', { name: '复制行内代码' }).click()
     assert.equal(await page.evaluate(() => window.fragment.value), 'a & b')
     await message.locator('details.tool summary').click()
     await copy('复制工具输入').click()
@@ -76,6 +135,8 @@ module.exports = async function checkMessageCopy({ page, button, input, send }) 
     })
     await copy('复制代码块').click()
     assert.equal(await copy('复制代码块').getAttribute('data-result'), 'error')
+    await copy('复制消息').press('Enter')
+    assert.equal(await copy('复制消息').getAttribute('data-result'), 'error')
     assert.equal(await input.inputValue(), '复制后保留草稿')
     await message.locator('.copy-fragment[data-result]').first().waitFor({ state: 'detached' })
     console.log(

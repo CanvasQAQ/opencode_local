@@ -15,7 +15,7 @@ export default function ContextMenu({ target, close, label, children }) {
       aria-label={label}
       className="contextMenu"
       onKeyDown={(e) => {
-        if (!['ArrowDown', 'ArrowUp'].includes(e.key)) return
+        if (e.target.matches('input') || !['ArrowDown', 'ArrowUp'].includes(e.key)) return
         e.preventDefault()
         const items = [...ref.current.querySelectorAll('button:enabled')]
         const i = items.indexOf(document.activeElement)

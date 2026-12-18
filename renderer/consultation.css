@@ -139,9 +139,6 @@
 .consultRecord summary:hover {
   color: var(--text);
 }
-.consultRecord[open] summary svg:last-child {
-  transform: rotate(180deg);
-}
 .consultRecord dl {
   margin: 5px 0 8px 6px;
   border-left: 2px solid var(--border);

@@ -18,28 +18,12 @@ function reviewed(file) {
 }
 
 function palette(file) {
-  const { surface, primary, interactive, status, chat, markdown, syntax } = JSON.parse(
-    reviewed(file),
-  ).colors
+  // The desktop shell supplies its own neutral surfaces and action colors.
+  const { interactive, markdown, syntax } = JSON.parse(reviewed(file)).colors
   const colors = {
-    bg: surface.background,
-    text: surface.foreground,
-    panel: surface.muted,
-    muted: surface.mutedForeground,
-    elevated: surface.elevated,
-    accent: primary.base,
-    danger: status.error,
-    success: status.success,
-    info: status.info,
-    border: interactive.border,
     hover: interactive.hover,
-    select: interactive.selection,
     'interactive-active': interactive.active,
-    'interactive-focus-ring': interactive.focusRing,
-    'user-message': chat.userMessageBackground,
-    link: markdown.link,
     'inline-code': markdown.inlineCode,
-    'inline-code-bg': markdown.inlineCodeBackground,
     keyword: syntax.base.keyword,
     string: syntax.base.string,
     fn: syntax.base.function,

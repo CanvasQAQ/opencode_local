@@ -1,7 +1,6 @@
 dialog.image-viewer {
   --hover: #ffffff18;
   --accent: #d2e1ff;
-  color-scheme: dark;
   position: fixed;
   inset: 0;
   margin: 0;

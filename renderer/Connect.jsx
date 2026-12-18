@@ -1,6 +1,6 @@
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import React, { useState } from 'react'
+import { useRef, useState } from 'react'
 import {
   ArrowRight,
   Check,
@@ -29,7 +29,8 @@ const initial = (p = {}) => ({
   id: p.id,
   host: p.host ?? '',
   user: p.user ?? '',
-  port: p.port ?? 4096,
+  sshPort: p.sshPort ?? '',
+  port: p.autoPort ? '' : (p.port ?? ''),
   prefix: p.prefix ?? '',
   startService: p.startService !== false,
   auto: p.auto !== false,
@@ -39,6 +40,7 @@ export default function Connect({
   profiles = [],
   phase,
   error,
+  clearError,
   onConnect,
   onService,
   onForget,
@@ -47,22 +49,46 @@ export default function Connect({
   onTheme,
 }) {
   const [form, set] = useState(() => initial(profiles[0]))
-  const [advanced, expand] = useState(false)
+  const [advanced, expand] = useState(!!profiles[0]?.prefixUnavailable)
+  const hostInput = useRef(null)
   const [remove, ask] = useState(null)
   const [stopped, setStopped] = useState(null)
   const progress = serviceProgress[phase]
   const busy = !!progress || phase === 'connecting' || phase === 'reconnecting'
+  const saved = profiles.find((p) => p.id === form.id)
+  const sameLogin =
+    saved &&
+    saved.host === form.host.trim() &&
+    (saved.user || '') === form.user.trim() &&
+    Number(saved.sshPort || 0) === Number(form.sshPort)
+  const lastPort = sameLogin ? saved.port : null
+  const servicePort = form.port || lastPort
+  const isStopped =
+    stopped === form || (sameLogin && saved.stopped && Number(servicePort) === saved.port)
   async function control(action) {
+    const invalid = hostInput.current.form.querySelector(
+      action === 'stop' ? 'input:not([name="prefix"]):invalid' : 'input:invalid',
+    )
+    if (invalid) return invalid.reportValidity()
     setStopped(null)
     const result = await onService(action, form)
     if (result?.stopped) setStopped(form)
   }
   const reset = (p, edit = false) => {
+    clearError()
     set(initial(p))
     ask(null)
-    expand(edit)
+    expand(edit || !!p?.prefixUnavailable)
+    if (!p || edit) hostInput.current.focus()
   }
   function update(name, value) {
+    clearError()
+    if (
+      name === 'host' &&
+      saved &&
+      (form.user || form.sshPort || form.port || form.prefix || !form.startService)
+    )
+      expand(true)
     set((prev) => ({ ...prev, [name]: value }))
   }
   const input = (name) => ({
@@ -84,12 +110,6 @@ export default function Connect({
   const submit = (event) => {
     event.preventDefault()
     if (busy) return
-    if (form.startService && !form.prefix.trim()) {
-      requestAnimationFrame(() =>
-        document.querySelector('.con-page input[name="prefix"]')?.reportValidity(),
-      )
-      return
-    }
     ask(null)
     onConnect(form)
   }
@@ -134,6 +154,13 @@ export default function Connect({
             <div className="con-list">
               {profiles.map((p) => {
                 const title = (p.user ? p.user + '@' : '') + p.host
+                const detail = [
+                  p.sshPort && 'SSH ' + p.sshPort,
+                  p.port && 'OpenCode ' + p.port,
+                  p.stopped && '已停止',
+                ]
+                  .filter(Boolean)
+                  .join(' · ')
                 return (
                   <div
                     key={p.id}
@@ -164,7 +191,7 @@ export default function Connect({
                       <>
                         <button
                           className="con-direct"
-                          title={'连接 ' + title + ' · ' + p.port}
+                          title={'连接 ' + title + ' · ' + detail}
                           disabled={busy}
                           onClick={() => {
                             reset(p)
@@ -174,7 +201,7 @@ export default function Connect({
                           <Server size={15} />
                           <span className="con-name">
                             {title}
-                            <small>端口 {p.port}</small>
+                            {detail && <small>{detail}</small>}
                           </span>
                         </button>
                         <button
@@ -207,8 +234,8 @@ export default function Connect({
             <div className="spacer" />
             <ServiceMenu
               compact
-              profile={form}
-              status={{ phase: stopped === form && !error ? 'stopped' : phase }}
+              profile={{ ...form, port: servicePort }}
+              status={{ phase: !busy && isStopped && !error ? 'stopped' : phase }}
               disabled={busy || !form.host.trim()}
               onAction={control}
             />
@@ -218,6 +245,7 @@ export default function Connect({
               SSH 主机
               <Input
                 {...input('host')}
+                ref={hostInput}
                 spellCheck={false}
                 required
                 maxLength={253}
@@ -225,52 +253,60 @@ export default function Connect({
                 placeholder="主机名、IP 地址或 SSH 别名"
               />
             </label>
-            <div className="con-pair">
-              <label>
-                SSH 用户名
-                <Input
-                  {...input('user')}
-                  maxLength={128}
-                  spellCheck={false}
-                  placeholder="使用 SSH 配置"
-                />
-              </label>
-              <label>
-                服务端口
-                <Input
-                  {...input('port')}
-                  aria-label="服务端口"
-                  type="number"
-                  min="1"
-                  max="65535"
-                  required
-                />
-              </label>
-            </div>
-            <label>
-              启动前缀
-              <Input
-                {...input('prefix')}
-                autoComplete="off"
-                spellCheck={false}
-                maxLength={512}
-                required={form.startService}
-                pattern="\S+"
-                title="仅填写一个程序名或绝对路径"
-                placeholder="程序名或绝对路径"
-              />
-            </label>
             <button
               type="button"
               className="con-details"
               aria-expanded={advanced}
-              onClick={() => expand(!advanced)}
+              onClick={(e) => {
+                const invalid = e.currentTarget.form.querySelector('.con-settings :invalid')
+                if (invalid) return invalid.reportValidity()
+                expand(!advanced)
+              }}
             >
               <ChevronRight size={14} />
               高级设置
             </button>
             {advanced && (
               <div className="con-settings">
+                <div className="con-pair">
+                  <label>
+                    SSH 用户名
+                    <Input {...input('user')} maxLength={128} placeholder="使用 SSH 配置" />
+                  </label>
+                  <label>
+                    SSH 端口
+                    <Input
+                      {...input('sshPort')}
+                      type="number"
+                      min="1"
+                      max="65535"
+                      placeholder="默认"
+                    />
+                  </label>
+                </div>
+                <div className="con-pair">
+                  <label>
+                    启动前缀
+                    <Input
+                      {...input('prefix')}
+                      maxLength={512}
+                      required={form.startService && !!saved?.prefixUnavailable}
+                      pattern={form.startService ? '\\S+' : undefined}
+                      title="仅填写一个程序名或绝对路径"
+                      placeholder="留空直接启动 opencode"
+                    />
+                  </label>
+                  <label>
+                    OpenCode 端口
+                    <Input
+                      {...input('port')}
+                      type="number"
+                      min="1"
+                      max="65535"
+                      placeholder={lastPort ? '自动 · ' + lastPort : '自动'}
+                    />
+                  </label>
+                </div>
                 {toggle('startService', '服务未运行时自动启动')}
                 {toggle('auto', '启动应用时自动连接')}
               </div>
@@ -281,9 +317,9 @@ export default function Connect({
               {error}
             </div>
           )}
-          {!busy && !error && stopped === form && <small role="status">服务已停止</small>}
+          {!busy && !error && isStopped && <small role="status">服务已停止</small>}
           {busy ? (
-            <div className="con-loading">
+            <div className="con-loading" role="status">
               <LoaderCircle size={15} />
               {progress || '正在连接…'}
               {!progress && (

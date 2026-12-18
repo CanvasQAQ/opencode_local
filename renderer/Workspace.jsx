@@ -1,24 +1,20 @@
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { SessionList, SessionContext } from './SessionList'
-import { promptSettings, referenceHint } from './sessions.mjs'
+import { promptSettings, referenceHint, sessionFamily } from './sessions.mjs'
 import ServerActions from './ServerActions'
 import ServiceMenu, { serviceProgress } from './ServiceMenu'
 import { Notice } from './Feedback'
-import { useCallback, useEffect, useState, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useState, useRef } from 'react'
 import {
   CircleCheck,
-  Copy,
   FolderPlus,
   Folder,
   ChevronUp,
   Play,
   Power,
   Archive,
-  ArchiveRestore,
   Search,
-  Trash2,
-  Pencil,
   Ellipsis,
   X,
   PanelLeft,
@@ -29,14 +25,11 @@ import {
   Sun,
   Moon,
   Monitor,
-  GitFork,
   RotateCw,
   LoaderCircle,
   SquarePen,
   Server,
   ArrowLeft,
-  Settings2,
-  ListChecks,
 } from 'lucide-react'
 import { clean, defaultsFor, leaf, post, remote, useDirectory } from './sync'
 import { Approval, Icon, Transcript } from './Messages'
@@ -48,6 +41,8 @@ import { keyOf } from './permission-lock.cjs'
 import { sessionReminders } from './session-reminders.mjs'
 import { exceedsImageLimit } from './image-limits.mjs'
 import { useConsultation } from './useConsultation'
+import TodoList from './TodoList'
+import { todoProgress } from './todos.mjs'
 
 function canonicalPath(info) {
   const value = info?.directory
@@ -543,15 +538,20 @@ function Project({
     const timer = setTimeout(() => setCopied(''), 1600)
     return () => clearTimeout(timer)
   }, [copied])
-  function showContext(e, session) {
+  function showContext(e, session, rename = false) {
     if (!session) return
     e.preventDefault()
     const rect = e.currentTarget.getBoundingClientRect()
-    menu(false)
-    setContext({ session, x: e.clientX || rect.left + 10, y: e.clientY || rect.bottom })
+    const top = e.type === 'click'
+    setContext({
+      id: session.id,
+      top,
+      rename,
+      x: top ? rect.left : e.clientX || rect.left + 10,
+      y: top ? rect.bottom + 4 : e.clientY || rect.bottom,
+    })
   }
   async function copyID(value) {
-    menu(false)
     try {
       await navigator.clipboard.writeText(value)
       setCopied(value)
@@ -579,14 +579,11 @@ function Project({
   }
   const [tab, setTab] = useState(''),
     [query, filter] = useState(''),
-    [archive, archived] = useState(false),
-    [options, menu] = useState(false)
+    [archive, archived] = useState(false)
   const openFile = useCallback((file) => {
     link(file)
     setTab('files')
   }, [])
-  const [renaming, rename] = useState(false),
-    [showTasks, tasks] = useState(false)
   const composer = useRef({}),
     search = useRef(),
     alive = useRef(true)
@@ -596,6 +593,10 @@ function Project({
   const { sending, stopping } = draft
   const canSubmit = online && d.ready && d.configReady
   const current = d.session.find((s) => s.id === id)
+  const target = context && d.session.find((s) => s.id === context.id)
+  function closeContext() {
+    setContext((open) => (open === context ? null : open))
+  }
   const consultation = useConsultation({
     api,
     d,
@@ -630,20 +631,42 @@ function Project({
     collapse,
   })
   const status = d.session_status[id]?.type
-  const busy =
-    online &&
-    !!id &&
-    (stopping || d.awaitingStatus.has(id) || status === 'busy' || status === 'retry')
-  const todos = d.todo[id] || []
+  function running(key) {
+    return (
+      drafts[prefix + key]?.stopping ||
+      d.awaitingStatus.has(key) ||
+      ['busy', 'retry'].includes(d.session_status[key]?.type)
+    )
+  }
+  function locked(key) {
+    const item = drafts[prefix + key]
+    return !!(
+      running(key) ||
+      item?.sending ||
+      item?.consultation?.controller ||
+      d.permission[key]?.length ||
+      d.question[key]?.length
+    )
+  }
+  const busy = online && !!id && running(id)
+  const todos = d.todo[id]
+  const progress = useMemo(() => todoProgress(todos), [todos])
   const requests = [...(d.permission[id] || []), ...(d.question[id] || [])]
   const childRequest =
     id &&
     d.session.find(
       (s) => s.parentID === id && (d.permission[s.id]?.length || d.question[s.id]?.length),
     )
+  const taskRunning =
+    busy &&
+    d.live &&
+    !stopping &&
+    status !== 'retry' &&
+    !requests.length &&
+    !childRequest &&
+    progress?.current >= 0
   function go(sessionID = '') {
-    menu(false)
-    rename(false)
+    setContext(null)
     report('')
     navigate(sessionID)
     archived(false)
@@ -698,10 +721,6 @@ function Project({
   }, [id, current, d.ready, sending])
   useEffect(() => {
     function hot(e) {
-      if (e.key === 'Escape') {
-        menu(false)
-        rename(false)
-      }
       if (!e.metaKey && !e.ctrlKey) return
       const key = e.key.toLowerCase()
       if (key === 'n') {
@@ -722,42 +741,56 @@ function Project({
     addEventListener('keydown', hot)
     return () => removeEventListener('keydown', hot)
   })
-  async function action(name, value) {
-    menu(false)
-    if (!id || !online || !alive.current) return
+  async function action(name, value, menuID) {
+    const key = menuID ?? id
+    const session = d.session.find((s) => s.id === key)
+    if (!session || !online || !alive.current) return
+    if (menuID && name !== 'rename' && locked(key)) return
     if (name === 'abort' && draft.stopping) return
-    const url = '/session/' + id
+    const url = '/session/' + encodeURIComponent(key)
+    const selected = () => alive.current && key === id && sid.current === key
+    const label = '「' + (session.title || '未命名会话') + '」'
     try {
       if (name === 'delete') {
-        if (!confirm('永久删除该会话及其关联记录？')) return
+        for (const related of sessionFamily(d.session, key)) {
+          const pending = drafts[prefix + related]
+          if (locked(related) || (pending && hasUnsentWork(pending)))
+            throw Error('该会话或子会话有进行中的任务或未发送的内容，请先处理')
+        }
+        if (!confirm('永久删除会话' + label + '及关联的子会话和记录？\n' + key)) return
         await api(url, { method: 'DELETE' })
-        go()
+        if (selected()) go()
       } else if (name === 'archive' || name === 'rename') {
         await api(url, {
           method: 'PATCH',
           body:
             name === 'rename'
               ? { title: value }
-              : { time: { archived: current.time?.archived ? 0 : Date.now() } },
+              : { time: { archived: session.time?.archived ? 0 : Date.now() } },
         })
-        if (name === 'archive') go()
-        rename(false)
+        if (name === 'rename') {
+          if (alive.current) void reconcile(false)
+          return true
+        }
+        if (selected()) go()
       } else if (name === 'fork') {
         const result = await post(api, url + '/fork', { messageID: value })
         await refresh()
-        if (alive.current) go(result.id)
+        if (selected()) go(result.id)
         return
       } else if (name === 'summarize') {
-        const last = d.message[id]?.findLast((m) => m.role === 'user' && m.model)?.model
-        const model = d.models.find(
-          (m) =>
-            m.key ===
-            (draft.model ||
-              defaultsFor(d, id, draft.agent).model ||
-              last?.providerID + '/' + last?.modelID),
-        )
-        if (!model) throw Error('请先在输入栏选择压缩使用的模型')
-        if (!confirm('压缩当前会话上下文？')) return
+        const item = drafts[prefix + key]
+        const last = d.message[key]?.findLast((m) => m.role === 'user' && m.model)?.model
+        const modelKey =
+          item?.model ||
+          defaultsFor(d, key, item?.agent).model ||
+          (last && last.providerID + '/' + last.modelID)
+        const model = d.models.find((m) => m.key === modelKey)
+        if (!model) throw Error('请先打开该会话，在输入栏选择压缩使用的模型')
+        const prompt = selected()
+          ? '压缩当前会话上下文？'
+          : '使用 ' + model.key + ' 压缩会话' + label + '的上下文？\n' + key
+        if (!confirm(prompt)) return
         await post(api, url + '/summarize', {
           modelID: model.id,
           providerID: model.providerID,
@@ -781,7 +814,7 @@ function Project({
           return
         await post(api, url + '/' + name, value ? { messageID: value } : {})
       }
-      if (alive.current) await reconcile()
+      if (alive.current) await reconcile(selected() && name !== 'archive' && name !== 'delete')
     } catch (e) {
       if (alive.current) report(e.message)
     } finally {
@@ -990,8 +1023,7 @@ function Project({
         context={showContext}
         open={(key) => {
           navigate(key)
-          menu(false)
-          rename(false)
+          setContext(null)
         }}
       />
       {plugins.sidebar}
@@ -1001,14 +1033,23 @@ function Project({
     <>
       {!collapsed && side(list)}
       {plugins.extras}
-      {context && (
+      {target && (
         <SessionContext
           target={context}
-          actions={plugins.sessionMenu(context.session, () => setContext(null))}
-          current={id}
-          close={() => setContext(null)}
+          session={target}
+          actions={!context.top && plugins.sessionMenu(target, closeContext)}
+          online={online}
+          busy={locked(target.id)}
+          run={(name, value) => action(name, value, target.id)}
+          close={closeContext}
           copy={copyID}
-          insert={(key) => requestAnimationFrame(() => composer.current.insertID?.(key))}
+          insert={
+            target.id !== id &&
+            ((key) =>
+              requestAnimationFrame(() => {
+                if (sid.current === id) composer.current.insertID?.(key)
+              }))
+          }
         />
       )}
       {copied && (
@@ -1024,67 +1065,23 @@ function Project({
           )}
           <span className="crumb">{leaf(directory)}</span>
           <span className="dim">/</span>
-          {renaming ? (
-            <form
-              className="rename"
-              onSubmit={(e) => {
-                e.preventDefault()
-                const name = e.target.elements.title.value.trim()
-                if (name) action('rename', name)
-              }}
-            >
-              <Input autoFocus name="title" aria-label="会话名称" defaultValue={current?.title} />
-              <Button type="submit" variant="neutral" size="sm">
-                保存
-              </Button>
-            </form>
-          ) : (
-            <b
-              className="sessionTitle"
-              title={current?.id}
-              onContextMenu={(e) => showContext(e, current)}
-              onDoubleClick={() => current && rename(true)}
-            >
-              {current?.title || '新会话'}
-            </b>
-          )}
+          <b
+            className="sessionTitle"
+            title={current?.id}
+            onContextMenu={(e) => showContext(e, current)}
+            onDoubleClick={(e) => online && showContext(e, current, true)}
+          >
+            {current?.title || '新会话'}
+          </b>
           {current && (
             <Icon
               icon={Ellipsis}
               title="会话操作"
-              active={options}
-              onClick={() => menu(!options)}
+              aria-haspopup="dialog"
+              aria-expanded={!!context?.top}
+              active={context?.top}
+              onClick={(e) => showContext(e, current)}
             />
-          )}
-          {options && current && (
-            <>
-              <div className="dismiss" onClick={() => menu(false)} />
-              <div className="actions">
-                <button title={id} onClick={() => copyID(id)}>
-                  <Copy size={15} />
-                  复制会话 ID
-                </button>
-                {[
-                  [Pencil, '重命名', 'rename'],
-                  [GitFork, '分叉会话', 'fork'],
-                  [Settings2, '压缩上下文', 'summarize'],
-                  [ArchiveRestore, current.time.archived ? '恢复会话' : '归档会话', 'archive'],
-                  [Trash2, '删除会话', 'delete'],
-                ].map(([Glyph, label, name]) => (
-                  <button
-                    key={name}
-                    disabled={!online || (busy && name !== 'rename')}
-                    onClick={() => {
-                      menu(false)
-                      name === 'rename' ? rename(true) : action(name)
-                    }}
-                  >
-                    <Glyph size={15} />
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </>
           )}
           <div className="spacer" />
           {online && (!d.live || !d.configReady) && <small>同步中</small>}
@@ -1140,19 +1137,8 @@ function Project({
               恢复已撤销的更改
             </button>
           )}
-          {!!todos.length && (
-            <div className="todos">
-              <button onClick={() => tasks(!showTasks)}>
-                <ListChecks size={15} />
-                任务 {todos.filter((t) => t.status === 'completed').length}/{todos.length}
-              </button>
-              {showTasks &&
-                todos.map((t, i) => (
-                  <div key={i}>
-                    {t.status === 'completed' ? '✓' : '·'} {t.content}
-                  </div>
-                ))}
-            </div>
+          {progress && (
+            <TodoList key={id} progress={progress} running={taskRunning} composer={composer} />
           )}
           {requests.slice(0, 1).map((item) => (
             <Approval
@@ -1161,7 +1147,7 @@ function Project({
               renderAction={plugins.renderAction}
             />
           ))}
-          {busy && (
+          {busy && !taskRunning && (!requests.length || stopping || status === 'retry') && (
             <div className="running row">
               <LoaderCircle size={14} className="spin" />
               {stopping ? '正在停止' : status === 'retry' ? '服务端正在重试' : '正在执行'}

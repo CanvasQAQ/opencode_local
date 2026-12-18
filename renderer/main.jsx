@@ -29,7 +29,8 @@ function App() {
     desktop.read().then((data) => {
       setPreferences(data)
       handle(data.state)
-      if (data.state.phase === 'idle' && data.profiles[0]?.auto) onConnect(data.profiles[0])
+      const recent = data.profiles[0]
+      if (data.state.phase === 'idle' && recent?.auto && !recent.stopped) onConnect(recent)
     })
     return off
   }, [])
@@ -67,11 +68,13 @@ function App() {
         profiles: preferences.profiles,
         phase: status.phase,
         error,
+        clearError: () => report(''),
         onConnect,
         onService: async (action, profile) => {
           report('')
           const result = await desktop.service({ action, profile })
           if (result?.error) report(result.error)
+          if (result?.stopped) setPreferences(await desktop.read())
           return result
         },
         theme,

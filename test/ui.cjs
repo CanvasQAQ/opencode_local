@@ -98,6 +98,11 @@ async function run() {
         document.querySelector('button[aria-label="模型与思考强度"]')?.value === 'demo/code',
     )
     const picker = button('模型与思考强度')
+    if (process.argv[2] === 'todos') {
+      await require('./todos-ui.cjs')({ app, page, button, input, send })
+      assert.deepEqual(errors, [])
+      return
+    }
     if (process.argv[2] === 'consultation') {
       await require('./consultation-ui.cjs')({ app, page, button, input, send, visible, output })
       assert.deepEqual(errors, [])
@@ -832,49 +837,10 @@ async function run() {
     await button('结束').click()
     await button('关闭面板').click()
     console.log('✓ Opened and closed the fixture terminal through the authenticated WebSocket')
+    await require('./todos-ui.cjs')({ app, page, button, input, send })
     await button('断开连接').click()
-    await button('高级设置').click()
     await visible(productName)
-    await page.locator('.con-brand img').evaluate((mark) => mark.decode())
-    assert.equal(await page.getByLabel('启动前缀', exact).inputValue(), 'fixture-prefix')
-    assert.equal(await page.getByLabel('启动前缀', exact).evaluate((el) => el.type), 'text')
-    assert.equal(await page.getByLabel('服务未运行时自动启动').isChecked(), true)
-    for (const label of ['服务用户名', '服务密码', 'SSH 端口'])
-      assert.equal(await page.getByLabel(label, exact).count(), 0)
-    await require('./service-ui.cjs').fromConnect({ app, page, button, output })
-    await button('新建连接').click()
-    await button('高级设置').click()
-    assert.equal(await page.getByLabel('服务未运行时自动启动').isChecked(), true)
-    assert.equal(await page.getByLabel('启动应用时自动连接').isChecked(), true)
-    await page.screenshot({
-      path: path.join(output, 'connection.png'),
-      scale: 'css',
-    })
-    const host = page.locator('input[name="host"]')
-    assert.equal(await host.getAttribute('data-slot'), 'input')
-    assert.equal(await host.evaluate((el) => getComputedStyle(el).height), '36px')
-    assert.notEqual(await host.evaluate((el) => getComputedStyle(el).boxShadow), 'none')
-    await host.fill('fixture-host')
-    const themeColor = () =>
-      page.evaluate(() =>
-        getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(),
-      )
-    assert.equal(await themeColor(), '#fdfcfa')
-    await button('深色').click()
-    await page.waitForSelector('html[data-theme="dark"]')
-    assert.equal(await themeColor(), '#120f0e')
-    await page.screenshot({
-      path: path.join(output, 'connection-dark.png'),
-      scale: 'css',
-      animations: 'disabled',
-    })
-    assert.equal(
-      await host.evaluate((el) => getComputedStyle(el).backgroundColor),
-      'rgb(24, 23, 21)',
-    )
-    assert.equal(await host.inputValue(), 'fixture-host')
-    await button('浅色').click()
-    await page.waitForSelector('html[data-theme="light"]')
+    await require('./connect-ui.cjs')({ app, page, button, output })
     assert.deepEqual(await unexpectedResources(), [])
     assert.equal(hits, 0)
     console.log(

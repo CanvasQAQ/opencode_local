@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { Bot, ChevronDown, MessagesSquare, MessageSquare, Search, X } from 'lucide-react'
+import { Bot, ChevronRight, MessagesSquare, MessageSquare, Search, X } from 'lucide-react'
 import { matchesSession } from './sessions.mjs'
 import './consultation.css'
 
@@ -160,7 +160,7 @@ export function ConsultationRecord({ title, rounds }) {
       <summary className="row">
         <MessagesSquare size={15} aria-hidden="true" />
         <span title={title}>{title || '未命名会话'}</span> · {rounds.length} 轮问答
-        <ChevronDown size={14} aria-hidden="true" />
+        <ChevronRight size={14} className="disclosureArrow" aria-hidden="true" />
       </summary>
       <dl>
         {rounds.map(({ question, answer }, i) => (

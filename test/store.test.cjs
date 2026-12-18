@@ -13,7 +13,7 @@ function setup(t) {
   }
   return { safe, dir, store: createStore(dir, safe) }
 }
-const raw = { host: 'demo', prefix: 'example-launcher' }
+const raw = { host: 'demo', port: 4096, prefix: 'example-launcher' }
 
 test('restores a visible prefix, defaults to automatic startup and ignores removed connection fields', (t) => {
   const { store, dir } = setup(t)
@@ -29,6 +29,8 @@ test('restores a visible prefix, defaults to automatic startup and ignores remov
   assert.deepEqual(connection, {
     host: 'demo',
     user: '',
+    sshPort: 2222,
+    autoPort: false,
     port: 4096,
     prefix: raw.prefix,
     startService: true,
@@ -40,7 +42,7 @@ test('restores a visible prefix, defaults to automatic startup and ignores remov
   assert.deepEqual(next.prepare(p).connection, connection)
   assert.doesNotMatch(
     fs.readFileSync(path.join(dir, 'profiles.json'), 'utf8'),
-    /must-not-store|username|sshPort|secret/,
+    /must-not-store|username|secret/,
   )
   const changed = next.prepare({ ...p, host: 'other' })
   assert.equal(changed.connection.prefix, raw.prefix)
@@ -51,7 +53,6 @@ test('restores a visible prefix, defaults to automatic startup and ignores remov
 
 test('preserves the prefix when automatic launch is disabled and scopes workspace metadata', (t) => {
   const { store } = setup(t)
-  assert.throws(() => store.prepare({ host: 'demo' }), /前缀/)
   const { profile } = store.prepare({
     ...raw,
     startService: false,
@@ -106,18 +107,21 @@ test('migrates encrypted prefixes without retaining obsolete passwords or losing
   assert.equal(p.prefix, raw.prefix)
   assert.equal(p.auto, false)
   assert.equal(p.startService, false)
+  assert.equal(p.sshPort, 2222)
+  assert.equal(store.prepare(p).connection.port, 4096)
+  assert.equal(store.prepare(p).connection.autoPort, false)
   assert.equal(p.trustConfiguredModels, undefined)
   assert.deepEqual(p.workspace, workspace)
   assert.equal(store.read().theme, 'dark')
   assert.doesNotMatch(
     fs.readFileSync(path.join(dir, 'profiles.json'), 'utf8'),
-    /secret|password|username|sshPort/,
+    /secret|password|username/,
   )
   assert.equal(createStore(dir).read().profiles[0].prefix, raw.prefix)
 })
 
 test('keeps unreadable legacy data recoverable and allows replacing the prefix without keychain access', (t) => {
-  const { dir } = setup(t)
+  const { dir, safe } = setup(t)
   const secret = Buffer.from(JSON.stringify({ prefix: raw.prefix }))
     .reverse()
     .toString('base64')
@@ -150,6 +154,10 @@ test('keeps unreadable legacy data recoverable and allows replacing the prefix w
     secret,
   )
   assert.throws(() => store.prepare(p), /重新填写/)
+  const readonly = store.prepare({ ...p, startService: false })
+  assert.equal(readonly.connection.prefixUnavailable, true)
+  store.remember(readonly.profile)
+  assert.equal(createStore(dir, safe).read().profiles[0].prefix, raw.prefix)
   store.remember(store.prepare({ ...p, prefix: 'replacement' }).profile)
   assert.doesNotMatch(
     fs.readFileSync(path.join(dir, 'profiles.json'), 'utf8'),
@@ -181,4 +189,105 @@ test('plugin preferences stay private and scoped to connection and current proje
   assert.throws(() => restored.settings(plugin, data))
   assert.equal(restored.settings(plugin, { ...data, directory: '/b' }).value, undefined)
   assert.throws(() => restored.settings(plugin, { ...data, id: 'missing' }))
+})
+
+test('host-only chooses automatic ports and keeps the verified port tied to the exact SSH account', (t) => {
+  const { store, dir } = setup(t)
+  const { connection, profile } = store.prepare({ host: 'dev_alias' })
+  assert.deepEqual(connection, {
+    host: 'dev_alias',
+    user: '',
+    sshPort: undefined,
+    port: undefined,
+    autoPort: true,
+    prefix: '',
+    startService: true,
+  })
+  store.remember({ ...profile, port: 31789 })
+  const saved = createStore(dir).read().profiles[0]
+  const workspace = { projects: ['/a'], directory: '/a', sessionID: 'ses_a' }
+  store.workspace(saved.id, workspace)
+  for (const form of [
+    saved,
+    { id: saved.id, host: saved.host, port: '' },
+    { ...saved, port: 9999 },
+  ]) {
+    const request = store.prepare(form)
+    assert.equal(request.connection.port, 31789)
+    assert.equal(request.profile.id, saved.id)
+    assert.deepEqual(request.profile.workspace, workspace)
+  }
+  for (const change of [{ user: 'other' }, { host: 'other' }, { sshPort: '2222' }]) {
+    const request = store.prepare({ ...saved, ...change })
+    assert.notEqual(request.profile.id, saved.id)
+    assert.equal(request.connection.port, undefined)
+    assert.deepEqual(request.profile.workspace.projects, [])
+  }
+  store.service({ ...saved, port: 52431 }, false)
+  store.service({ ...saved, port: 52431 }, true)
+  const stopped = createStore(dir).read().profiles[0]
+  assert.deepEqual(stopped.workspace, workspace)
+  assert.equal(stopped.port, 52431)
+  assert.equal(stopped.stopped, true)
+  assert.equal(stopped.auto, true)
+  assert.equal(stopped.startService, true)
+  assert.equal(store.prepare(stopped).connection.resume, true)
+  store.service({ ...saved, port: 52431 }, false)
+  assert.equal(createStore(dir).read().profiles[0].stopped, false)
+})
+
+test('explicit ports are validated individually and remain pinned across reconnect', (t) => {
+  const { store } = setup(t)
+  for (const field of ['sshPort', 'port'])
+    for (const invalid of [0, 65536, '2e3', 'NaN', '1 -F', [], true])
+      assert.throws(() => store.prepare({ ...raw, [field]: invalid }), /端口/)
+  const { profile } = store.prepare({ host: 'server', user: 'user', sshPort: '22', port: '4567' })
+  store.remember(profile)
+  const { connection } = store.prepare(store.read().profiles[0])
+  assert.equal(connection.sshPort, 22)
+  assert.equal(connection.port, 4567)
+  assert.equal(connection.autoPort, false)
+  assert.equal(connection.prefix, '')
+})
+
+test('switching from a pinned port to automatic keeps workspace and plugin settings only for the same service', (t) => {
+  const { store } = setup(t)
+  const { profile } = store.prepare({ ...raw, port: 52301 })
+  store.remember(profile)
+  const workspace = { projects: ['/project'], directory: '/project', sessionID: 'ses_a' }
+  store.workspace(profile.id, workspace)
+  const settings = { id: profile.id, directory: workspace.directory }
+  store.settings('sample', { ...settings, value: { valid: true } })
+  const request = store.prepare({ ...profile, port: '' })
+  assert.equal(request.connection.port, 52301)
+  assert.equal(request.connection.autoPort, true)
+  const changed = store.remember({ ...request.profile, port: 52302 })
+  assert.notEqual(changed.id, profile.id)
+  assert.deepEqual(changed.workspace.projects, [])
+  const retained = store.remember(request.profile)
+  assert.equal(retained.id, profile.id)
+  assert.deepEqual(retained.workspace, workspace)
+  assert.deepEqual(store.settings('sample', settings).value, { valid: true })
+})
+
+test('stopping from a fresh form suppresses every matching history entry even after app exit', (t) => {
+  const { store, dir } = setup(t)
+  const others = [{ user: 'other' }, { host: 'other' }, { sshPort: '22' }, { port: 4097 }]
+  for (const patch of [...others, {}, {}])
+    store.remember(store.prepare({ ...raw, ...patch }).profile)
+  const fresh = store.prepare({ ...raw, startService: false }).profile
+  store.service(fresh, true)
+  const restored = createStore(dir)
+  const profiles = restored.read().profiles
+  assert.deepEqual(
+    profiles.map((p) => !!p.stopped),
+    [true, true, false, false, false, false],
+  )
+  assert.ok(profiles.every((p) => p.auto && p.startService))
+  restored.service(profiles[0], false)
+  assert.ok(
+    createStore(dir)
+      .read()
+      .profiles.every((p) => !p.stopped),
+  )
 })

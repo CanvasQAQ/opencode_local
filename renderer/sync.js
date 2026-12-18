@@ -132,7 +132,7 @@ export function useDirectory(
   const [configRevision, reload] = useState(0)
   const [, draw] = useState(0)
   const update = useCallback(() => draw((n) => n + 1), [])
-  const seq = useRef({})
+  const seq = useRef({ todo: 0 })
   const refresh = useCallback(async () => {
     const k = (seq.current.list = 1 + (seq.current.list || 0))
     const rows = await pages(api, '/session')
@@ -253,6 +253,8 @@ export function useDirectory(
         }
         if (event.type.startsWith('permission.')) seq.current.permission++
         if (event.type.startsWith('question.')) seq.current.question++
+        // Even an unchanged todo event supersedes an older HTTP snapshot.
+        if (event.type === 'todo.updated' && p.sessionID === selected.current) seq.current.todo++
         if (event.type.startsWith('session.')) seq.current.session_status++
         if (['session.status', 'session.idle', 'session.error'].includes(event.type)) {
           if (p.status?.type === 'retry') pauseQueues(p.sessionID)
@@ -365,13 +367,21 @@ export function useDirectory(
     if (!online || !sessionID || !exists) return
     const controller = new AbortController()
     const { signal } = controller
-    history.load(sessionID)
+    const request = ++seq.current.todo
     api('/session/' + sessionID + '/todo', { signal })
       .then((items) => {
+        if (signal.aborted || request !== seq.current.todo || !Array.isArray(items)) return
         d.todo[sessionID] = items
         update()
       })
       .catch(() => {})
+    return () => controller.abort()
+  }, [sessionID, exists, online, api, d.live, configRevision, projectRevision])
+  useEffect(() => {
+    if (!online || !sessionID || !exists) return
+    const controller = new AbortController()
+    const { signal } = controller
+    history.load(sessionID)
     api('/session/' + sessionID + '/children', { signal })
       .then((children) => {
         for (const child of children)
