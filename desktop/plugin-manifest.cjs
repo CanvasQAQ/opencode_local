@@ -72,7 +72,7 @@ function namedList(values, field, normalize) {
   })
 }
 
-function validateManifest(manifest, signed = false) {
+function validateManifest(manifest) {
   check(manifest && typeof manifest === 'object')
   const { api, id, name, version, description } = manifest
   check(api === 1 || api === 2)
@@ -81,7 +81,7 @@ function validateManifest(manifest, signed = false) {
     typeof version === 'string' && /^\d{1,8}\.\d{1,8}\.\d{1,8}$/.test(version),
     '插件版本号应为三段数字',
   )
-  const base = { api, id, name: label(name, 64), version, signed }
+  const base = { api, id, name: label(name, 64), version }
   if (description !== undefined) base.description = label(description, 500)
   if (manifest.server !== undefined) {
     const server = manifest.server

@@ -50,8 +50,8 @@ const initial = () => ({
   configReady: false,
   configRevision: 0,
 })
-// Only the open project mounts an editor or runs plugins. This lightweight
-// controller survives navigation and owns the project's independent event state.
+// Only the open project mounts an editor and ordinary plugin workers. Approval
+// requests, reminders and queued prompts follow the project across navigation.
 export function createProject(host, directory) {
   const { desk, attempts, drafts } = host
   const d = initial()
@@ -119,6 +119,17 @@ export function createProject(host, directory) {
   }
   function update() {
     if (project.closed) return
+    if (project.online && d.ready && d.live && attempts.size) {
+      const pending = new Set(
+        Object.values(d.permission)
+          .flat()
+          .map((item) => keyOf(directory, item)),
+      )
+      for (const [key, state] of attempts) {
+        if ((state.done || state.failed) && key.startsWith(prefix) && !pending.has(key))
+          attempts.delete(key)
+      }
+    }
     outbox.check()
     view.changed()
   }
@@ -565,6 +576,8 @@ export function createProject(host, directory) {
       outbox.check()
       desk.changed()
     }
+    // A permission can arrive while the window is not painting frames.
+    if (type.startsWith('permission.')) return update()
     if (!frame)
       frame = requestAnimationFrame(() => {
         frame = 0

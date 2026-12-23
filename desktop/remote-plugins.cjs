@@ -96,8 +96,7 @@ function confirmation(info, profile, directory, operation, before, version, prev
           info.id,
           installing ? info.digest : metadata(previous.header)?.digest || info.digest,
         ),
-      installing &&
-        '版本 ' + info.version + (info.signed ? ' · 已验证签名' : ' · 未签名，请核实来源'),
+      installing && '版本 ' + info.version,
       installing && '脚本以远端服务账号的权限运行，可访问会话、文件和网络。规则会写入项目目录。',
       '将重新加载当前项目实例。其他连接到此项目的客户端也会受到影响。',
     ]

@@ -1,6 +1,6 @@
 # OpenCode Local 插件开发 · API 2
 
-普通插件用一个 `manifest.json` 和一个 `index.js` 就能运行。开发和安装都不需要客户端源码、发布私钥或 npm 依赖。目录示例可直接加载。
+普通插件用一个 `manifest.json` 和一个 `index.js` 就能运行。开发和安装都不需要客户端源码或 npm 依赖。目录示例可直接加载。
 
 ## 试运行
 
@@ -14,7 +14,7 @@ node pack.cjs template
 node pack.cjs examples/session-summary
 ```
 
-只需发送 `dist/` 下对应的 `.chamber-plugin` 文件。接收者可拖入插件管理窗口，或选择「从文件安装」。未签名包需要用户确认。输出目录可作为第二个参数指定。同一 ID 代表同一插件，更新时保持 ID 不变。
+打包时可用第二个参数指定输出目录，默认为 `dist/`。只需发送对应的 `.chamber-plugin` 文件。接收者可拖入插件管理窗口，或选择「从文件安装」，核对权限后确认。同一 ID 代表同一插件，更新时保持 ID 不变。
 
 [会话速览](examples/session-summary/index.js) 展示了会话菜单、消息菜单、侧面板、设置和事件。会话统计只包含客户端已经加载的消息。开发时可让编辑器加载 [api.d.ts](api.d.ts) 查看补全。复制模板到其他层级后相应调整注释中的相对路径。
 
@@ -47,9 +47,9 @@ function activate(api) {
 
 - 插件、命令和设置 ID 以英文字母开头，后面可以包含数字、下划线、点、连字符，最多 64 个字符，避开原型属性和保留 ID `permission-review`。版本使用三段数字。
 - `permissions` 必填，按需申请。后台插件可以省略 `commands`。在 `activate(api)` 中为每条命令注册同名回调。注册和事件订阅同步返回取消函数，其他 API 返回 Promise，记得 `await` 并处理失败。
-- `settings` 支持 `text`（最多 4096 个字符）和 `boolean`。宿主生成设置表单，按连接、项目和插件保存。插件可以读取自己声明的设置。签名与未签名版本的数据分开存储。
+- `settings` 支持 `text`（最多 4096 个字符）和 `boolean`。宿主生成设置表单，按连接、项目和插件 ID 保存。插件可以读取自己声明的设置。
 - 客户端入口运行在独立 Worker 中，使用普通 JavaScript。不要写 `import`、`export` 或依赖 Node.js、DOM、React、客户端内部状态。多文件工程需自行构建成一个独立的 `index.js`，保留顶层 `function activate(api)`。打包器只读取清单、入口和显式声明的 `server.js`，整个文件不得超过 2 MB。
-- 代码和默认设置对安装者可见，切勿嵌入凭据。普通插件无需签名。签名也不会授予 Worker 额外权限。原生审批扩展使用保留 ID `permission-review`，在客户端源码仓库执行 `npm run plugin:build` 即可免签打包。
+- 代码和默认设置对安装者可见，切勿嵌入凭据。
 
 ## 可选的服务端脚本
 

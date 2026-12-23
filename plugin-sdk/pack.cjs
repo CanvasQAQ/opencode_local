@@ -3,7 +3,6 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const { Script } = require('node:vm')
-const { sign } = require('node:crypto')
 
 const limit = 2 * 1024 * 1024
 
@@ -41,12 +40,9 @@ function readWorker(folder) {
   return { ...manifest, script, serverScript }
 }
 
-function archive(plugin, signingKey) {
+function archive(plugin) {
   const payload = JSON.stringify(plugin)
-  const envelope = { payload }
-  if (signingKey)
-    envelope.signature = sign(null, Buffer.from(payload), signingKey).toString('base64')
-  const bytes = Buffer.from(JSON.stringify(envelope))
+  const bytes = Buffer.from(JSON.stringify({ payload }))
   if (bytes.byteLength > limit) throw Error('插件包不能超过 2 MB')
   return bytes
 }
@@ -70,7 +66,7 @@ if (require.main === module) {
     const [folder, out = 'dist'] = process.argv.slice(2)
     if (!folder || process.argv.length > 4) throw Error('用法 node pack.cjs <插件目录> [输出目录]')
     const plugin = readWorker(folder)
-    console.log('已打包（未签名）', write(archive(plugin), plugin.id, plugin.version, out))
+    console.log('已打包', write(archive(plugin), plugin.id, plugin.version, out))
   } catch (error) {
     console.error(error.message)
     process.exitCode = 1

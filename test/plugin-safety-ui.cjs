@@ -4,7 +4,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { setting } = require('./navigation.cjs')
 
-// Serialized as a normal unsigned development plugin. All checks run in its worker.
+// Serialized as a development plugin. All checks run in its worker.
 function activate(api) {
   api.commands.register('check', async () => {
     const failures = []
@@ -92,6 +92,6 @@ module.exports = async function checkPluginSafety({ app, page, button, input, da
   await input.fill('')
   assert.match(text, /权限隔离和存储读写通过/)
   console.log(
-    '✓ Unsigned worker denied DOM, desktop, undeclared reads, network and eval while allowing scoped storage',
+    '✓ Worker denied DOM, desktop, undeclared reads, network and eval while allowing scoped storage',
   )
 }

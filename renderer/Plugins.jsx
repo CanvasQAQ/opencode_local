@@ -1,4 +1,11 @@
-import React, { createContext, useContext, useEffect, useRef, useState } from 'react'
+import React, {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import { createPortal } from 'react-dom'
 import { Button } from '@/components/ui/button'
 import Select from './Select'
@@ -47,7 +54,74 @@ async function nativeExtension(digest, onFailure) {
       </PluginBoundary>
     )
   }
-  return { Controls: wrap(plugin.Controls), Action: wrap(plugin.Action), digest }
+  // Controls owns the approval switch, pending checks and history. Keep its
+  // portal target stable across toolbar unmounts, including for older packages.
+  const slots = new WeakMap()
+  let nextKey = 0
+  function slot(api, create = true) {
+    if (create && !slots.has(api)) {
+      const target = document.createElement('div')
+      target.style.display = 'contents'
+      slots.set(api, {
+        key: ++nextKey,
+        target,
+        pluginRef: { current: null },
+        mount(parent) {
+          parent.append(target)
+          return () => target.remove()
+        },
+      })
+    }
+    return slots.get(api)
+  }
+  return { Controls: wrap(plugin.Controls), Action: wrap(plugin.Action), digest, slot }
+}
+
+const ProjectApproval = React.memo(function ProjectApproval({
+  project,
+  slot,
+  extension,
+  pinned,
+  id,
+  selectedID,
+}) {
+  useSyncExternalStore(project.subscribe, project.version)
+  const { api, d, directory, host, online, reconcile, report, update } = project
+  return createPortal(
+    <extension.Controls
+      {...{ api, d, directory, online, reconcile, report, update, id, pinned, selectedID }}
+      profileID={host.id}
+      attempts={host.attempts}
+      pluginRef={slot.pluginRef}
+      digest={extension.digest}
+    />,
+    slot.target,
+  )
+})
+
+export function ProjectApprovals({ desk }) {
+  const { extension, plugins } = usePlugin()
+  if (!extension) return null
+  const native = plugins.find((p) => p.digest === extension.digest)
+  const pinned = native?.pins.includes('controls') || native?.api === 1
+  const items = []
+  for (const host of desk.hosts.values()) {
+    for (const project of host.projects.values()) {
+      const id = project.current()
+      // Each verified project connection gets a fresh API object. Never reuse
+      // an authorization across reconnects, removals or different SSH hosts.
+      const slot = extension.slot(project.api, id !== null)
+      if (!slot) continue
+      items.push(
+        <ProjectApproval
+          key={slot.key}
+          {...{ project, slot, extension, pinned, id }}
+          selectedID={host.selected(project.directory)}
+        />,
+      )
+    }
+  }
+  return items
 }
 
 export function Plugins({ children }) {

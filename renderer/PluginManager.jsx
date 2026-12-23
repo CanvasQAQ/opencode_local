@@ -38,7 +38,7 @@ function Tool({ label, icon: Glyph, ...props }) {
 function PluginRow({ plugin, manage, busy, connected, openSettings, openServer, full }) {
   const [open, expand] = useState(false)
   const [removing, ask] = useState(false)
-  const { name, id, version, problem, developer, signed, enabled, runtime, pins } = plugin
+  const { name, id, version, problem, developer, enabled, runtime, pins } = plugin
   const native = runtime === 'native'
   const commands =
     native && plugin.api === 1
@@ -47,7 +47,6 @@ function PluginRow({ plugin, manage, busy, connected, openSettings, openServer, 
   const settings = native || plugin.settings.length > 0
   const client = !plugin.server || settings || plugin.commands.length || plugin.permissions.length
   const details = useId()
-  const source = developer ? '开发目录 · 未签名' : signed ? '签名已验证' : '未签名'
   const modify = (action, data) => manage({ action, id, ...data })
 
   return (
@@ -130,7 +129,7 @@ function PluginRow({ plugin, manage, busy, connected, openSettings, openServer, 
         <div className="row">
           <small>
             {id}
-            {!problem && ' · ' + source}
+            {developer && ' · 开发目录'}
           </small>
           <div className="spacer" />
           {developer ? (

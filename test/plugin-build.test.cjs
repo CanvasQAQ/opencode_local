@@ -1,7 +1,6 @@
 'use strict'
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { generateKeyPairSync } = require('node:crypto')
 const { execFileSync } = require('node:child_process')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -19,72 +18,60 @@ function scratch(t) {
   return dir
 }
 
-test('standalone packer needs no host, key or dependencies and includes only plugin inputs', (t) => {
+test('standalone packer needs no host or dependencies and includes only plugin inputs', (t) => {
   const cwd = scratch(t)
   fs.copyFileSync(path.join(sdk, 'pack.cjs'), path.join(cwd, 'pack.cjs'))
   fs.cpSync(example, path.join(cwd, 'sample'), { recursive: true })
   fs.writeFileSync(path.join(cwd, 'sample', '.env'), 'SENTINEL')
-  execFileSync(process.execPath, ['pack.cjs', 'sample'], { cwd })
-  const bytes = fs.readFileSync(path.join(cwd, 'dist', 'session-summary-1.0.0.chamber-plugin'))
+  const output = execFileSync(process.execPath, ['pack.cjs', 'sample'], { cwd, encoding: 'utf8' })
+  const file = path.join('dist', 'session-summary-1.0.0.chamber-plugin')
+  assert.equal(output.trim(), '已打包 ' + file)
+  const bytes = fs.readFileSync(path.join(cwd, file))
   assert.ok(!bytes.includes('SENTINEL'))
-  assert.equal(JSON.parse(bytes).signature, undefined)
+  assert.deepEqual(Object.keys(JSON.parse(bytes)), ['payload'])
   const pkg = verifyPackage(bytes)
   assert.equal(pkg.info.id, 'session-summary')
-  assert.equal(pkg.info.signed, false)
   assert.equal(pkg.script, fs.readFileSync(path.join(example, 'index.js'), 'utf8'))
 })
 
-test('default approval build needs no signing key, while --sign still requires one', (t) => {
+test('project CLI builds approval by default and rejects unsupported options', (t) => {
   const cwd = scratch(t)
   const cli = path.join(__dirname, '../scripts/build-plugin.cjs')
   const { version } = require('../modules/auto-approval/manifest.json')
-  const env = { ...process.env, HOME: cwd, USERPROFILE: cwd }
   const build = (...args) =>
-    execFileSync(process.execPath, [cli, ...args], { cwd, env, stdio: 'pipe' })
-  build()
-  const file = path.join(cwd, 'dist', 'plugins', 'quick-approval-' + version + '.chamber-plugin')
-  const bytes = fs.readFileSync(file)
-  assert.equal(Object.hasOwn(JSON.parse(bytes), 'signature'), false)
+    execFileSync(process.execPath, [cli, ...args], { cwd, encoding: 'utf8', stdio: 'pipe' })
+  const file = path.join('dist', 'plugins', 'quick-approval-' + version + '.chamber-plugin')
+  assert.equal(build().trim(), '已打包 ' + file)
+  const bytes = fs.readFileSync(path.join(cwd, file))
+  assert.deepEqual(Object.keys(JSON.parse(bytes)), ['payload'])
   const { info, script, css } = verifyPackage(bytes)
   assert.equal(info.id, 'permission-review')
   assert.equal(info.runtime, 'native')
-  assert.equal(info.signed, false)
   assert.match(script, /export default/)
   assert.ok(css.length > 0)
-  assert.throws(() => build('--sign'), /publisher\.pem|私钥/)
-  assert.deepEqual(fs.readFileSync(file), bytes)
-  assert.equal(
-    fs.existsSync(path.join(cwd, '.config', 'chamber-local-signing', 'publisher.pem')),
-    false,
-  )
+  assert.throws(() => build('--unknown'), /用法 npm run plugin:build/)
+  assert.deepEqual(fs.readFileSync(path.join(cwd, file)), bytes)
 })
 
-test('project CLI accepts an example name or an external directory, defaulting to unsigned', (t) => {
+test('project CLI and SDK produce identical packages for examples and external directories', (t) => {
   const cwd = scratch(t)
   const cli = path.join(__dirname, '../scripts/build-plugin.cjs')
   const external = path.join(cwd, 'another developer')
   fs.cpSync(template, external, { recursive: true })
-  for (const [target, name] of [
-    ['session-summary', 'session-summary'],
-    [external, 'draft-template'],
+  for (const [target, folder] of [
+    ['session-summary', example],
+    [external, external],
   ]) {
     execFileSync(process.execPath, [cli, target], { cwd })
-    const bytes = fs.readFileSync(path.join(cwd, 'dist', 'plugins', name + '-1.0.0.chamber-plugin'))
+    const plugin = readWorker(folder)
+    const file = plugin.id + '-' + plugin.version + '.chamber-plugin'
+    const bytes = fs.readFileSync(path.join(cwd, 'dist', 'plugins', file))
+    assert.deepEqual(bytes, archive(plugin))
     const { info } = verifyPackage(bytes)
-    assert.equal(info.id, name)
-    assert.equal(info.signed, false)
+    assert.equal(info.id, plugin.id)
+    assert.equal(info.runtime, 'worker')
+    assert.deepEqual(info.permissions, plugin.permissions)
   }
-})
-
-test('worker package can optionally be signed without changing activation or privilege', () => {
-  const plugin = readWorker(template)
-  const { privateKey, publicKey } = generateKeyPairSync('ed25519')
-  const plain = verifyPackage(archive(plugin))
-  const signed = verifyPackage(archive(plugin, privateKey), publicKey)
-  assert.equal(signed.info.runtime, 'worker')
-  assert.equal(signed.info.signed, true)
-  assert.equal(plain.script, signed.script)
-  assert.deepEqual(plain.info.permissions, signed.info.permissions)
 })
 
 test('packing detects syntax errors, never runs source, blocks native slots and unsafe output names', (t) => {

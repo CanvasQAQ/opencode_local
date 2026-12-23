@@ -1,9 +1,8 @@
 'use strict'
 const fs = require('node:fs')
 const path = require('node:path')
-const { verify, createHash, randomUUID } = require('node:crypto')
+const { createHash, randomUUID } = require('node:crypto')
 const { Script } = require('node:vm')
-const publisher = require('./plugin-key.cjs')
 const { validateManifest, validID, permissions } = require('./plugin-manifest.cjs')
 
 const maxBytes = 2 * 1024 * 1024
@@ -19,24 +18,13 @@ function parse(bytes) {
   }
 }
 
-function verifyPackage(bytes, key = publisher) {
+function verifyPackage(bytes) {
   if (!(bytes instanceof Uint8Array)) throw Error('插件文件无效')
   if (bytes.byteLength > maxBytes) throw Error('插件文件过大，最多 2 MB')
-  const envelope = parse(Buffer.from(bytes))
-  const { payload, signature } = envelope || {}
+  const payload = parse(Buffer.from(bytes))?.payload
   if (typeof payload !== 'string') throw Error('无法识别插件文件')
-  const signed = Object.hasOwn(envelope, 'signature')
-  if (signed) {
-    const sig = typeof signature === 'string' && Buffer.from(signature, 'base64')
-    if (
-      sig.length !== 64 ||
-      sig.toString('base64') !== signature ||
-      !verify(null, Buffer.from(payload), key, sig)
-    )
-      throw Error('插件签名无效，已阻止加载')
-  }
   const manifest = parse(payload)
-  const info = validateManifest(manifest, signed)
+  const info = validateManifest(manifest)
   const { script, css = '', serverScript } = manifest
   if (
     info.server
@@ -114,20 +102,15 @@ function confirmation(info, old, directory) {
     info.runtime === 'native'
       ? '原生插件拥有与客户端界面相同的权限，可读取项目和会话，也能代你批准请求。'
       : '申请权限：' + (info.permissions.map((p) => permissions[p]).join('、') || '无')
-  const trust = info.signed
-    ? '发布者签名已验证。'
-    : old?.info.signed
-      ? '将用未签名的插件替换已签名版本。请确认你信任新文件的来源。'
-      : '插件未签名，来源未验证，请只安装你信任的插件。'
   const action = old ? '替换' : '安装'
   return {
-    type: info.signed ? 'question' : 'warning',
+    type: info.runtime === 'native' || info.server ? 'warning' : 'question',
     message: action + '「' + info.name + '」' + info.version + '？',
     detail: [
       info.id,
       directory && '开发目录：' + directory,
-      trust,
       risk,
+      '请只安装你信任的插件。',
       info.server &&
         '含服务端脚本。此操作仅安装本地包，部署到远端项目时将再次确认。停用或移除本地包不会卸载远端脚本。',
       old && '将替换已安装的「' + old.info.name + '」' + old.info.version,
@@ -143,7 +126,7 @@ function confirmation(info, old, directory) {
 // Package bytes are immutable, separately hashed (including the envelope).
 // Only the index is replaced on activation. An interrupted write cannot
 // activate a partial package or authorize a dropped file on next startup.
-function createPlugins(dir, key = publisher) {
+function createPlugins(dir) {
   const home = path.join(dir, 'plugins')
   const index = path.join(home, 'index.json')
   const legacy = path.join(dir, 'permission.chamber-plugin')
@@ -199,7 +182,6 @@ function createPlugins(dir, key = publisher) {
       id: info.id,
       file: filename(bytes),
       directory,
-      signed: info.signed,
       enabled: old?.record.enabled ?? true,
       pins,
     }
@@ -214,7 +196,6 @@ function createPlugins(dir, key = publisher) {
       name: record.id,
       version: '',
       digest: '',
-      signed: false,
       runtime: 'worker',
       permissions: [],
       commands: [],
@@ -227,25 +208,11 @@ function createPlugins(dir, key = publisher) {
   function restore() {
     if (!fs.existsSync(index)) {
       if (!fs.existsSync(legacy)) return
-      try {
-        const bytes = read(legacy)
-        const pkg = verifyPackage(bytes, key)
-        if (pkg.info.runtime !== 'native') throw Error('旧插件类型错误')
-        // The old single-file location has no record of installation consent.
-        if (!pkg.info.signed) {
-          broken(
-            { id: pkg.info.id, signed: false, pins: ['controls'], enabled: true },
-            '旧目录中的快速批准插件未签名，请从文件安装并确认来源。',
-          )
-          return
-        }
-        install(bytes, pkg)
-        try {
-          fs.unlinkSync(legacy)
-        } catch {}
-      } catch {
-        broken({ id: 'permission-review', signed: true, pins: ['controls'], enabled: true })
-      }
+      // The old single-file location has no record of installation consent.
+      broken(
+        { id: 'permission-review', pins: ['controls'], enabled: true },
+        '发现旧目录中的快速批准插件，请通过「从文件安装」确认安装。',
+      )
       return
     }
     let rows
@@ -264,7 +231,6 @@ function createPlugins(dir, key = publisher) {
       const record = {
         id: row.id,
         enabled: row.enabled === true,
-        signed: row.signed === true,
         pins: Array.isArray(row.pins) ? row.pins.filter(validID) : [],
         file:
           typeof row.file === 'string' && /^[0-9a-f]{64}\.chamber-plugin$/.test(row.file)
@@ -279,12 +245,8 @@ function createPlugins(dir, key = publisher) {
         if (!record.file) throw Error('插件文件缺失')
         const bytes = read(path.join(home, record.file))
         if (filename(bytes) !== record.file) throw Error('插件文件已改变')
-        const pkg = verifyPackage(bytes, key)
-        if (
-          pkg.info.id !== record.id ||
-          pkg.info.signed !== record.signed ||
-          (record.directory && (pkg.info.signed || pkg.info.runtime !== 'worker'))
-        )
+        const pkg = verifyPackage(bytes)
+        if (pkg.info.id !== record.id || (record.directory && pkg.info.runtime !== 'worker'))
           throw Error('插件信息不匹配')
         const choices = toolbar(pkg.info)
         record.pins = [...new Set(record.pins)]
@@ -329,13 +291,11 @@ function createPlugins(dir, key = publisher) {
       else bytes = read(choice.filePaths[0])
     }
     if (directory) bytes = developerPackage(directory)
-    const pkg = verifyPackage(bytes, key)
+    const pkg = verifyPackage(bytes)
     const { info } = pkg
     if (directory && info.runtime !== 'worker') throw Error('原生插件请先打包，再从文件安装')
     if (data.id != null && data.id !== info.id) throw Error('所选文件的插件标识与当前插件不一致')
     old = entries.get(info.id)
-    if (old?.record.signed && !info.signed && info.runtime !== 'native')
-      throw Error('不能用未签名文件替换已签名插件')
     if (
       old?.record.file === filename(bytes) &&
       old.record.directory === directory &&

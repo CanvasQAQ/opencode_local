@@ -11,7 +11,6 @@ const { startServer } = require('../desktop/server.cjs')
 const worker = {
   runtime: 'worker',
   id: 'notes',
-  signed: false,
   permissions: ['storage'],
   settings: [
     { key: 'label', type: 'text', default: '草稿' },
@@ -38,7 +37,7 @@ function setup(t) {
   return { dir, store, ids, workspace, scope, client }
 }
 
-test('worker data stays scoped by connection, project, plugin identity and signing provenance', async (t) => {
+test('worker data stays scoped by connection, project and plugin identity', async (t) => {
   const { dir, store, ids, workspace, scope, client } = setup(t)
   const call = client()
   const state = { count: 3, labels: ['x', 'y'] }
@@ -53,7 +52,6 @@ test('worker data stays scoped by connection, project, plugin identity and signi
   })
   assert.ok(store.read().profiles.every((p) => p.pluginSettings === undefined))
   for (const other of [
-    client({ ...worker, signed: true }),
     client({ ...worker, id: 'other' }),
     client(worker, { ...scope, id: ids[1] }),
   ]) {
@@ -64,6 +62,42 @@ test('worker data stays scoped by connection, project, plugin identity and signi
   await assert.rejects(call('storage.get', 'notes.count'), /项目/)
   const next = client(worker, { ...scope, directory: '/b' })
   assert.equal((await next('storage.get', 'notes.count')).value, undefined)
+  assert.equal((await next('settings.get', 'label')).value, '草稿')
+})
+
+test('worker data reads both legacy slots and writes updates to one scoped slot', async (t) => {
+  const { dir, store, scope, workspace, ids, client } = setup(t)
+  const legacy = {
+    settings: { label: '旧标签', show: true },
+    storage: { draft: '草稿', count: 3 },
+  }
+  store.settings('signed:notes', { ...scope, value: legacy })
+  const call = client()
+  assert.deepEqual(await call('settings.list'), { value: legacy.settings })
+  assert.equal((await call('storage.get', 'draft')).value, '草稿')
+  for (const other of [
+    client({ ...worker, id: 'other' }),
+    client(worker, { ...scope, id: ids[1] }),
+  ]) {
+    assert.equal((await other('storage.get', 'draft')).value, undefined)
+    assert.equal((await other('settings.get', 'show')).value, false)
+  }
+  const settings = { label: '', show: false }
+  await call('settings.save', settings)
+  await call('storage.set', 'count', null)
+  const restored = createStore(dir)
+  const updated = client(worker, scope, restored)
+  assert.deepEqual(await updated('settings.list'), { value: settings })
+  assert.equal((await updated('storage.get', 'count')).value, null)
+  assert.equal((await updated('storage.get', 'draft')).value, '草稿')
+  assert.deepEqual(restored.settings('signed:notes', scope).value, legacy)
+  assert.deepEqual(restored.settings('worker:notes', scope).value, {
+    settings,
+    storage: { count: null },
+  })
+  store.workspace(scope.id, { ...workspace, directory: '/b' })
+  const next = client(worker, { ...scope, directory: '/b' })
+  assert.equal((await next('storage.get', 'draft')).value, undefined)
   assert.equal((await next('settings.get', 'label')).value, '草稿')
 })
 
@@ -94,9 +128,9 @@ test('workers only see declared settings, enforce types and keep storage capabil
   assert.equal((await client()('storage.get', 'test')).value, undefined)
 })
 
-test('signed approval settings stay in the legacy project slot and reject worker operations', async (t) => {
+test('native approval settings stay in the legacy project slot and reject worker operations', async (t) => {
   const { store, scope, client } = setup(t)
-  const plugin = { runtime: 'native', id: 'permission-review', signed: true }
+  const plugin = { runtime: 'native', id: 'permission-review' }
   const rules = { enabled: false, commands: ['git status'] }
   store.settings(plugin.id, { ...scope, value: rules })
   const loaded = await pluginData(plugin, { ...scope, action: 'settings' }, store)

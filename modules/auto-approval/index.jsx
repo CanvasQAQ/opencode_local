@@ -16,7 +16,7 @@ function subscribe(listener) {
 
 function useCard(context, active, editing) {
   const { d, id, directory, api, online } = context
-  const item = d.permission[id]?.[0]
+  const item = id && d.permission[id]?.[0]
   const parts = d.part[item?.tool?.messageID]
   useLayoutEffect(() => {
     if (
@@ -202,23 +202,25 @@ function ApprovalMenu({ enabled, project, online, dialog, toggle, open, openHist
 }
 
 export function Controls(context) {
-  const { id, pluginRef, directory, online, report } = context
+  // The visible session is null in the background. Its project's selection
+  // survives navigation so a session rule stays bound to the original root.
+  const { id, selectedID = id, pluginRef, directory, online, report } = context
   const [active, setActive] = useState(null)
   const [dialog, setDialog] = useState(null)
   const [records, setRecords] = useState([])
   const generation = useRef(0)
   const project = active?.root === '*'
-  const enabled = project || (!!id && active?.root === id)
+  const enabled = project || (!!selectedID && active?.root === selectedID)
   const Panel = dialog?.panel
   useCard(context, enabled ? active.rules : null, Panel === Settings)
   useLayoutEffect(() => {
     if (!online) setActive(null)
-    if (!project && active && active.root !== id) setActive(null)
+    if (!project && active && active.root !== selectedID) setActive(null)
     setDialog(null)
     return () => {
       generation.current++
     }
-  }, [online, id])
+  }, [online, id, selectedID])
   useQuickApproval({
     ...context,
     root: active?.root,
@@ -226,6 +228,7 @@ export function Controls(context) {
     record: (entry) => setRecords((list) => [...list, { ...entry, time: Date.now() }].slice(-100)),
   })
   useLayoutEffect(() => {
+    if (id === null) return
     pluginRef.current = open
     return () => {
       pluginRef.current = null
@@ -261,6 +264,7 @@ export function Controls(context) {
     if (token === generation.current)
       setActive(value.enabled ? { root: all ? '*' : id, rules: { ...rules, enabled: true } } : null)
   }
+  if (id === null) return null
   return (
     <>
       {(context.pinned || enabled) && (

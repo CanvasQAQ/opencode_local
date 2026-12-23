@@ -157,7 +157,9 @@ function Command({ command, run, compact = false }) {
 
 export function useProjectPlugins(ctx) {
   const { extension, plugins, bridge, setProject, preview, reloads } = usePlugin()
-  const { id, current, d, online, pluginRef, report, setTab, tab, collapse } = ctx
+  const { id, current, d, online, report, setTab, tab, collapse } = ctx
+  const slot = extension?.slot(ctx.api)
+  const pluginRef = slot?.pluginRef
   const connected = online && d.ready
   const active = useMemo(
     () => (connected ? plugins.filter((p) => p.enabled && p.digest && !p.problem) : []),
@@ -221,7 +223,7 @@ export function useProjectPlugins(ctx) {
     const instance = {
       palette: () => openPalette(true),
       async settings(plugin) {
-        if (plugin.runtime === 'native') return pluginRef.current?.()
+        if (plugin.runtime === 'native') return pluginRef?.current?.()
         try {
           const values = await dataRequest(plugin, ctx, 'settings.list')
           if (bridge.current === instance) edit({ plugin, values })
@@ -234,8 +236,7 @@ export function useProjectPlugins(ctx) {
     return () => {
       bridge.current = null
     }
-  }, [connected, plugins])
-  const native = plugins.find((p) => p.digest === extension?.digest)
+  }, [connected, plugins, pluginRef])
   const commands = active.flatMap((p) => {
     const list =
       p.runtime === 'native' && !p.commands.length
@@ -254,7 +255,7 @@ export function useProjectPlugins(ctx) {
     setMenu(null)
     openPalette(false)
     if (!c || !matches(c.when, { session: current, ...target })) return
-    if (c.plugin.runtime === 'native') return pluginRef.current?.(target.permission)
+    if (c.plugin.runtime === 'native') return pluginRef?.current?.(target.permission)
     try {
       const worker = workers.get(c.plugin.digest)
       if (worker) worker.run(c, target)
@@ -354,14 +355,7 @@ export function useProjectPlugins(ctx) {
   return {
     controls: (
       <>
-        {extension && (
-          <extension.Controls
-            key={extension.digest}
-            {...ctx}
-            digest={extension.digest}
-            pinned={native?.pins.includes('controls') || native?.api === 1}
-          />
-        )}
+        {slot && <div style={{ display: 'contents' }} ref={slot.mount} />}
         {buttons(pinned, {}, true)}
       </>
     ),

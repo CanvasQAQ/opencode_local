@@ -702,6 +702,21 @@ async function startFixture({ pauseDownload, chunkedDownload, skill, pauseHistor
   return {
     origin: 'http://127.0.0.1:' + server.address().port,
     requests,
+    askCommand(directory, sessionID, command) {
+      const db = projects.get(directory)
+      const ask = {
+        id: id('per'),
+        sessionID,
+        permission: 'bash',
+        patterns: [command],
+        always: [],
+        metadata: { command, workdir: directory },
+      }
+      state(db.sessions.get(sessionID), 'busy')
+      db.permission.push(ask)
+      emit(directory, 'permission.asked', ask)
+      return ask.id
+    },
     longHistory(length) {
       const s = session(home, { title: '长记录' })
       const sessionID = s.info.id

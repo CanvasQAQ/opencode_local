@@ -1,12 +1,10 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
-const { generateKeyPairSync, sign } = require('node:crypto')
 const { verifyPackage, createPlugins } = require('../desktop/plugins.cjs')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 
-const { publicKey, privateKey } = generateKeyPairSync('ed25519')
 const accept = { showMessageBox: async () => ({ response: 1 }) }
 const worker = {
   id: 'test-plugin',
@@ -22,17 +20,14 @@ const native = {
   permissions: ['permission.read', 'permission.reply', 'storage'],
   commands: [],
 }
-function pack(overrides = {}, signed = false) {
+function pack(overrides = {}, metadata = {}) {
   const payload = JSON.stringify({
     ...worker,
     script: 'function activate(api) {}',
     css: '',
     ...overrides,
   })
-  const signature = signed
-    ? sign(null, Buffer.from(payload), privateKey).toString('base64')
-    : undefined
-  return Buffer.from(JSON.stringify({ payload, signature }))
+  return Buffer.from(JSON.stringify({ payload, ...metadata }))
 }
 function temp(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plugins-'))
@@ -41,31 +36,22 @@ function temp(t) {
 }
 const install = (bytes) => ({ action: 'install', bytes })
 
-test('only approval packages can be native and signatures are always checked when present', () => {
-  const original = pack({ ...native, api: 1 }, true)
-  assert.equal(verifyPackage(original, publicKey).info.runtime, 'native')
-  assert.throws(() => verifyPackage(original), /签名/)
-  assert.throws(
-    () => verifyPackage(Buffer.from(original.toString().replace('activate', 'edited')), publicKey),
-    /签名/,
-  )
+test('only approval packages can be native and legacy envelope fields do not change capabilities', () => {
+  assert.equal(verifyPackage(pack({ ...native, api: 1 })).info.runtime, 'native')
   assert.throws(() => verifyPackage(pack({ runtime: 'native' })), /不兼容/)
-  assert.throws(() => verifyPackage(pack({ runtime: 'native' }, true), publicKey), /不兼容/)
   assert.throws(() => verifyPackage(pack({ id: 'permission-review' })), /不兼容/)
-  assert.throws(() => verifyPackage(pack({ api: 1 }, true), publicKey), /不兼容/)
+  assert.throws(() => verifyPackage(pack({ api: 1 })), /不兼容/)
   assert.throws(() => verifyPackage(pack({ api: 3 })), /不兼容/)
   assert.throws(() => verifyPackage(Buffer.alloc(2 * 1024 * 1024 + 1)), /过大/)
-  for (const bytes of [pack(), pack(native)]) {
-    const { payload } = JSON.parse(bytes)
-    for (const signature of ['', null, 'bad', false])
-      assert.throws(
-        () => verifyPackage(Buffer.from(JSON.stringify({ payload, signature }))),
-        /签名/,
-      )
-  }
+  assert.throws(() => verifyPackage(Buffer.from('{}')), /无法识别/)
+  for (const manifest of [worker, native])
+    assert.deepEqual(
+      verifyPackage(pack(manifest, { signature: 'legacy' })),
+      verifyPackage(pack(manifest)),
+    )
 })
 
-test('manual unsigned approval installs require confirmation and expose only native assets', async (t) => {
+test('manual approval installs require confirmation and expose only native assets', async (t) => {
   for (const api of [1, 2]) {
     const dir = temp(t)
     const registry = createPlugins(dir)
@@ -75,7 +61,7 @@ test('manual unsigned approval installs require confirmation and expose only nat
         assert.equal(options.type, 'warning')
         assert.equal(options.defaultId, 0)
         assert.equal(options.cancelId, 0)
-        assert.match(options.detail, /未验证|未签名/)
+        assert.match(options.detail, /信任/)
         assert.match(options.detail, /原生|客户端界面/)
         assert.match(options.detail, /批准|审批/)
         return { response: 1 }
@@ -84,7 +70,6 @@ test('manual unsigned approval installs require confirmation and expose only nat
     const [installed] = await registry.manage(install(bytes), dialog)
     assert.equal(dialog.showMessageBox.mock.callCount(), 1)
     assert.equal(installed.runtime, 'native')
-    assert.equal(installed.signed, false)
     const restored = createPlugins(dir)
     assert.deepEqual(restored.status(), [installed])
     const base = '/plugin/' + installed.digest
@@ -97,10 +82,10 @@ test('manual unsigned approval installs require confirmation and expose only nat
   }
 })
 
-test('unsigned approval updates require consent to replace signed code and stay hash-bound', async (t) => {
+test('approval updates require consent and stay hash-bound', async (t) => {
   const dir = temp(t)
-  const registry = createPlugins(dir, publicKey)
-  const [original] = await registry.manage(install(pack(native, true)), accept)
+  const registry = createPlugins(dir)
+  const [original] = await registry.manage(install(pack(native)), accept)
   const update = { ...install(pack({ ...native, version: '2.0.0' })), id: native.id }
   const decline = t.mock.fn(async () => ({ response: 0 }))
   await registry.manage(update, { showMessageBox: decline })
@@ -108,30 +93,30 @@ test('unsigned approval updates require consent to replace signed code and stay 
   const [, prompt] = decline.mock.calls[0].arguments
   assert.equal(prompt.type, 'warning')
   assert.equal(prompt.defaultId, 0)
-  assert.match(prompt.detail, /已签名|签名已验证/)
-  assert.match(prompt.detail, /未签名|未验证/)
-  assert.deepEqual(createPlugins(dir, publicKey).status(), [original])
+  assert.match(prompt.detail, /替换已安装/)
+  assert.match(prompt.detail, /批准/)
+  assert.deepEqual(createPlugins(dir).status(), [original])
   const [updated] = await registry.manage(update, accept)
-  assert.equal(updated.signed, false)
   assert.equal(updated.version, '2.0.0')
   assert.deepEqual(updated.pins, original.pins)
-  const restored = createPlugins(dir, publicKey)
+  const restored = createPlugins(dir)
   assert.deepEqual(restored.status(), [updated])
   const route = '/plugin/' + updated.digest + '.js'
   assert.ok(restored.asset(route))
   assert.equal(restored.asset('/plugin/' + original.digest + '.js'), undefined)
   const [{ file }] = JSON.parse(fs.readFileSync(path.join(dir, 'plugins', 'index.json')))
   fs.writeFileSync(path.join(dir, 'plugins', file), pack({ ...native, script: 'edited()' }))
-  const damaged = createPlugins(dir, publicKey)
+  const damaged = createPlugins(dir)
   assert.ok(damaged.status()[0].problem)
   assert.equal(damaged.asset(route), undefined)
 })
 
-test('unsigned native files cannot silently migrate or load as development directories', async (t) => {
+test('native files cannot silently migrate or load as development directories', async (t) => {
   const dir = temp(t)
-  const bytes = pack({ ...native, api: 1 })
+  const bytes = pack({ ...native, api: 1 }, { signature: 'legacy' })
   fs.writeFileSync(path.join(dir, 'permission.chamber-plugin'), bytes)
   const registry = createPlugins(dir)
+  assert.match(registry.status()[0].problem, /从文件安装/)
   assert.equal(
     registry.status().some((p) => p.enabled),
     false,
@@ -160,7 +145,6 @@ test('worker manifests validate commands, settings and capabilities without runn
     }),
   )
   assert.equal(good.info.runtime, 'worker')
-  assert.equal(good.info.signed, false)
   assert.equal(good.info.settings[0].default, false)
   for (const invalid of [
     { id: '../plugins' },
@@ -179,12 +163,10 @@ test('worker manifests validate commands, settings and capabilities without runn
     assert.throws(() => verifyPackage(pack(invalid)))
 })
 
-test('legacy package migrates alongside new plugins and keeps toolbar and enable choices through updates', async (t) => {
+test('an installed API 1 package keeps toolbar and enable choices through updates', async (t) => {
   const dir = temp(t)
-  const legacy = path.join(dir, 'permission.chamber-plugin')
-  fs.writeFileSync(legacy, pack({ ...native, api: 1 }, true))
-  const registry = createPlugins(dir, publicKey)
-  const [old] = registry.status()
+  const registry = createPlugins(dir)
+  const [old] = await registry.manage(install(pack({ ...native, api: 1 })), accept)
   assert.deepEqual(old.pins, ['controls'])
   assert.ok(registry.asset('/plugin/' + old.digest + '.js'))
   assert.equal(registry.worker(old.digest), undefined)
@@ -197,7 +179,7 @@ test('legacy package migrates alongside new plugins and keeps toolbar and enable
   }
   const [, item] = await registry.manage(install(new Uint8Array(pack())), dialog)
   assert.equal(msg[0].defaultId, 0)
-  assert.match(msg[0].detail, /来源未验证/)
+  assert.match(msg[0].detail, /信任/)
   assert.match(msg[0].detail, /保存插件数据/)
   assert.equal(item.script, undefined)
   assert.match(registry.worker(item.digest), /activate/)
@@ -206,9 +188,9 @@ test('legacy package migrates alongside new plugins and keeps toolbar and enable
   await registry.manage({ id: old.id, action: 'pin', command: 'controls', pinned: false })
   await registry.manage({ id: old.id, action: 'enable', enabled: false })
   assert.equal(registry.asset('/plugin/' + old.digest + '.js'), undefined)
-  await registry.manage(install(pack({ ...native, version: '1.1.0' }, true)), dialog)
-  assert.match(msg[1].detail, /发布者签名已验证/)
-  const restored = createPlugins(dir, publicKey)
+  await registry.manage(install(pack({ ...native, version: '1.1.0' })), dialog)
+  assert.match(msg[1].detail, /替换已安装/)
+  const restored = createPlugins(dir)
   const [fresh, extra] = restored.status()
   assert.equal(fresh.version, '1.1.0')
   assert.deepEqual(fresh.pins, [])
@@ -218,42 +200,54 @@ test('legacy package migrates alongside new plugins and keeps toolbar and enable
   assert.ok(restored.asset('/plugin/' + fresh.digest + '.js'))
   assert.equal(restored.asset('/plugin/' + old.digest + '.js'), undefined)
   await restored.manage({ action: 'remove', id: fresh.id })
-  assert.deepEqual(createPlugins(dir, publicKey).status(), [extra])
+  assert.deepEqual(createPlugins(dir).status(), [extra])
 })
 
-test('updates are identity-bound and unsigned code cannot replace a signed worker', async (t) => {
+test('legacy registry entries accept confirmed updates with matching plugin IDs', async (t) => {
   const dir = temp(t)
-  const registry = createPlugins(dir, publicKey)
-  const [original] = await registry.manage(install(pack({}, true)), accept)
-  await assert.rejects(registry.manage(install(pack()), accept), /未签名/)
+  const [original] = await createPlugins(dir).manage(
+    install(pack({}, { signature: 'legacy' })),
+    accept,
+  )
+  const index = path.join(dir, 'plugins', 'index.json')
+  const [entry] = JSON.parse(fs.readFileSync(index))
+  fs.writeFileSync(index, JSON.stringify([{ ...entry, signed: true }]))
+  const registry = createPlugins(dir)
+  assert.deepEqual(registry.status(), [original])
+  assert.equal(Object.hasOwn(original, 'signed'), false)
   await assert.rejects(
     registry.manage({ ...install(pack({ id: 'another' })), id: worker.id }, accept),
     /不一致/,
   )
-  await registry.manage(install(pack({ version: '2.0.0' }, true)), {
+  const update = install(pack({ version: '2.0.0' }))
+  await registry.manage(update, {
     showMessageBox: async () => ({ response: 0 }),
   })
   await registry.manage({ action: 'install' }, { showOpenDialog: async () => ({ canceled: true }) })
-  assert.deepEqual(createPlugins(dir, publicKey).status(), [original])
+  assert.deepEqual(createPlugins(dir).status(), [original])
+  const [updated] = await registry.manage(update, accept)
+  assert.equal(updated.version, '2.0.0')
+  assert.deepEqual(createPlugins(dir).status(), [updated])
+  assert.equal(Object.hasOwn(JSON.parse(fs.readFileSync(index))[0], 'signed'), false)
 })
 
-test('corrupt signed or unsigned packages never leak code, damage stays isolated, original bytes remain recoverable', async (t) => {
+test('corrupt packages never leak code, damage stays isolated, original bytes remain recoverable', async (t) => {
   const dir = temp(t)
-  const registry = createPlugins(dir, publicKey)
+  const registry = createPlugins(dir)
   const [first] = await registry.manage(install(pack()), accept)
-  const both = await registry.manage(install(pack(native, true)), accept)
+  const both = await registry.manage(install(pack(native)), accept)
   const index = path.join(dir, 'plugins', 'index.json')
   const [{ file }] = JSON.parse(fs.readFileSync(index))
   const copy = path.join(dir, 'plugins', file)
   fs.writeFileSync(copy, pack({ script: 'function activate() { throw Error("edited") }' }))
-  const damaged = createPlugins(dir, publicKey)
+  const damaged = createPlugins(dir)
   assert.ok(damaged.status()[0].problem)
   assert.equal(damaged.worker(first.digest), undefined)
   assert.ok(damaged.asset('/plugin/' + both[1].digest + '.js'))
   fs.writeFileSync(copy, pack())
-  assert.deepEqual(createPlugins(dir, publicKey).status(), both)
+  assert.deepEqual(createPlugins(dir).status(), both)
   fs.writeFileSync(index, 'corrupt')
-  const corrupt = createPlugins(dir, publicKey)
+  const corrupt = createPlugins(dir)
   assert.equal(corrupt.status()[0].enabled, false)
   assert.equal(corrupt.worker(first.digest), undefined)
 })

@@ -2,7 +2,6 @@
 const { saveFile, suggestedName } = require('./download.cjs')
 const safeKey = (key) =>
   typeof key === 'string' && /^[\w.-]{1,100}$/.test(key) && !Object.hasOwn(Object.prototype, key)
-const namespace = (plugin) => (plugin.signed ? 'signed:' : 'worker:') + plugin.id
 
 // Caller checks active plugin digest, connection and project before each operation.
 async function pluginData(plugin, data, store, destination, valid) {
@@ -34,14 +33,18 @@ async function pluginData(plugin, data, store, destination, valid) {
       () => [Buffer.from(content)],
     )
   }
-  const key = namespace(plugin)
-  const { id, directory } = data
-  const current = store.settings(key, { id, directory }).value || {}
+  const key = 'worker:' + plugin.id
+  const scope = { id: data.id, directory: data.directory }
+  const current = store.settings(key, scope).value || {}
+  // Older releases used a second slot. Keep it read-only and let current keys win,
+  // including explicit null values, without duplicating large storage records.
+  const legacy = store.settings('signed:' + plugin.id, scope).value
+  const saved = { ...legacy?.settings, ...current.settings }
   const settings = Object.fromEntries(
     plugin.settings.map((field) => [
       field.key,
-      typeof current.settings?.[field.key] === (field.type === 'boolean' ? 'boolean' : 'string')
-        ? current.settings[field.key]
+      typeof saved[field.key] === (field.type === 'boolean' ? 'boolean' : 'string')
+        ? saved[field.key]
         : (field.default ?? (field.type === 'boolean' ? false : '')),
     ]),
   )
@@ -59,7 +62,12 @@ async function pluginData(plugin, data, store, destination, valid) {
     if (!Object.hasOwn(settings, args[0])) throw Error('插件未声明此设置')
     return { value: settings[args[0]] }
   } else if (plugin.permissions.includes('storage') && safeKey(args[0])) {
-    if (method === 'storage.get') return { value: current.storage?.[args[0]] }
+    if (method === 'storage.get') {
+      const storage = Object.hasOwn(current.storage || {}, args[0])
+        ? current.storage
+        : legacy?.storage
+      return { value: storage?.[args[0]] }
+    }
     if (method === 'storage.set') {
       const json = JSON.stringify(args[1])
       if (json === undefined || json.length > 256000) throw Error('插件数据无效或过大')
@@ -67,7 +75,7 @@ async function pluginData(plugin, data, store, destination, valid) {
     }
   }
   if (!next) throw Error('插件操作未授权或参数无效')
-  store.settings(key, { id, directory, value: next })
+  store.settings(key, { ...scope, value: next })
   return { value: true }
 }
 module.exports = { pluginData }

@@ -1,7 +1,7 @@
 'use strict'
 const assert = require('node:assert/strict')
 const test = require('node:test')
-const { createHash, generateKeyPairSync } = require('node:crypto')
+const { createHash } = require('node:crypto')
 const path = require('node:path')
 const fs = require('node:fs')
 const os = require('node:os')
@@ -19,11 +19,10 @@ const rules = { limits: { 'vendor/models/vision': 3, 'other/text': 1 } }
 const marker = (desc) => ({ name: commandName(source.id), description: desc })
 
 test('only a declared Worker companion can be packaged, never exposed or run locally', async (t) => {
-  const { privateKey, publicKey } = generateKeyPairSync('ed25519')
-  const bytes = archive({ ...source, serverScript: 'throw Error("not evaluated")' }, privateKey)
+  const bytes = archive({ ...source, serverScript: 'throw Error("not evaluated")' })
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'remote-package-'))
   t.after(() => fs.rmSync(folder, { recursive: true, force: true }))
-  const plugins = createPlugins(folder, publicKey)
+  const plugins = createPlugins(folder)
   const [info] = await plugins.manage(
     { action: 'install', bytes },
     {
@@ -37,13 +36,13 @@ test('only a declared Worker companion can be packaged, never exposed or run loc
   assert.equal(plugins.worker(info.digest), source.script)
   assert.equal(plugins.asset('/plugin/' + info.digest + '.js'), undefined)
   assert.equal(
-    createPlugins(folder, publicKey).serverPackage(info.digest).serverScript,
+    createPlugins(folder).serverPackage(info.digest).serverScript,
     'throw Error("not evaluated")',
   )
-  assert.throws(
-    () => verifyPackage(Buffer.from(bytes.toString().replace('evaluated', 'altered')), publicKey),
-    /签名/,
-  )
+  const home = path.join(folder, 'plugins')
+  const [{ file }] = JSON.parse(fs.readFileSync(path.join(home, 'index.json')))
+  fs.writeFileSync(path.join(home, file), bytes.toString().replace('evaluated', 'altered'))
+  assert.equal(createPlugins(folder).serverPackage(info.digest), undefined)
   for (const patch of [
     { server: undefined },
     { serverScript: '' },

@@ -36,10 +36,9 @@ function buildApproval() {
 }
 
 function build(args) {
-  const targets = args.filter((arg) => arg !== '--sign')
-  if (targets.length > 1 || targets.some((arg) => arg.startsWith('-')))
-    throw Error('用法 npm run plugin:build -- [插件名或目录] [--sign]')
-  const target = targets[0] || 'auto-approval'
+  if (args.length > 1 || args[0]?.startsWith('-'))
+    throw Error('用法 npm run plugin:build -- [插件名或目录]')
+  const target = args[0] || 'auto-approval'
   const candidates = [
     path.resolve(target),
     path.resolve(root, 'modules', target),
@@ -50,12 +49,10 @@ function build(args) {
   if (!folder) throw Error('找不到插件清单 ' + target)
   const approval = folder === nativeDir
   const plugin = approval ? buildApproval() : readWorker(folder)
-  const signed = args.includes('--sign')
-  const key = signed ? fs.readFileSync(require('./plugin-key.cjs')) : null
-  const bytes = archive(plugin, key)
+  const bytes = archive(plugin)
   verifyPackage(bytes)
   const file = write(bytes, approval ? 'quick-approval' : plugin.id, plugin.version, 'dist/plugins')
-  console.log(signed ? '已签名并验证' : '已打包（未签名）', file)
+  console.log('已打包', file)
 }
 
 try {

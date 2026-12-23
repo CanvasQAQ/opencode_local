@@ -7,7 +7,7 @@ import Workspace from './Workspace'
 import Connect from './Connect'
 import { SettingsDialog } from './Settings'
 import ProjectPicker from './ProjectPicker'
-import { Plugins } from './Plugins'
+import { Plugins, ProjectApprovals } from './Plugins'
 import { FeedbackProvider } from './Feedback'
 
 const desktop = window.desktop
@@ -50,6 +50,7 @@ function App() {
   return (
     <>
       {active && <Workspace key={active.id} host={active} {...{ collapsed, collapse, onTheme }} />}
+      <ProjectApprovals desk={desk} />
       {desk.settings && !desk.adding && <SettingsDialog desk={desk} onTheme={onTheme} />}
       {desk.picker && !desk.adding && desk.hosts.has(desk.picker) && (
         <ProjectPicker desk={desk} host={desk.hosts.get(desk.picker)} />

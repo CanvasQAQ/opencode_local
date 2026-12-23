@@ -424,7 +424,7 @@ async function run() {
       const installed = plugins.createPlugins(data)
       const [info] = installed.status()
       assert.equal(info.id, 'permission-review')
-      assert.equal(info.signed, false)
+      assert.equal(info.runtime, 'native')
       assert.ok(installed.asset('/plugin/' + info.digest + '.js'))
       const [{ file }] = JSON.parse(fs.readFileSync(path.join(data, 'plugins', 'index.json')))
       const installedFile = path.join(data, 'plugins', file)
@@ -610,6 +610,18 @@ async function run() {
       assert.equal(await page.getByLabel('启用快速批准', exact).isChecked(), true)
       await button('关闭窗口').click()
       assert.equal(await shield.getAttribute('data-enabled'), 'true')
+      await require('./approval-projects-ui.cjs')({
+        app,
+        page,
+        button,
+        input,
+        send,
+        shield,
+        approvalSwitch,
+        history,
+        openApproval,
+        choose,
+      })
       await page.mouse.move(20, 20)
       await page.screenshot({ path: path.join(output, 'plugin-toolbar.png'), scale: 'css' })
       const previewMenu = async (name) => {
@@ -656,6 +668,7 @@ async function run() {
       )
       await setting(button, '插件管理')
       await button('插件详情').click()
+      await page.getByText(info.id, exact).waitFor()
       await button('固定到工具栏 自动批准设置').click()
       await page
         .getByRole('button', { name: '固定到工具栏 自动批准设置', pressed: false })

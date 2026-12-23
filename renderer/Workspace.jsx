@@ -30,7 +30,6 @@ import { projectLabels, orderedProjects } from './projects.mjs'
 import { Handoff, handoffText } from './Handoff'
 import Inspector from './Inspector'
 import { useProjectPlugins } from './PluginProject'
-import { keyOf } from './permission-lock.cjs'
 import { useConsultation } from './useConsultation'
 import TodoList from './TodoList'
 import { todoProgress } from './todos.mjs'
@@ -249,19 +248,6 @@ function Project({
   const { api, d, refresh, reconcile, update, reloadConfig } = useDirectory(project, id)
   const host = project.host
   const [handoff, transfer] = useState(null)
-  useEffect(() => {
-    if (!online || !d.ready || !d.live) return
-    const pending = new Set(
-      Object.values(d.permission)
-        .flat()
-        .map((item) => keyOf(directory, item)),
-    )
-    for (const [key, state] of attempts) {
-      if ((state.done || state.failed) && key.startsWith(directory + '\0') && !pending.has(key))
-        attempts.delete(key)
-    }
-  })
-  const pluginRef = useRef(null)
   const [context, setContext] = useState(null)
   const [copied, setCopied] = useState('')
   useEffect(() => {
@@ -380,7 +366,6 @@ function Project({
     reconcile,
     update,
     report,
-    pluginRef,
     draft,
     composer,
     setTab,
