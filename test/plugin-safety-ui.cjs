@@ -2,6 +2,7 @@
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
+const { setting } = require('./navigation.cjs')
 
 // Serialized as a normal unsigned development plugin. All checks run in its worker.
 function activate(api) {
@@ -70,7 +71,7 @@ module.exports = async function checkPluginSafety({ app, page, button, input, da
 
   const draft = '未授权的插件不可读取这段草稿'
   await input.fill(draft)
-  await button('插件管理').click()
+  await setting(button, '插件管理')
   await button('从目录加载').click()
   const entry = page.getByRole('group', { name: '隔离测试', exact: true })
   await entry.waitFor()
@@ -81,7 +82,7 @@ module.exports = async function checkPluginSafety({ app, page, button, input, da
   const text = await result.innerText()
   await page.keyboard.press('Escape')
   await result.waitFor({ state: 'hidden' })
-  await button('插件管理').click()
+  await setting(button, '插件管理')
   await entry.getByRole('button', { name: '卸载插件' }).click()
   await entry.getByRole('button', { name: '确认卸载' }).click()
   await page.getByText('尚未安装插件', { exact: true }).waitFor()

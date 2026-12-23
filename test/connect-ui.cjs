@@ -1,8 +1,13 @@
 'use strict'
 const assert = require('node:assert/strict')
 const path = require('node:path')
+const { setting, waitForDesktop } = require('./navigation.cjs')
 
-module.exports = async function checkConnect({ app, page, button, output }) {
+module.exports = async function checkConnect({ app, page, button: find, output }) {
+  const button = (name) =>
+    ['连接', '管理服务'].includes(name)
+      ? page.locator('.con-form').getByRole('button', { name, exact: true })
+      : find(name)
   const settings = button('高级设置')
   const field = (name) => page.getByLabel(name, { exact: true })
   const host = field('SSH 主机')
@@ -18,8 +23,9 @@ module.exports = async function checkConnect({ app, page, button, output }) {
       scale: 'css',
       animations: 'disabled',
     })
-  await page.locator('.con-brand img').evaluate((mark) => mark.decode())
-  await settings.click()
+  await setting(button, '主机')
+  await capture('host-settings')
+  await button('编辑连接').click()
   assert.equal(await prefix.inputValue(), 'fixture-prefix')
   assert.equal(await prefix.evaluate((el) => el.type), 'text')
   assert.equal(await port.inputValue(), '4096')
@@ -27,7 +33,7 @@ module.exports = async function checkConnect({ app, page, button, output }) {
   assert.equal(await autoStart.isChecked(), true)
   for (const label of ['服务用户名', '服务密码']) assert.equal(await field(label).count(), 0)
   await require('./service-ui.cjs').fromConnect({ app, page, button, output })
-  await button('新建连接').click()
+  await button('添加主机').click()
   assert.equal(await host.inputValue(), '')
   assert.equal(await host.getAttribute('data-slot'), 'input')
   assert.equal(await host.evaluate((el) => getComputedStyle(el).height), '36px')
@@ -44,8 +50,8 @@ module.exports = async function checkConnect({ app, page, button, output }) {
     app.testServicePort = 52192
   })
   await host.press('Enter')
-  const disconnect = button('断开连接')
-  await disconnect.waitFor()
+  const connected = button('断开连接')
+  await connected.waitFor()
   const request = await last()
   assert.equal(request.host, 'dev-alias')
   assert.equal(request.user, '')
@@ -60,28 +66,42 @@ module.exports = async function checkConnect({ app, page, button, output }) {
     app.testServicePort = 52201
     app.testDrop()
   })
-  await page
-    .locator('.serviceTrigger[aria-description*="52201"] .dot[data-phase="online"]')
-    .waitFor()
+  await page.locator('.savedHost[aria-label*="52201"] .dot[data-phase="online"]').waitFor()
   assert.equal((await read()).state.profile.port, 52201)
   assert.equal((await last()).port, 52192)
   assert.equal((await read()).profiles[0].id, profile.id)
-  await disconnect.click()
-  await settings.click()
+  await connected.click()
+  await button('编辑连接').click()
   assert.equal(await port.inputValue(), '')
   assert.match(await port.getAttribute('placeholder'), /52201/)
   assert.equal(await autoStart.isChecked(), true)
-  assert.equal(await field('启动应用时自动连接').isChecked(), true)
+  assert.equal(await field('允许启动时自动连接').isChecked(), true)
   const themeColor = () =>
     page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bg').trim())
   assert.equal(await themeColor(), '#ffffff')
-  await button('深色').click()
+  await button('返回工作区').click()
+  await button('关闭设置').click()
+  await button('设置').press('Enter')
+  await button('本地数据').waitFor()
+  await button('插件管理').waitFor()
+  await page.keyboard.press('Escape')
+  await button('本地数据').waitFor({ state: 'hidden' })
+  const editDev = async () => {
+    await setting(button, '主机')
+    await page.locator('.savedHost[aria-label^="dev-alias "] .hostDetails').click()
+    await button('编辑连接').click()
+  }
+  await setting(button, '深色')
   await page.waitForSelector('html[data-theme="dark"]')
   assert.equal(await themeColor(), '#1d1d1f')
+  await editDev()
   await capture('connection-dark')
   assert.equal(await host.evaluate((el) => getComputedStyle(el).backgroundColor), 'rgb(38, 38, 40)')
   assert.equal(await host.inputValue(), 'dev-alias')
-  await button('浅色').click()
+  await button('返回工作区').click()
+  await button('关闭设置').click()
+  await setting(button, '浅色')
+  await editDev()
   await page.waitForSelector('html[data-theme="light"]')
   await field('SSH 用户名').fill('alice')
   assert.equal(await port.getAttribute('placeholder'), '自动')
@@ -104,14 +124,14 @@ module.exports = async function checkConnect({ app, page, button, output }) {
   assert.equal(await prefix.inputValue(), 'my-launcher')
   await autoStart.check()
   await button('连接').click()
-  await disconnect.waitFor()
+  await connected.waitFor()
   const manual = await last()
   assert.equal(manual.user, 'alice')
   assert.equal(manual.sshPort, 2202)
   assert.equal(manual.port, 4888)
   assert.equal(manual.autoPort, false)
-  await disconnect.click()
-  await button('编辑 alice@dev-alias').click()
+  await connected.click()
+  await button('编辑连接').click()
   assert.equal(await sshPort.inputValue(), '2202')
   assert.equal(await port.inputValue(), '4888')
   assert.equal(await prefix.inputValue(), 'my-launcher')
@@ -121,12 +141,40 @@ module.exports = async function checkConnect({ app, page, button, output }) {
   await page.getByText('服务已停止', { exact: true }).waitFor()
   assert.equal((await read()).profiles[0].stopped, true)
   await page.reload()
-  await page.getByText('服务已停止', { exact: true }).waitFor()
+  await setting(button, '主机')
+  await page.locator('.savedHost[aria-label^="alice@dev-alias"] .hostDetails').click()
+  await page.getByText('已停止', { exact: true }).waitFor()
   assert.equal((await read()).state.phase, 'idle')
-  await button('连接').click()
-  await disconnect.waitFor()
-  assert.equal((await read()).profiles[0].stopped, false)
-  await disconnect.click()
+  await button('启动服务').click()
+  await connected.waitFor()
+  await waitForDesktop(page, async () => !(await window.desktop.read()).profiles[0].stopped)
+  await connected.click()
+  await button('移除主机').waitFor()
+  await page.evaluate(() => {
+    window.confirm = () => false
+  })
+  await button('移除主机').click()
+  assert.equal((await read()).profiles.length, 3)
+  await page.evaluate(() => {
+    window.confirm = () => true
+  })
+  for (const count of [2, 1, 0]) {
+    await button('移除主机').click()
+    await waitForDesktop(
+      page,
+      async (n) => (await window.desktop.read()).profiles.length === n,
+      count,
+    )
+    if (count) await page.locator('.savedHost .hostDetails').first().click()
+  }
+  await page.locator('.con-brand img').evaluate((mark) => mark.decode())
+  await capture('first-start')
+  await host.fill('first.example')
+  await host.press('Enter')
+  await page.getByRole('dialog', { name: '添加项目' }).waitFor()
+  assert.match(await page.locator('.picker option:checked').innerText(), /first\.example/)
+  await page.keyboard.press('Escape')
+  await page.getByText('打开远程项目').waitFor()
   console.log(
     '✓ Host-only connection, automatic port recovery, manual settings and history isolation',
   )

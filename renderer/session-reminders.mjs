@@ -32,7 +32,21 @@ export function sessionReminders(d, { desktop, open, current, draft, approval, h
     const token = crypto.randomUUID()
     active.set(token, id)
     notice.token = token
-    void desktop.remind(token, kind, current() !== id, notice.item?.permission)
+    const other = current() !== id
+    if (other) notice.deliveredAway = true
+    void desktop.remind(token, kind, other, notice.item?.permission)
+  }
+
+  function leave(id) {
+    const notice = notices.get(id)
+    if (!notice?.item || !notice.fired || notice.deliveredAway || current() === id) return
+    // The system suppressed a pending card in the focused conversation.
+    // Leaving it should make that request visible at most once elsewhere.
+    seen(id)
+    clearTimeout(notice.timer)
+    notice.timer = setTimeout(() => {
+      if (current() !== id) notice.notify()
+    }, 750)
   }
 
   const off = desktop.onReminder(async (token, mode) => {
@@ -82,6 +96,7 @@ export function sessionReminders(d, { desktop, open, current, draft, approval, h
     const status = d.session_status[id]?.type
     const busy = status === 'busy' || status === 'retry'
     const wasRunning = running.has(id)
+    const resumed = d.interrupted?.has(id) && id !== current()
     if (busy && !draft(id)?.stopping) running.add(id)
     else if (status === 'idle') running.delete(id)
 
@@ -90,9 +105,11 @@ export function sessionReminders(d, { desktop, open, current, draft, approval, h
     const previous = notices.get(id)
     if (previous && (item ? previous.item?.id === item.id : !previous.item && !busy)) return
     cancel(id)
-    if (!item && (!wasRunning || status !== 'idle' || draft(id)?.stopping)) return
+    if (!item && ((!wasRunning && !resumed) || status !== 'idle' || draft(id)?.stopping)) return
     const kind = !item
-      ? 'finished'
+      ? resumed
+        ? 'updated'
+        : 'finished'
       : !item.questions
         ? 'permission'
         : item.questions.some((q) => q.options?.length)
@@ -113,8 +130,10 @@ export function sessionReminders(d, { desktop, open, current, draft, approval, h
         }
       }
       if (!item && ((target.parentID && current() !== id) || d.awaitingStatus.has(id))) return
+      notice.fired = true
       show(id, notice, kind)
     }
+    notice.notify = notify
     notice.timer = setTimeout(notify, item ? 750 : 500)
   }
 
@@ -155,5 +174,5 @@ export function sessionReminders(d, { desktop, open, current, draft, approval, h
     for (const id of notices.keys()) cancel(id)
     running.clear()
   }
-  return { event, snapshot, stop, seen, dispose }
+  return { event, snapshot, stop, seen, leave, dispose }
 }

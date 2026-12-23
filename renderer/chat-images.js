@@ -1,6 +1,6 @@
 // Limit work to this conversation. A new reply can overwrite a previously
 // generated file, so two turns with the same path must not share cached bytes.
-export function imageReader(directory, online) {
+export function imageReader(directory, online, route) {
   const cache = new Map()
   const pending = new Map()
   const queue = []
@@ -17,7 +17,7 @@ export function imageReader(directory, online) {
       return file.url
     }
     if (!online) throw Error('连接已断开')
-    const { url, error } = await window.desktop.previewImage(directory, file.path)
+    const { url, error } = await window.desktop.previewImage(directory, file.path, route)
     if (error || !url) throw Error(error || '无法读取图片')
     return url
   }

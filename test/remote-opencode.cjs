@@ -349,6 +349,60 @@ async function run() {
       await Promise.all([turn(probe.prompt), checkApproval(call, directory, probe)])
     }
     console.log('Verified a single automatic approval and manual handling of a pipeline')
+    // The desktop owns one global stream per tunnel. Verify directory routing
+    // with the installed server as well as the deterministic Electron fixture.
+    const { routeEvent } = await import('../renderer/host-events.mjs')
+    const other = path.join(root, 'other')
+    fs.mkdirSync(other)
+    const events = new Map([
+      [directory, []],
+      [other, []],
+    ])
+    const projects = new Map(
+      [...events].map(([dir, items]) => [
+        dir,
+        {
+          directory: dir,
+          d: { session: [] },
+          event: (e) => items.push(e),
+          recoverSoon() {},
+        },
+      ]),
+    )
+    const started = Promise.withResolvers()
+    gateway.watch('', (kind, raw) => {
+      if (kind === 'open') started.resolve()
+      else if (kind === 'data') routeEvent(projects, JSON.parse(raw))
+      else started.reject(Error('Expected a global event stream, got ' + kind))
+    })
+    await Promise.race([
+      started.promise,
+      pause(5000, null, { ref: false }).then(() => {
+        throw Error('Event timeout')
+      }),
+    ])
+    for (const dir of events.keys()) {
+      const scope = '?' + new URLSearchParams({ directory: dir })
+      const session = await call('/session' + scope, { title: 'Project routing test' })
+      projects.get(dir).d.session.push(session)
+      const request = call('/session/' + session.id + '/message' + scope, {
+        model: { providerID: 'localtest', modelID: 'limited' },
+        parts: [{ type: 'text', text: 'probe pipe' }],
+      })
+      await Promise.all([
+        request,
+        checkApproval((path, body, signal) => call(path + scope, body, signal), dir, shellCases[1]),
+      ])
+      const seen = (type) =>
+        events.get(dir).some((e) => e.type === type && e.properties?.sessionID === session.id)
+      for (let i = 0; i < 60 && !seen('session.idle'); i++) await pause(50)
+      assert.ok(seen('permission.asked'))
+      assert.ok(seen('session.idle'))
+      for (const [key, items] of events)
+        if (key !== dir) assert.ok(!items.some((e) => e.properties?.sessionID === session.id))
+    }
+    gateway.watch('', null)
+    console.log('Verified per-directory permissions and task completion on one global stream')
   } finally {
     gateway?.close()
     if (server?.pid && server.exitCode === null) {

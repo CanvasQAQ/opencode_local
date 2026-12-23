@@ -10,6 +10,8 @@ const { spawn } = require('node:child_process')
 const { setTimeout: pause } = require('node:timers/promises')
 const assert = require('node:assert/strict')
 const { startFixture } = require('../fixture.cjs')
+const { createConnections } = require('../../desktop/connections.cjs')
+const { createStore } = require('../../desktop/store.cjs')
 const { SshConnection } = require('../../desktop/ssh.cjs')
 const quote = (s) => "'" + s.replaceAll("'", "'\\''") + "'"
 const alive = (pid) => {
@@ -131,16 +133,18 @@ async function test() {
     conn.on('error', () => conn.end())
   })
   const config = path.join(dir, 'config')
-  const ssh = new SshConnection({
-    spawn: (file, args, options) => {
-      const child = spawn(file, ['-F', config, ...args], options)
-      if (args.includes('-N')) {
-        forwards.add(child)
-        child.once('close', () => forwards.delete(child))
-      }
-      return child
-    },
-  })
+  const createSSH = () =>
+    new SshConnection({
+      spawn: (file, args, options) => {
+        const child = spawn(file, ['-F', config, ...args], options)
+        if (args.includes('-N')) {
+          forwards.add(child)
+          child.once('close', () => forwards.delete(child))
+        }
+        return child
+      },
+    })
+  const ssh = createSSH()
   try {
     server.listen(0, '127.0.0.1')
     await once(server, 'listening')
@@ -152,7 +156,7 @@ async function test() {
     fs.writeFileSync(path.join(dir, 'identity'), client.private, { mode: 0o600 })
     fs.writeFileSync(
       config,
-      `Host local-test
+      `Host local-test second-test
       HostName 127.0.0.1
       User test
       Port ${port}
@@ -194,6 +198,43 @@ async function test() {
     await ssh.disconnect()
     await until(() => connections.size === 0, 'SSH connection remained after fixture disconnect')
     console.log('✓ System OpenSSH -> authenticated loopback tunnel -> fixture session')
+
+    const other = await startFixture()
+    const secondPort = Number(new URL(other.origin).port)
+    allowedPorts.add(secondPort)
+    const store = createStore(dir)
+    const pool = createConnections({ store, createSSH, status: () => {} })
+    try {
+      const [a, b] = await Promise.all([
+        pool.connect({ host: 'local-test', port: remote }),
+        pool.connect({ host: 'second-test', port: secondPort }),
+      ])
+      assert.ok(a.id && b.id)
+      const first = pool.get(a.id).state.route
+      const second = pool.get(b.id).state.route
+      assert.notEqual(first, second)
+      assert.equal(forwards.size, 2)
+      await pool.byRoute(first).gateway.pluginRequest('/work/demo', '/path')
+      assert.equal(
+        other.requests.some((r) => r.path === '/path'),
+        false,
+      )
+      await pool.disconnect(a.id)
+      assert.equal(pool.byRoute(first), undefined)
+      assert.equal(forwards.size, 1)
+      const info = await pool.byRoute(second).gateway.pluginRequest('/work/other', '/path')
+      assert.equal(info.directory, '/work/other')
+      assert.ok(other.requests.some((r) => r.path === '/path' && r.directory === '/work/other'))
+      assert.deepEqual(store.read().resumeHosts, [b.id])
+    } finally {
+      await pool.close()
+      other.close()
+      allowedPorts.delete(secondPort)
+    }
+    await until(() => connections.size === 0 && forwards.size === 0, 'Multi-host SSH tunnel leaked')
+    console.log(
+      '✓ Two simultaneous OpenSSH forwards, independent routing, disconnection and cleanup',
+    )
 
     // The fixture is healthy, but it is not a managed OpenCode listener.
     // Exercise the real launch script and bind(0) against that conflict, then

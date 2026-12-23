@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -15,11 +15,30 @@ import {
   Trash2,
 } from 'lucide-react'
 import ContextMenu from './ContextMenu'
-import { sessionTree } from './sessions.mjs'
+import { matchesSession, sessionTree } from './sessions.mjs'
 
-export function SessionList({ data, archive, query, current, open, context }) {
+export function SessionList({ data, archive, query, current, open, context, prefetch }) {
   const [expanded, expand] = useState(new Set())
-  const roots = sessionTree(data, archive, query)
+  const timer = useRef()
+  const [limit, showMore] = useState(16)
+  const all = sessionTree(data, archive, query)
+  const roots = all.filter(
+    (node, i) =>
+      i < limit ||
+      node.running ||
+      node.waiting ||
+      node.childWaiting ||
+      node.childRunning ||
+      data.unread?.has(node.session.id) ||
+      data.failed?.has(node.session.id) ||
+      node.session.id === current ||
+      expanded.has(node.session.id),
+  )
+  useEffect(() => () => clearTimeout(timer.current), [])
+  function warm(id) {
+    clearTimeout(timer.current)
+    if (id !== current) timer.current = setTimeout(() => prefetch?.(id), 220)
+  }
   const selected = data.session.find((s) => s.id === current)
   useEffect(() => {
     if (!selected?.parentID) return
@@ -44,26 +63,43 @@ export function SessionList({ data, archive, query, current, open, context }) {
       <li key={s.id}>
         <div
           className={'sessionRow' + (current === s.id ? ' selected' : '')}
-          onContextMenu={(e) => context(e, s)}
+          onContextMenu={(e) => context?.(e, s)}
         >
           <button
             className="sessionLink"
+            data-ancestor={query && !matchesSession(s, query) ? true : undefined}
             title={title + '\n' + s.id}
             aria-label={title}
             aria-current={current === s.id ? 'page' : undefined}
             onKeyDown={(e) => {
-              if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) context(e, s)
+              if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) context?.(e, s)
             }}
-            onClick={() => open(s.id)}
+            onMouseEnter={() => warm(s.id)}
+            onMouseLeave={() => clearTimeout(timer.current)}
+            onFocus={() => warm(s.id)}
+            onBlur={() => clearTimeout(timer.current)}
+            onClick={() => {
+              clearTimeout(timer.current)
+              open(s.id)
+            }}
           >
             {s.parentID && <Bot size={14} aria-label="子会话" />}
             <span>{title}</span>
+            {!s.local && data.drafted?.has(s.id) && current !== s.id && (
+              <Pencil size={12} aria-label="有草稿" />
+            )}
             {waiting ? (
               <b className="attention" title="有待处理请求">
                 !
               </b>
             ) : running ? (
               <LoaderCircle aria-label="运行中" size={13} className="spin" />
+            ) : data.failed?.has(s.id) ? (
+              <b className="attention" title="执行失败">
+                !
+              </b>
+            ) : data.unread?.has(s.id) ? (
+              <i className="dot new" aria-label="未读" />
             ) : null}
           </button>
           {!!children.length && (
@@ -86,7 +122,14 @@ export function SessionList({ data, archive, query, current, open, context }) {
   return (
     <div className="sessions" aria-label="会话列表">
       {roots.length ? (
-        <ul>{roots.map(row)}</ul>
+        <>
+          <ul>{roots.map(row)}</ul>
+          {roots.length < all.length && (
+            <button className="moreSessions" onClick={() => showMore((n) => n + 40)}>
+              更多会话 ({all.length - roots.length})
+            </button>
+          )}
+        </>
       ) : (
         <small>{!data.ready ? '正在读取…' : query ? '无匹配会话' : '暂无会话'}</small>
       )}

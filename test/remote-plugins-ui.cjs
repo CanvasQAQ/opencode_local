@@ -2,6 +2,7 @@
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
+const { setting } = require('./navigation.cjs')
 
 module.exports = async function checkRemotePlugins({ app, page, button, input, output }) {
   const { name, id, version } = require('../modules/context-images/manifest.json')
@@ -23,7 +24,7 @@ module.exports = async function checkRemotePlugins({ app, page, button, input, o
     await search.press('Enter')
   }
   const check = async () => {
-    await button('插件管理').click()
+    await setting(button, '插件管理')
     await button('管理服务端').click()
     await button('检测').click()
     await button('重新检测').waitFor()
@@ -34,7 +35,7 @@ module.exports = async function checkRemotePlugins({ app, page, button, input, o
   }
   const draft = '保留服务端配置前的草稿'
   await input.fill(draft)
-  await button('插件管理').click()
+  await setting(button, '插件管理')
   await tab('服务端').click()
   await manager.getByText('暂无服务端插件').waitFor()
   await button('从文件安装').click()
@@ -118,7 +119,7 @@ module.exports = async function checkRemotePlugins({ app, page, button, input, o
   await button('确认卸载').click()
   await manager.getByText('尚未安装插件').waitFor()
   await close()
-  await button('插件管理').click()
+  await setting(button, '插件管理')
   await tab('服务端').click()
   await row.getByText(/本地插件包已移除/).waitFor()
   await button('检测').click()

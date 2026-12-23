@@ -1,6 +1,7 @@
 'use strict'
 
 const http = require('node:http')
+const { createInterface } = require('node:readline')
 const { createHash } = require('node:crypto')
 const { pipeline } = require('node:stream')
 const { InvalidRequest, parseRoute } = require('./gateway-policy.cjs')
@@ -90,10 +91,59 @@ function createGateway({ origin, headers = {} }) {
     object.once('close', () => active.delete(object))
     return object
   }
+  const watches = new Map()
+  // Keep long-lived streams outside Chromium's small per-origin HTTP pool.
+  // Each gateway owns a global stream, or one per watched directory for old servers.
+  function watch(directory, notify) {
+    watches.get(directory)?.destroy()
+    watches.delete(directory)
+    if (closed || !notify) return
+    const path = directory ? '/event?' + new URLSearchParams({ directory }) : '/global/event'
+    let unsupported = false
+    const req = track(
+      http.get(
+        { ...base, path, headers: { ...credentials, accept: 'text/event-stream' } },
+        (res) => {
+          res.on('error', () => req.destroy())
+          if (
+            res.statusCode !== 200 ||
+            !/^text\/event-stream\b/i.test(res.headers['content-type'] || '')
+          ) {
+            unsupported = [404, 405, 501].includes(res.statusCode) || res.statusCode === 200
+            res.destroy()
+            return
+          }
+          function emit(kind, data) {
+            if (watches.get(directory) === req) notify(kind, data)
+          }
+          emit('open')
+          let data = []
+          const lines = createInterface({ input: res, crlfDelay: Infinity })
+          lines.on('error', () => req.destroy())
+          lines.on('line', (line) => {
+            if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''))
+            else if (!line && data.length) {
+              emit('data', data.join('\n'))
+              data = []
+            }
+          })
+        },
+      ),
+    )
+    watches.set(directory, req)
+    req.setTimeout(90000, () => req.destroy())
+    req.on('error', () => {})
+    req.once('close', () => {
+      if (watches.get(directory) !== req) return
+      watches.delete(directory)
+      if (!closed) notify(unsupported ? 'unsupported' : 'error')
+    })
+  }
   function close() {
     closed = true
     for (const object of active) object.destroy()
     active.clear()
+    watches.clear()
   }
 
   async function handle(req, res) {
@@ -263,6 +313,7 @@ function createGateway({ origin, headers = {} }) {
   }
   return {
     handle,
+    watch,
     upgrade,
     close,
     pluginRequest,

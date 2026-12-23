@@ -188,12 +188,13 @@ export function useProjectPlugins(ctx) {
     if (!connected) return
     setProject({
       profileID: ctx.profileID,
+      route: ctx.api.route,
       directory: ctx.directory,
       models: d.models,
       reloadConfig: () => host.current.reloadConfig?.(),
     })
     return () => setProject(null)
-  }, [connected, ctx.profileID, ctx.directory, d.models])
+  }, [connected, ctx.profileID, ctx.directory, ctx.api, d.models])
   useLayoutEffect(() => {
     function hotkey(e) {
       if (

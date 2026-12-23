@@ -17,6 +17,18 @@ async function startServer(getGateway, pluginAsset = () => null, pluginWorker = 
     req.headers.host === origin.slice(7) &&
     req.headers['x-chamber-local'] === token &&
     (!req.headers.origin || req.headers.origin === origin)
+  // Strip the local connection generation before proxying. This is also
+  // required for WebSocket upgrades, which cannot set custom headers.
+  function resolve(req) {
+    if (!req.url.startsWith('/api/')) return
+    const [raw, query] = req.url.split(/\?(.*)/s)
+    const params = new URLSearchParams(query)
+    const routes = params.getAll('__oc')
+    if (routes.length !== 1 || !routes[0]) return
+    params.delete('__oc')
+    req.url = raw + (params.size ? '?' + params : '')
+    return getGateway(routes[0])
+  }
   const server = http.createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('X-Content-Type-Options', 'nosniff')
@@ -56,7 +68,7 @@ async function startServer(getGateway, pluginAsset = () => null, pluginWorker = 
         })
         .end(body)
     if (!req.url.startsWith('/api/')) return res.writeHead(404).end()
-    const gateway = getGateway()
+    const gateway = resolve(req)
     if (!gateway) return res.writeHead(503).end()
     try {
       await gateway.handle(req, res)
@@ -66,7 +78,7 @@ async function startServer(getGateway, pluginAsset = () => null, pluginWorker = 
     }
   })
   server.on('upgrade', (req, socket, head) => {
-    const gateway = getGateway()
+    const gateway = resolve(req)
     if (
       !gateway ||
       !authorized(req) ||

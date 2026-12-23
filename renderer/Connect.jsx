@@ -1,32 +1,15 @@
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { useRef, useState } from 'react'
-import {
-  ArrowRight,
-  Check,
-  ChevronRight,
-  LoaderCircle,
-  Monitor,
-  Moon,
-  Pencil,
-  Plus,
-  Server,
-  Sun,
-  Trash2,
-  X,
-} from 'lucide-react'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { ArrowRight, ChevronRight, LoaderCircle, X } from 'lucide-react'
 import './connect.css'
 import mark from '../assets/mark.svg'
-import { PluginButton } from './Plugins'
+import Settings from './Settings'
 import ServiceMenu, { serviceProgress } from './ServiceMenu'
 
-const modes = [
-  ['system', '跟随系统', Monitor],
-  ['light', '浅色', Sun],
-  ['dark', '深色', Moon],
-]
 const initial = (p = {}) => ({
   id: p.id,
+  alias: p.alias || '',
   host: p.host ?? '',
   user: p.user ?? '',
   sshPort: p.sshPort ?? '',
@@ -37,25 +20,37 @@ const initial = (p = {}) => ({
 })
 
 export default function Connect({
-  profiles = [],
+  desk,
+  selected,
   phase,
   error,
   clearError,
   onConnect,
   onService,
-  onForget,
   onCancel,
-  theme = 'system',
   onTheme,
 }) {
-  const [form, set] = useState(() => initial(profiles[0]))
-  const [advanced, expand] = useState(!!profiles[0]?.prefixUnavailable)
+  const modal = !!desk.active
+  const dialog = useRef()
+  const [form, set] = useState(() => initial(selected))
+  const [advanced, expand] = useState(!!selected)
   const hostInput = useRef(null)
-  const [remove, ask] = useState(null)
   const [stopped, setStopped] = useState(null)
   const progress = serviceProgress[phase]
   const busy = !!progress || phase === 'connecting' || phase === 'reconnecting'
-  const saved = profiles.find((p) => p.id === form.id)
+  useLayoutEffect(() => {
+    if (!modal) return
+    const el = dialog.current
+    el.showModal()
+    hostInput.current.focus()
+    return () => el.close()
+  }, [modal])
+  function dismiss() {
+    if (progress) return
+    if (busy) onCancel()
+    desk.openForm(false)
+  }
+  const saved = selected
   const sameLogin =
     saved &&
     saved.host === form.host.trim() &&
@@ -73,13 +68,6 @@ export default function Connect({
     setStopped(null)
     const result = await onService(action, form)
     if (result?.stopped) setStopped(form)
-  }
-  const reset = (p, edit = false) => {
-    clearError()
-    set(initial(p))
-    ask(null)
-    expand(edit || !!p?.prefixUnavailable)
-    if (!p || edit) hostInput.current.focus()
   }
   function update(name, value) {
     clearError()
@@ -110,135 +98,42 @@ export default function Connect({
   const submit = (event) => {
     event.preventDefault()
     if (busy) return
-    ask(null)
     onConnect(form)
   }
-  return (
+  const content = (
     <div className="con-page">
-      <header className="con-mast">
-        <div className="con-brand">
-          <img src={mark} width="28" height="28" alt="" draggable="false" />
-          OpenCode Local
-        </div>
-        <div className="row">
-          <PluginButton />
-          <div className="con-modes" role="group" aria-label="外观">
-            {modes.map(([id, label, Icon]) => (
-              <button
-                key={id}
-                title={label}
-                aria-label={label}
-                aria-pressed={theme === id}
-                onClick={() => onTheme(id)}
-              >
-                <Icon size={15} />
-              </button>
-            ))}
+      {!modal && (
+        <header className="con-mast">
+          <div className="con-brand">
+            <img src={mark} width="28" height="28" alt="" draggable="false" />
+            OpenCode Local
           </div>
-        </div>
-      </header>
-      <main className={'con-layout' + (profiles.length ? ' con-history' : '')}>
-        {!!profiles.length && (
-          <section className="con-recents">
-            <div className="con-caption">
-              最近连接
-              <button
-                aria-label="新建连接"
-                title="新建连接"
-                disabled={busy}
-                onClick={() => reset()}
-              >
-                <Plus size={16} />
-              </button>
-            </div>
-            <div className="con-list">
-              {profiles.map((p) => {
-                const title = (p.user ? p.user + '@' : '') + p.host
-                const detail = [
-                  p.sshPort && 'SSH ' + p.sshPort,
-                  p.port && 'OpenCode ' + p.port,
-                  p.stopped && '已停止',
-                ]
-                  .filter(Boolean)
-                  .join(' · ')
-                return (
-                  <div
-                    key={p.id}
-                    className={'con-entry' + (p.id === form.id ? ' con-current' : '')}
-                  >
-                    {remove === p.id ? (
-                      <>
-                        <span className="con-name" role="alert" title={title}>
-                          移除 {title}？
-                        </span>
-                        <button title="取消移除" aria-label="取消移除" onClick={() => ask(null)}>
-                          <X size={15} />
-                        </button>
-                        <button
-                          className="con-danger"
-                          title="确认移除"
-                          aria-label="确认移除"
-                          onClick={() => {
-                            if (form.id === p.id) reset(profiles.find((q) => q.id !== p.id))
-                            ask(null)
-                            onForget(p.id)
-                          }}
-                        >
-                          <Check size={15} />
-                        </button>
-                      </>
-                    ) : (
-                      <>
-                        <button
-                          className="con-direct"
-                          title={'连接 ' + title + ' · ' + detail}
-                          disabled={busy}
-                          onClick={() => {
-                            reset(p)
-                            onConnect(initial(p))
-                          }}
-                        >
-                          <Server size={15} />
-                          <span className="con-name">
-                            {title}
-                            {detail && <small>{detail}</small>}
-                          </span>
-                        </button>
-                        <button
-                          title="编辑连接"
-                          aria-label={'编辑 ' + title}
-                          disabled={busy}
-                          onClick={() => reset(p, true)}
-                        >
-                          <Pencil size={13} />
-                        </button>
-                        <button
-                          title="移除连接"
-                          aria-label={'移除 ' + title}
-                          disabled={busy}
-                          onClick={() => ask(p.id)}
-                        >
-                          <Trash2 size={13} />
-                        </button>
-                      </>
-                    )}
-                  </div>
-                )
-              })}
-            </div>
-          </section>
-        )}
+          <Settings desk={desk} onTheme={onTheme} compact />
+        </header>
+      )}
+      <main className="con-layout">
         <form className="con-form" autoComplete="off" onSubmit={submit}>
           <div className="con-heading row">
-            <h1>连接到服务器</h1>
+            <h1>{selected ? '编辑主机' : modal ? '添加主机' : '连接到服务器'}</h1>
             <div className="spacer" />
             <ServiceMenu
-              compact
               profile={{ ...form, port: servicePort }}
               status={{ phase: !busy && isStopped && !error ? 'stopped' : phase }}
               disabled={busy || !form.host.trim()}
               onAction={control}
             />
+            {modal && (
+              <button
+                type="button"
+                className="icon"
+                disabled={!!progress}
+                aria-label="返回工作区"
+                title="返回工作区"
+                onClick={dismiss}
+              >
+                <X size={16} />
+              </button>
+            )}
           </div>
           <fieldset disabled={busy}>
             <label>
@@ -268,6 +163,10 @@ export default function Connect({
             </button>
             {advanced && (
               <div className="con-settings">
+                <label>
+                  显示名称
+                  <Input {...input('alias')} maxLength={64} placeholder="可选，例如 开发机" />
+                </label>
                 <div className="con-pair">
                   <label>
                     SSH 用户名
@@ -308,10 +207,15 @@ export default function Connect({
                   </label>
                 </div>
                 {toggle('startService', '服务未运行时自动启动')}
-                {toggle('auto', '启动应用时自动连接')}
+                {toggle('auto', '允许启动时自动连接')}
               </div>
             )}
           </fieldset>
+          {saved && (!sameLogin || (form.port && Number(form.port) !== saved.port)) && (
+            <small className="newProfile">
+              更改 SSH 地址、账号或服务端口后会新建连接，原有项目和记录将保留。
+            </small>
+          )}
           {error && (
             <div className="con-error" role="alert">
               {error}
@@ -337,5 +241,20 @@ export default function Connect({
         </form>
       </main>
     </div>
+  )
+  if (!modal) return content
+  return (
+    <dialog
+      ref={dialog}
+      className="connectDialog"
+      aria-label={selected ? '编辑主机' : '添加主机'}
+      onKeyDown={(e) => e.stopPropagation()}
+      onCancel={(e) => {
+        e.preventDefault()
+        dismiss()
+      }}
+    >
+      {content}
+    </dialog>
   )
 }

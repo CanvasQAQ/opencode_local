@@ -203,6 +203,7 @@ export function PluginManager({
         action: 'remote',
         operation: 'list',
         id: project.profileID,
+        route: project.route,
         directory: project.directory,
       })
       .then((list) => {

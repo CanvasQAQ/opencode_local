@@ -2,6 +2,7 @@
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
+const { setting } = require('./navigation.cjs')
 
 module.exports = async function checkPluginManager({ app, page, button, input, output, data }) {
   const draft = '测试期间保留草稿'
@@ -28,7 +29,7 @@ module.exports = async function checkPluginManager({ app, page, button, input, o
   const item = (name) => manager.getByRole('group', { name, exact: true })
   const action = (plugin, name) => plugin.getByRole('button', { name, exact: true })
   const open = async () => {
-    if (!(await manager.isVisible())) await button('插件管理').click()
+    if (!(await manager.isVisible())) await setting(button, '插件管理')
     await manager.waitFor()
   }
   const close = async () => {

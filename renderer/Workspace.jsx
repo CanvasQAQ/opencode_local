@@ -1,7 +1,6 @@
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { SessionList, SessionContext } from './SessionList'
-import { promptSettings, referenceHint, sessionFamily } from './sessions.mjs'
+import { SessionContext } from './SessionList'
+import { sessionFamily } from './sessions.mjs'
 import ServerActions from './ServerActions'
 import ServiceMenu, { serviceProgress } from './ServiceMenu'
 import { Notice } from './Feedback'
@@ -9,12 +8,8 @@ import { useCallback, useEffect, useMemo, useState, useRef } from 'react'
 import {
   CircleCheck,
   FolderPlus,
-  Folder,
-  ChevronUp,
+  Forward,
   Play,
-  Power,
-  Archive,
-  Search,
   Ellipsis,
   X,
   PanelLeft,
@@ -22,195 +17,42 @@ import {
   FileDiff,
   SquareTerminal,
   Wrench,
-  Sun,
-  Moon,
-  Monitor,
-  RotateCw,
   LoaderCircle,
-  SquarePen,
-  Server,
   ArrowLeft,
 } from 'lucide-react'
-import { clean, defaultsFor, leaf, post, remote, useDirectory } from './sync'
+import { defaultsFor, post, useDirectory } from './sync'
 import { Approval, Icon, Transcript } from './Messages'
-import Composer, { draftOf } from './Composer'
+import Composer from './Composer'
+import { draftOf, hasUnsentWork } from './outbox.mjs'
+import Sidebar from './Sidebar'
+import ProjectName from './ProjectName'
+import { projectLabels, orderedProjects } from './projects.mjs'
+import { Handoff, handoffText } from './Handoff'
 import Inspector from './Inspector'
-import { PluginButton } from './Plugins'
 import { useProjectPlugins } from './PluginProject'
 import { keyOf } from './permission-lock.cjs'
-import { sessionReminders } from './session-reminders.mjs'
-import { exceedsImageLimit } from './image-limits.mjs'
 import { useConsultation } from './useConsultation'
 import TodoList from './TodoList'
 import { todoProgress } from './todos.mjs'
 
-function canonicalPath(info) {
-  const value = info?.directory
-  if (
-    typeof value !== 'string' ||
-    !value.startsWith('/') ||
-    /[\x00-\x1f\x7f]/.test(value) ||
-    value.split('/').some((part) => part === '.' || part === '..')
-  )
-    throw Error('服务端未返回有效的项目路径')
-  return clean(value)
-}
-
-function hasUnsentWork(draft) {
-  return (
-    draft.text ||
-    draft.queue.length ||
-    draft.files.length ||
-    (draft.consultation && draft.consultation.phase !== 'done')
-  )
-}
-
-function ProjectPicker({ add, close, initialDirectory }) {
-  const [path, setPath] = useState(initialDirectory || ''),
-    [folders, setFolders] = useState([]),
-    [projects, setProjects] = useState([]),
-    [error, setError] = useState(''),
-    [loading, setLoading] = useState(false)
-  const rev = useRef(0)
-  async function browse(value, open = false, updatePath = true) {
-    const key = ++rev.current
-    const dir = clean(value)
-    if (!value.startsWith('/')) return setError('请输入 Linux 绝对路径')
-    setLoading(true)
-    setError('')
-    setFolders([])
-    try {
-      const api = remote(dir)
-      const info = await api('/path')
-      const data = canonicalPath(info)
-      const files = await remote(data)('/file?path=.')
-      if (rev.current !== key) return
-      if (!info.directory || !Array.isArray(files)) throw Error('远端目录不可用')
-      if (open) {
-        add(data)
-        return
-      }
-      if (updatePath) setPath(data)
-      setFolders(
-        files
-          .filter((f) => f.type === 'directory')
-          .map((f) => (data === '/' ? '' : data) + '/' + f.name),
-      )
-    } catch (e) {
-      if (rev.current === key) setError(e.message)
-    } finally {
-      if (rev.current === key) setLoading(false)
-    }
-  }
-  useEffect(() => {
-    remote()('/project')
-      .then((rows) => setProjects([...new Set(rows.map((x) => x.worktree).filter(Boolean))]))
-      .catch(() => {})
-    remote()('/path')
-      .then((info) => {
-        if (!rev.current) browse(initialDirectory || info.home || info.directory, false, false)
-      })
-      .catch(() => {})
-  }, [])
-  return (
-    <div className="overlay" onKeyDown={(e) => e.key === 'Escape' && close()}>
-      <section role="dialog" aria-label="添加项目" className="picker">
-        <header className="row">
-          <h3>添加项目</h3>
-          <div className="spacer" />
-          <Icon title="关闭" icon={X} onClick={close} />
-        </header>
-        <form
-          className="row"
-          onSubmit={(e) => {
-            e.preventDefault()
-            browse(path)
-          }}
-        >
-          <Icon
-            title="上级目录"
-            disabled={path === '/'}
-            icon={ChevronUp}
-            onClick={() => browse(path.slice(0, path.lastIndexOf('/')) || '/')}
-          />
-          <Input
-            autoFocus
-            aria-label="项目路径"
-            value={path}
-            placeholder="/home/user/project"
-            onChange={(e) => {
-              rev.current++
-              setLoading(false)
-              setPath(e.target.value)
-              setFolders([])
-            }}
-          />
-          <Button type="submit" variant="neutral" size="sm">
-            浏览
-          </Button>
-        </form>
-        <div className="pickerList">
-          {error && <p className="error">{error}</p>}
-          {loading ? (
-            <LoaderCircle className="spin" size={16} />
-          ) : (
-            folders.map((f) => (
-              <button key={f} onClick={() => browse(f)}>
-                <Folder size={15} />
-                {leaf(f)}
-              </button>
-            ))
-          )}
-          {!!projects.length && <small>已知工作区</small>}
-          {projects.map((p) => (
-            <button key={p} onClick={() => browse(p)}>
-              <Folder size={15} />
-              {p}
-            </button>
-          ))}
-        </div>
-        <div className="row end">
-          <Button variant="ghost" onClick={close}>
-            取消
-          </Button>
-          <Button disabled={loading || !path} onClick={() => browse(path, true)}>
-            打开此目录
-          </Button>
-        </div>
-      </section>
-    </div>
-  )
-}
-export default function Workspace({
-  status,
-  profile,
-  theme,
-  onTheme,
-  onDisconnect,
-  onConnect,
-  onService,
-}) {
-  const [ctx, setCtx] = useState(profile.workspace)
-  const [picker, showPicker] = useState(false)
-  const approvalAttempts = useRef(new Map())
-  const [verifiedDirectory, verifyDirectory] = useState('')
-  const [collapsed, collapse] = useState(false)
-  const [error, report] = useState('')
+export default function Workspace({ host, collapsed, collapse, onTheme }) {
+  const { desk, ctx, profile, status, disconnect, patch, error } = host
+  const { directory, sessionID } = ctx
+  const project = host.projects.get(directory)
+  const search = useRef()
+  const picker = desk.picker
   const [serviceState, setServiceState] = useState({})
   const { busy: serviceBusy, error: serviceError, reloaded } = serviceState
   const [reloadVersion, reloadProject] = useState(0)
-  const drafts = useRef(Object.create(null))
-  const { projects, directory, sessionID } = ctx
   const online = status.phase === 'online'
   const stopped = status.phase === 'stopped'
   const progress = serviceProgress[status.phase]
-  const projectOpen = !!directory && verifiedDirectory === directory
-  const sidebarHidden = collapsed && projectOpen
+  const sidebarHidden = collapsed && project
   const retryable = status.phase === 'offline' || (status.phase === 'idle' && status.error)
-  useEffect(() => {
-    // Requests made against the previous gateway may have failed during a restart.
-    if (online) report('')
-  }, [online])
+  function report(message) {
+    host.error = message
+    desk.changed()
+  }
   useEffect(() => {
     if (!reloaded) return
     if (!online || error || reloaded !== directory) {
@@ -225,9 +67,10 @@ export default function Workspace({
     setServiceState({ busy: true })
     report('')
     try {
-      const result =
-        action === 'reload' ? await onService(action, directory) : await onService(action)
+      const result = await desk.control(host, action, action === 'reload' ? directory : undefined)
       if (result?.reloaded === true) {
+        project.reloadConfig()
+        void project.reconcile()
         reloadProject((n) => n + 1)
         setServiceState({ reloaded: directory })
       } else setServiceState({ error: result?.error })
@@ -235,171 +78,63 @@ export default function Workspace({
       setServiceState({ error: '服务操作失败，请重试' })
     }
   }
-  function patch(v) {
-    setCtx((current) => ({ ...current, ...v }))
-  }
   useEffect(() => {
-    window.desktop.workspace({ ...ctx, id: profile.id }).then((r) => r?.error && report(r.error))
-  }, [ctx])
-  const selection = useRef(0)
-  async function select(path) {
-    const request = ++selection.current
-    try {
-      const resolved = canonicalPath(await remote(path)('/path'))
-      if (request !== selection.current) return
-      verifyDirectory(resolved)
-      setCtx((current) => ({
-        ...current,
-        directory: resolved,
-        projects: [
-          ...new Set([...current.projects.map((p) => (p === path ? resolved : p)), resolved]),
-        ],
-        sessionID: '',
-      }))
-      showPicker(false)
-      report('')
-    } catch (error) {
-      if (request === selection.current) report(error.message)
+    function hot(event) {
+      if (
+        !(event.metaKey || event.ctrlKey) ||
+        event.key.toLowerCase() !== 'k' ||
+        document.querySelector('dialog[open]') ||
+        picker
+      )
+        return
+      event.preventDefault()
+      collapse(false)
+      requestAnimationFrame(() => search.current?.focus())
     }
-  }
-  useEffect(() => {
-    if (!online || !directory) return
-    let active = true
-    remote(directory)('/path')
-      .then((info) => {
-        if (!active) return
-        const resolved = canonicalPath(info)
-        verifyDirectory(resolved)
-        if (resolved === directory) return
-        for (const key of Object.keys(drafts.current)) {
-          if (!key.startsWith(directory + '\0')) continue
-          const replacement = resolved + key.slice(directory.length)
-          if (!drafts.current[replacement]) drafts.current[replacement] = drafts.current[key]
-        }
-        setCtx((current) =>
-          current.directory !== directory
-            ? current
-            : {
-                ...current,
-                directory: resolved,
-                projects: [
-                  ...new Set(current.projects.map((p) => (p === directory ? resolved : p))),
-                ],
-              },
-        )
-      })
-      .catch((error) => active && report(error.message))
-    return () => {
-      active = false
-    }
-  }, [online, directory])
-  function remove(path) {
-    if (!confirm('从列表移除 ' + path + '？远程文件和会话将保留。')) return
-    const remaining = projects.filter((x) => x !== path)
-    patch({
-      projects: remaining,
-      ...(directory === path ? { directory: remaining[0] || '', sessionID: '' } : {}),
-    })
-  }
-  useEffect(() => {
-    function beforeClose(event) {
-      if (Object.values(drafts.current).some(hasUnsentWork)) event.preventDefault()
-    }
-    addEventListener('beforeunload', beforeClose)
-    return () => removeEventListener('beforeunload', beforeClose)
-  }, [])
-  const disconnect = async () => {
-    const items = Object.values(drafts.current)
-    if (
-      items.some(hasUnsentWork) &&
-      !confirm('断开连接将丢弃草稿、队列和未发送的询问结果，继续吗？')
+    addEventListener('keydown', hot)
+    return () => removeEventListener('keydown', hot)
+  }, [collapse, picker])
+  const side = (list) => {
+    const controls = (
+      <ServiceMenu
+        profile={profile}
+        status={status}
+        onAction={service}
+        disabled={serviceBusy}
+        canReload={project?.online}
+        onDisconnect={host.attached ? disconnect : undefined}
+        onManage={list?.manage}
+        onRefresh={list?.refresh}
+      />
     )
-      return
-    // Allow cancellation and verified cleanup to use this connection.
-    const active = items.map((item) => item.consultation).filter((run) => run?.controller)
-    for (const run of active) run.controller.abort()
-    if (active.length)
-      await Promise.race([
-        Promise.allSettled(active.map((run) => run.turn)),
-        new Promise((resolve) => setTimeout(resolve, 2500)),
-      ])
-    onDisconnect()
+    return sidebarHidden ? (
+      controls
+    ) : (
+      <Sidebar {...{ host, onTheme, controls, list, search }} add={() => desk.pick(host)} />
+    )
   }
-  const side = (list) => (
-    <aside className="sidebar">
-      <div className="host row">
-        <ServiceMenu
-          profile={profile}
-          status={status}
-          onAction={service}
-          disabled={serviceBusy}
-          canReload={projectOpen}
-        />
-        <div className="spacer" />
-        <Icon title="断开连接" icon={Power} onClick={disconnect} />
-      </div>
-      <div className="row sectionTitle">
-        <small>项目</small>
-        <div className="spacer" />
-        <Icon
-          icon={FolderPlus}
-          title="添加项目"
-          disabled={!online}
-          onClick={() => showPicker(true)}
-        />
-      </div>
-      <div className="projects">
-        {projects.map((path) => (
-          <div key={path} className={'row item ' + (path === directory ? 'selected' : '')}>
-            <button
-              title={path}
-              disabled={!online}
-              onClick={() => path !== directory && select(path)}
-            >
-              <Folder size={15} />
-              <span>
-                {projects.filter((p) => leaf(p) === leaf(path)).length > 1 ? path : leaf(path)}
-              </span>
-            </button>
-            <Icon title="移除项目" icon={X} onClick={() => remove(path)} />
-          </div>
-        ))}
-      </div>
-      {list}
-      <div className="row foot">
-        <small>OpenCode Local</small>
-        <div className="spacer" />
-        <PluginButton />
-        <Icon
-          title={'外观 · ' + { system: '跟随系统', light: '浅色', dark: '深色' }[theme]}
-          icon={{ system: Monitor, light: Sun, dark: Moon }[theme]}
-          onClick={() => onTheme({ system: 'light', light: 'dark', dark: 'system' }[theme])}
-        />
-      </div>
-    </aside>
-  )
   return (
     <div className="workspace" data-online={online}>
-      {projectOpen ? (
+      {project ? (
         <Project
           key={directory}
-          serverPort={Number(profile.port)}
+          project={project}
+          online={project.online}
+          report={project.report}
           {...{
             directory,
             sessionID,
-            online,
             reloadVersion,
             side,
-            report,
             collapsed,
             collapse,
           }}
-          drafts={drafts.current}
+          drafts={host.drafts}
           profileID={profile.id}
-          attempts={approvalAttempts.current}
+          attempts={host.attempts}
           inspectorWidth={ctx.inspectorWidth}
           resizeInspector={(inspectorWidth) => patch({ inspectorWidth })}
-          navigate={(id) => patch({ sessionID: id })}
+          navigate={(id) => desk.select(host, directory, id)}
         />
       ) : (
         <>
@@ -411,60 +146,69 @@ export default function Workspace({
               <FolderPlus size={38} strokeWidth={1.2} />
             )}
             <h2>{directory && online ? '正在打开项目' : '打开远程项目'}</h2>
-            <Button disabled={!online} onClick={() => showPicker(true)}>
-              添加项目
-            </Button>
+            <Button onClick={() => desk.pick(host)}>添加项目</Button>
           </div>
         </>
       )}
-      {picker && (
-        <ProjectPicker initialDirectory={directory} close={() => showPicker(false)} add={select} />
-      )}
-      {!online && (
-        <Notice
-          className="row serviceNotice"
-          role={serviceError || status.error ? 'alert' : 'status'}
-        >
-          {progress && <LoaderCircle className="spin" size={15} />}
-          <span>
-            {progress ||
-              serviceError ||
-              status.error ||
-              (stopped ? '服务已停止' : '连接中断，正在重新连接…')}
-          </span>
-          {stopped && (
-            <Button size="sm" disabled={serviceBusy} onClick={() => service('start')}>
-              <Play size={14} />
-              启动服务
-            </Button>
-          )}
-          {sidebarHidden && !stopped && !progress && (
-            <ServiceMenu
-              compact
-              profile={profile}
-              status={status}
-              onAction={service}
-              disabled={serviceBusy}
-            />
-          )}
-          {retryable && (
+      {!online &&
+        project &&
+        !desk.adding &&
+        !desk.settings &&
+        !picker &&
+        (serviceError ||
+          status.error ||
+          stopped ||
+          progress ||
+          status.phase === 'reconnecting') && (
+          <Notice
+            className="row serviceNotice"
+            role={serviceError || status.error ? 'alert' : 'status'}
+          >
+            {progress && <LoaderCircle className="spin" size={15} />}
+            <span>
+              {progress ||
+                serviceError ||
+                status.error ||
+                (stopped
+                  ? '服务已停止'
+                  : status.phase === 'connecting'
+                    ? '正在连接…'
+                    : '连接中断，正在重新连接…')}
+            </span>
+            {stopped && (
+              <Button size="sm" disabled={serviceBusy} onClick={() => service('start')}>
+                <Play size={14} />
+                启动服务
+              </Button>
+            )}
+            {retryable && (
+              <Button
+                size="sm"
+                disabled={serviceBusy}
+                onClick={() => {
+                  setServiceState({})
+                  desk.ensure(host)
+                }}
+              >
+                重试
+              </Button>
+            )}
+          </Notice>
+        )}
+      {online && (serviceError || error) && (
+        <Notice className="row error" role="alert">
+          {serviceError || String(error)}
+          {project && !project.online && (
             <Button
               size="sm"
-              disabled={serviceBusy}
               onClick={() => {
-                setServiceState({})
-                onConnect(profile)
+                report('')
+                host.verify(directory)
               }}
             >
               重试
             </Button>
           )}
-          {sidebarHidden && <Icon title="断开连接" icon={Power} onClick={disconnect} />}
-        </Notice>
-      )}
-      {online && (serviceError || error) && (
-        <Notice className="row error" role="alert">
-          {serviceError || String(error)}
           <Icon
             icon={X}
             title="关闭提示"
@@ -485,7 +229,7 @@ export default function Workspace({
   )
 }
 function Project({
-  serverPort,
+  project,
   directory,
   sessionID: id,
   navigate,
@@ -502,22 +246,9 @@ function Project({
   attempts,
 }) {
   const prefix = directory + '\0'
-  const pauseQueues = useCallback(
-    (sessionID) => {
-      const affected = sessionID ? [drafts[prefix + sessionID]] : Object.values(drafts)
-      for (const item of affected) if (item?.queue.length) item.paused = true
-    },
-    [prefix, drafts],
-  )
-  const { api, d, refresh, reconcile, update, reloadConfig } = useDirectory(
-    directory,
-    id,
-    online,
-    report,
-    pauseQueues,
-    reloadVersion,
-    profileID,
-  )
+  const { api, d, refresh, reconcile, update, reloadConfig } = useDirectory(project, id)
+  const host = project.host
+  const [handoff, transfer] = useState(null)
   useEffect(() => {
     if (!online || !d.ready || !d.live) return
     const pending = new Set(
@@ -538,7 +269,7 @@ function Project({
     const timer = setTimeout(() => setCopied(''), 1600)
     return () => clearTimeout(timer)
   }, [copied])
-  function showContext(e, session, rename = false) {
+  const showContext = useCallback((e, session, rename = false) => {
     if (!session) return
     e.preventDefault()
     const rect = e.currentTarget.getBoundingClientRect()
@@ -550,7 +281,7 @@ function Project({
       x: top ? rect.left : e.clientX || rect.left + 10,
       y: top ? rect.bottom + 4 : e.clientY || rect.bottom,
     })
-  }
+  }, [])
   async function copyID(value) {
     try {
       await navigator.clipboard.writeText(value)
@@ -580,19 +311,45 @@ function Project({
   const [tab, setTab] = useState(''),
     [query, filter] = useState(''),
     [archive, archived] = useState(false)
+  const row = useMemo(
+    () => projectLabels(orderedProjects(host.desk)).find((r) => r.project === project),
+    [project, host.desk.version()],
+  )
+  useEffect(() => {
+    if (host.desk.terminal === project) {
+      host.desk.terminal = null
+      setTab('terminal')
+    }
+  })
   const openFile = useCallback((file) => {
     link(file)
     setTab('files')
   }, [])
   const composer = useRef({}),
-    search = useRef(),
     alive = useRef(true)
   const sid = useRef(id)
   sid.current = id
   const draft = draftOf(drafts, prefix + id)
   const { sending, stopping } = draft
-  const canSubmit = online && d.ready && d.configReady
-  const current = d.session.find((s) => s.id === id)
+  const canSubmit = project.canSend(id)
+  const current =
+    d.session.find((s) => s.id === id) ||
+    (!d.ready && d.cached.find((s) => s.id === id)) ||
+    undefined
+  const missing = id && d.ready && !d.loadingDrafts && !current && !sending
+  const orphan = missing && hasUnsentWork(draft)
+  function recoverDraft() {
+    const target = draftOf(drafts, prefix)
+    if (target.sending || draft.queue.length || draft.consultation?.controller) return
+    target.text = [target.text, draft.text].filter(Boolean).join('\n\n')
+    target.files = [...target.files, ...draft.files]
+    draft.text = ''
+    draft.files = []
+    project.disk.draft('', target.text)
+    project.disk.draft(id, '')
+    go()
+    composer.current.focus?.()
+  }
   const target = context && d.session.find((s) => s.id === context.id)
   function closeContext() {
     setContext((open) => (open === context ? null : open))
@@ -651,7 +408,7 @@ function Project({
   const busy = online && !!id && running(id)
   const todos = d.todo[id]
   const progress = useMemo(() => todoProgress(todos), [todos])
-  const requests = [...(d.permission[id] || []), ...(d.question[id] || [])]
+  const requests = d.statusReady ? [...(d.permission[id] || []), ...(d.question[id] || [])] : []
   const childRequest =
     id &&
     d.session.find(
@@ -673,36 +430,13 @@ function Project({
     filter('')
   }
   useEffect(() => {
-    if (!online) return
-    const reminders = sessionReminders(d, {
-      desktop: window.desktop,
-      host: { d, directory, api, attempts, reconcile, update, report },
-      current: () => sid.current,
-      draft: (key) => drafts[prefix + key],
-      approval: (item) => attempts.get(keyOf(directory, item)),
-      open: (key) => {
-        if (sid.current !== key) go(key)
-        else {
-          const card = document.querySelector('.approval-content')
-          if (card) card.focus()
-          else
-            document
-              .querySelector('.transcript article:last-child')
-              ?.scrollIntoView({ block: 'end' })
-        }
-      },
-    })
-    d.reminders = reminders
-    return () => {
-      delete d.reminders
-      reminders.dispose()
-    }
-  }, [d, online, directory, drafts, attempts, api, reconcile, update, report])
-  useEffect(() => {
     const seen = () => d.reminders?.seen(id)
     if (document.hasFocus()) seen()
     window.addEventListener('focus', seen)
-    return () => window.removeEventListener('focus', seen)
+    return () => {
+      window.removeEventListener('focus', seen)
+      d.reminders?.leave(id)
+    }
   }, [d, id])
   useEffect(
     () => () => {
@@ -711,27 +445,16 @@ function Project({
     [],
   )
   useEffect(() => {
-    if (!online) {
-      pauseQueues()
-      update()
-    }
-  }, [online, pauseQueues, update])
-  useEffect(() => {
-    if (d.ready && id && !current && !sending) go('')
-  }, [id, current, d.ready, sending])
+    if (missing && !orphan) go('')
+  }, [id, missing, orphan])
   useEffect(() => {
     function hot(e) {
-      if (!e.metaKey && !e.ctrlKey) return
+      if ((!e.metaKey && !e.ctrlKey) || document.querySelector('dialog[open]')) return
       const key = e.key.toLowerCase()
       if (key === 'n') {
         e.preventDefault()
         go()
         composer.current.focus?.()
-      }
-      if (key === 'k') {
-        e.preventDefault()
-        collapse(false)
-        requestAnimationFrame(() => search.current?.focus())
       }
       if (key === 'b') {
         e.preventDefault()
@@ -744,7 +467,7 @@ function Project({
   async function action(name, value, menuID) {
     const key = menuID ?? id
     const session = d.session.find((s) => s.id === key)
-    if (!session || !online || !alive.current) return
+    if (!session || !online || !d.ready || !alive.current) return
     if (menuID && name !== 'rename' && locked(key)) return
     if (name === 'abort' && draft.stopping) return
     const url = '/session/' + encodeURIComponent(key)
@@ -824,142 +547,9 @@ function Project({
       }
     }
   }
-  async function submit({ enqueue, queued, custom, receipt } = {}) {
-    if (!online || draft.sending || draft.stopping || !alive.current) return
-    if (!canSubmit) return report('正在恢复会话和服务设置，草稿已保留')
-    if (receipt && (!id || sid.current !== id || !d.live)) return
-    const job = queued ||
-      custom || {
-        text: receipt ? '' : draft.text.trim(),
-        files: receipt ? [] : draft.files,
-        agent: draft.agent,
-        model: draft.model,
-        variant: draft.variant,
-      }
-    if (!receipt && !job.text && !job.files.length) return
-    const cmd = job.text.match(/^\/([^\s]+)(?:\s+([\s\S]*))?$/)
-    const limit = exceedsImageLimit(d, job, cmd?.[1], () => defaultsFor(d, id, job.agent).model)
-    if (limit) {
-      if (queued) {
-        draft.paused = true
-        update()
-      }
-      return report('当前模型每次最多发送 ' + limit + ' 张图片，请减少图片或分批发送。')
-    }
-    if (enqueue && (busy || draft.queue.length)) {
-      draft.queue.push(job)
-      draft.text = ''
-      draft.files = []
-      update()
-      return
-    }
-    if (queued) draft.queue.shift()
-    draft.sending = true
-    update()
-    report('')
-    let target = id
-    let accepted = false
-    function accept() {
-      if (accepted) return
-      accepted = true
-      draft.sending = false
-      if (
-        !receipt &&
-        !queued &&
-        !custom &&
-        draft.text.trim() === job.text &&
-        draft.files === job.files
-      ) {
-        draft.text = ''
-        draft.files = []
-      }
-    }
-    // /command can keep its HTTP request open for the entire run.
-    const started = () => {
-      if (cmd) accept()
-    }
-    try {
-      if (!target) {
-        const created = await post(api, '/session', {})
-        if (!alive.current) return
-        target = created.id
-        if (!d.session.some((s) => s.id === target)) {
-          d.session.push(created)
-          d.session.sort((a, b) => (a.id < b.id ? -1 : 1))
-        }
-        drafts[prefix + target] = draft
-        delete drafts[prefix]
-        if (!sid.current) go(target)
-      }
-      const body = promptSettings(d.models, job)
-      if (cmd && job.model) body.model = job.model
-      if (receipt) body.parts = receipt
-      else if (cmd)
-        Object.assign(body, {
-          command: cmd[1],
-          arguments: cmd[2] || '',
-          parts: job.files,
-        })
-      else {
-        body.parts = [...(job.text ? [{ type: 'text', text: job.text }] : []), ...job.files]
-        const hint = referenceHint(job.text, d.session, target, serverPort)
-        if (hint) body.parts.push(hint)
-      }
-      // Busy sessions accept follow-ups on the same endpoint, without an abort.
-      // Hold local queue delivery until the next status event or a fresh status read.
-      d.awaitingStatus.set(target, started)
-      update()
-      await api('/session/' + target + (cmd ? '/command' : '/prompt_async'), {
-        method: 'POST',
-        body,
-        signal: receipt ? AbortSignal.timeout(20000) : undefined,
-      })
-      accept()
-      if (d.awaitingStatus.get(target) === started) {
-        setTimeout(async () => {
-          if (!alive.current || d.awaitingStatus.get(target) !== started) return
-          const previous = d.session_status
-          await reconcile()
-          if (d.awaitingStatus.get(target) !== started) return
-          if (d.session_status === previous) pauseQueues(target)
-          d.awaitingStatus.delete(target)
-          update()
-        }, 650)
-      }
-      return true
-    } catch (e) {
-      if (queued && !accepted) draft.queue.unshift(queued)
-      draft.paused = draft.queue.length > 0
-      if (d.awaitingStatus.get(target) === started) d.awaitingStatus.delete(target)
-      if (alive.current && sid.current === target)
-        report(e.message + '。请先核对会话记录，再决定是否重试。')
-    } finally {
-      if (!accepted) draft.sending = false
-      update()
-    }
+  function submit(options) {
+    return project.outbox.submit(id, options)
   }
-  useEffect(() => {
-    const next = draft.queue[0]
-    if (!next || draft.paused) return
-    if (!online || !d.live || status === 'retry') {
-      draft.paused = true
-      update()
-      return
-    }
-    if (!id || !canSubmit || sending || busy || status !== 'idle') return
-    const timer = setTimeout(() => {
-      if (
-        sid.current === id &&
-        d.live &&
-        d.session_status[id]?.type === 'idle' &&
-        !d.awaitingStatus.has(id) &&
-        !draft.paused &&
-        draft.queue[0] === next
-      )
-        submit({ queued: next })
-    }, 300)
-    return () => clearTimeout(timer)
-  }, [id, canSubmit, d.live, sending, busy, draft.queue[0], draft.paused, status])
   function edit(text, parts, retry) {
     const files = parts
       .filter((p) => p.type === 'file')
@@ -975,69 +565,68 @@ function Project({
       })
     if ((draft.text || draft.files.length) && !confirm('替换当前草稿？')) return
     Object.assign(draft, { text, files })
+    project.disk.draft(id, text)
     update()
     composer.current.focus()
   }
-  const list = (
-    <>
-      <div className="sectionTitle row">
-        <small>{archive ? '已归档' : '会话'}</small>
-        <div className="spacer" />
-        <Icon
-          icon={Archive}
-          title="已归档"
-          disabled={!online}
-          active={archive}
-          onClick={() => {
-            archived(!archive)
-            if (!archive) {
-              d.includeArchives = true
-              refresh().catch((e) => report(e.message))
-            }
-          }}
-        />
-        <Icon
-          icon={SquarePen}
-          title="新建会话"
-          onClick={() => {
-            go()
-            composer.current.focus?.()
-          }}
-        />
-      </div>
-      <div className="search row">
-        <Search size={14} />
-        <input
-          ref={search}
-          aria-label="搜索会话"
-          placeholder="搜索会话或 ID"
-          value={query}
-          onChange={(e) => filter(e.target.value)}
-        />
-      </div>
-      <SessionList
-        data={d}
-        archive={archive}
-        query={query}
-        current={id}
-        context={showContext}
-        open={(key) => {
-          navigate(key)
-          setContext(null)
-        }}
-      />
-      {plugins.sidebar}
-    </>
+  const open = useCallback(
+    (key) => {
+      host.desk.select(host, directory, key)
+      filter('')
+      setContext(null)
+    },
+    [host, directory],
   )
+  const list = {
+    archive,
+    query,
+    filter,
+    manage: () => manage({}),
+    refresh() {
+      reloadConfig()
+      if (project.online) reconcile('reset')
+      else void host.verify(directory)
+    },
+    showContext,
+    open,
+    create() {
+      go()
+      composer.current.focus?.()
+    },
+    toggleArchive() {
+      archived(!archive)
+      if (!archive) {
+        d.includeArchives = true
+        refresh().catch((e) => report(e.message))
+      }
+    },
+    extras: plugins.sidebar,
+  }
   return (
     <>
       {!collapsed && side(list)}
       {plugins.extras}
+      {handoff && <Handoff host={host} source={handoff} close={() => transfer(null)} />}
       {target && (
         <SessionContext
           target={context}
           session={target}
-          actions={!context.top && plugins.sessionMenu(target, closeContext)}
+          actions={
+            <>
+              {host.desk.hosts.size > 1 && target.id === id && d.ready && (
+                <button
+                  onClick={() => {
+                    closeContext()
+                    transfer({ session: target, text: handoffText(d, target) })
+                  }}
+                >
+                  <Forward size={15} />
+                  交接到其他主机
+                </button>
+              )}
+              {!context.top && plugins.sessionMenu(target, closeContext)}
+            </>
+          }
           online={online}
           busy={locked(target.id)}
           run={(name, value) => action(name, value, target.id)}
@@ -1060,10 +649,21 @@ function Project({
       <main className="chat">
         <div className="top row">
           <Icon title="切换侧栏" icon={PanelLeft} onClick={() => collapse(!collapsed)} />
+          {collapsed && side(list)}
           {current?.parentID && (
             <Icon title="返回父会话" icon={ArrowLeft} onClick={() => go(current.parentID)} />
           )}
-          <span className="crumb">{leaf(directory)}</span>
+          {row && (
+            <ProjectName
+              row={row}
+              className="crumb row"
+              tabIndex={0}
+              aria-label={directory + ' · ' + row.address}
+            >
+              <span>{row.name}</span>
+              {row.detail && <small>{row.detail}</small>}
+            </ProjectName>
+          )}
           <span className="dim">/</span>
           <b
             className="sessionTitle"
@@ -1071,9 +671,9 @@ function Project({
             onContextMenu={(e) => showContext(e, current)}
             onDoubleClick={(e) => online && showContext(e, current, true)}
           >
-            {current?.title || '新会话'}
+            {current?.title || (orphan ? '本地草稿' : id ? '会话' : '新会话')}
           </b>
-          {current && (
+          {current && online && d.ready && (
             <Icon
               icon={Ellipsis}
               title="会话操作"
@@ -1084,17 +684,20 @@ function Project({
             />
           )}
           <div className="spacer" />
-          {online && (!d.live || !d.configReady) && <small>同步中</small>}
-          <Icon icon={Server} title="服务端操作" disabled={!online} onClick={() => manage({})} />
-          <Icon
-            icon={RotateCw}
-            title="刷新"
-            disabled={!online}
-            onClick={() => {
-              reloadConfig()
-              reconcile()
-            }}
-          />
+          {!online &&
+            ['idle', 'connecting', 'online'].includes(host.status.phase) &&
+            !host.status.error &&
+            (host.status.phase === 'idle' ? (
+              <button className="connectNow" onClick={() => host.desk.ensure(host)}>
+                连接
+              </button>
+            ) : (
+              <small className="row connecting">
+                <LoaderCircle size={13} className="spin" />
+                {host.status.phase === 'online' ? '同步中' : '正在连接'}
+              </small>
+            ))}
+          {online && (!d.live || !d.statusReady || !d.configReady) && <small>同步中</small>}
           {[
             [FolderTree, '文件', 'files'],
             [FileDiff, '变更', 'changes'],
@@ -1115,9 +718,22 @@ function Project({
         </div>
         <Transcript
           key={id}
+          history={project.history}
+          disk={project.disk}
+          route={api.route}
           messageButton={plugins.messageButton}
           messageContext={plugins.messageContext}
-          {...{ d, session: current, action, edit, navigate, manage, directory, online, openFile }}
+          {...{
+            d,
+            session: current || (id ? { id } : undefined),
+            action,
+            edit,
+            navigate,
+            manage,
+            directory,
+            online: online && d.ready,
+            openFile,
+          }}
           onMention={(path) => composer.current.mention(path)}
         />
         {operation && online && (
@@ -1127,6 +743,24 @@ function Project({
           />
         )}
         <footer className="page">
+          {orphan && (
+            <div className="row orphanDraft" role="status">
+              远端会话不可用，草稿仍在本机
+              <div className="spacer" />
+              <Button
+                size="sm"
+                variant="neutral"
+                disabled={
+                  draft.queue.length > 0 ||
+                  !!draft.consultation?.controller ||
+                  drafts[prefix]?.sending
+                }
+                onClick={recoverDraft}
+              >
+                追加到新会话草稿
+              </Button>
+            </div>
+          )}
           {online && childRequest && (
             <button className="childRequest" onClick={() => go(childRequest.id)}>
               <span>{childRequest.title || '子会话'}</span>待处理
@@ -1143,6 +777,7 @@ function Project({
           {requests.slice(0, 1).map((item) => (
             <Approval
               key={item.id}
+              responses={d.answers}
               {...{ item, api, report, reconcile, directory, attempts }}
               renderAction={plugins.renderAction}
             />
@@ -1154,6 +789,8 @@ function Project({
             </div>
           )}
           <Composer
+            saveDraft={project.disk.draft}
+            flushDrafts={project.disk.flushDrafts}
             {...{
               api,
               consultation,

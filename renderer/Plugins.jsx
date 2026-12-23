@@ -2,7 +2,7 @@ import React, { createContext, useContext, useEffect, useRef, useState } from 'r
 import { createPortal } from 'react-dom'
 import { Button } from '@/components/ui/button'
 import Select from './Select'
-import { Puzzle, X, ChevronRight, Plus, ShieldCheck, Shield, ChevronDown } from 'lucide-react'
+import { X, ChevronRight, Plus, ShieldCheck, Shield, ChevronDown } from 'lucide-react'
 import { PluginManager } from './PluginManager'
 import './plugins.css'
 
@@ -123,21 +123,5 @@ export function Plugins({ children }) {
         />
       )}
     </PluginContext.Provider>
-  )
-}
-
-export function PluginButton() {
-  const { open, warning } = usePlugin()
-  return (
-    <button
-      type="button"
-      className="icon plugin-trigger"
-      data-warning={warning}
-      title="插件管理"
-      aria-label="插件管理"
-      onClick={open}
-    >
-      <Puzzle size={16} />
-    </button>
   )
 }

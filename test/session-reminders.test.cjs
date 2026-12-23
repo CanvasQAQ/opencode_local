@@ -11,6 +11,7 @@ function fixture(t) {
     question: {},
     awaitingStatus: new Map(),
     live: true,
+    current: 'a',
   }
   const log = []
   const desktop = {
@@ -33,7 +34,7 @@ function fixture(t) {
     report() {},
   }
   const reminders = sessionReminders(d, {
-    current: () => 'a',
+    current: () => d.current,
     draft: () => null,
     approval: (item) => item,
     open: (id) => log.push(id),
@@ -171,4 +172,32 @@ test('pending requests deduplicate, skip quick approvals and clear on resolution
   d.question.a = []
   emit('question.rejected')
   assert.deepEqual(log, ['permission', 'closed', 'question', 'closed', 'decision', 'closed'])
+})
+
+test('a permission initially suppressed while focused is announced once when switching projects', (t) => {
+  const { d, emit, wait, log, desktop, reminders } = fixture(t)
+  d.permission.a = [{ id: 'test', sessionID: 'a', permission: 'read' }]
+  emit('permission.asked')
+  wait()
+  assert.equal(desktop.last.other, false)
+  d.current = null
+  reminders.leave('a')
+  wait()
+  assert.equal(desktop.last.other, true)
+  reminders.seen('a')
+  reminders.leave('a')
+  wait()
+  assert.deepEqual(log, ['permission', 'closed', 'permission', 'closed'])
+})
+test('idle after a tunnel interruption prompts review without claiming success', (t) => {
+  const { d, reminders, wait, log } = fixture(t)
+  d.current = null
+  d.interrupted = new Set(['a'])
+  d.session_status.a = { type: 'idle' }
+  reminders.snapshot()
+  wait()
+  d.interrupted.clear()
+  reminders.snapshot()
+  wait()
+  assert.deepEqual(log, ['updated'])
 })

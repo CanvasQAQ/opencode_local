@@ -7,6 +7,7 @@ const path = require('node:path')
 const { once } = require('node:events')
 const { _electron } = require('playwright')
 const { productName } = require('../package.json')
+const { setting, disconnect, waitForDesktop } = require('./navigation.cjs')
 
 const output = path.resolve(__dirname, '../.work')
 const profile = {
@@ -51,7 +52,10 @@ async function run() {
     page = await app.firstWindow({ timeout: 15000 })
     page.setDefaultTimeout(9000)
     const errors = []
-    page.on('pageerror', (error) => errors.push(error.message))
+    page.on('pageerror', (error) => {
+      errors.push(error.message)
+      console.error(error.stack)
+    })
     const exact = { exact: true }
     const button = (name) => page.getByRole('button', { name, exact: true })
     const option = (name) => page.getByRole('option', { name, exact: true })
@@ -73,13 +77,18 @@ async function run() {
       )
     await visible('已有回复')
     assert.equal(await page.getByText('你好', exact).count(), 0)
+    assert.equal((await historyRequests()).length, 1)
+    await button('展开更早的消息').click()
     await app.evaluate(({ app }) => app.releaseHistory())
     await visible('你好')
     assert.equal((await historyRequests()).length, 2)
     console.log('✓ Displayed latest reply before slow history, fetched each page once')
     await input.waitFor()
     assert.equal(await page.title(), productName)
-    await visible(productName)
+    await button('设置').waitFor()
+    assert.equal(await button('切换主机').count(), 0)
+    await button('新建会话').waitFor()
+    assert.doesNotMatch(await page.locator('.sidebar').innerText(), /test\.example/)
     const unexpectedResources = () =>
       page.evaluate(() =>
         performance
@@ -98,6 +107,17 @@ async function run() {
         document.querySelector('button[aria-label="模型与思考强度"]')?.value === 'demo/code',
     )
     const picker = button('模型与思考强度')
+    if (process.argv[2] === 'connect') {
+      await disconnect(button)
+      await require('./connect-ui.cjs')({ app, page, button, output })
+      assert.deepEqual(errors, [])
+      return
+    }
+    if (process.argv[2] === 'workbench') {
+      await require('./workbench-ui.cjs')({ app, page, button, input, send, visible, output, data })
+      assert.deepEqual(errors, [])
+      return
+    }
     if (process.argv[2] === 'todos') {
       await require('./todos-ui.cjs')({ app, page, button, input, send })
       assert.deepEqual(errors, [])
@@ -241,7 +261,9 @@ async function run() {
     await button('默认').click()
     assert.equal(await input.inputValue(), '保留模型选择前的草稿')
     await input.fill('')
-    console.log('✓ Combined model and reasoning selection, search, keyboard, custom and absent variants')
+    console.log(
+      '✓ Combined model and reasoning selection, search, keyboard, custom and absent variants',
+    )
     await input.fill('选择 Agent 时保留草稿')
     await button('Agent').press('ArrowDown')
     await option('build').waitFor()
@@ -263,6 +285,7 @@ async function run() {
     await input.press('Enter')
     await visible('收到：/update')
     await button('停止生成').waitFor({ state: 'hidden' })
+    await button('管理服务').click()
     await button('服务端操作').click()
     const params = page.getByLabel('请求参数', exact)
     await page.waitForFunction(() =>
@@ -386,11 +409,14 @@ async function run() {
     assert.equal(await button('自动批准设置').count(), 0)
     if (process.argv[2] === 'plugin') {
       const pluginVersion = require('../modules/auto-approval/manifest.json').version
-      await app.evaluate(({ dialog }, file) => {
-        dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] })
-        dialog.showMessageBox = async () => ({ response: 1 })
-      }, path.resolve('dist/plugins/quick-approval-' + pluginVersion + '.chamber-plugin'))
-      await button('插件管理').click()
+      await app.evaluate(
+        ({ dialog }, file) => {
+          dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] })
+          dialog.showMessageBox = async () => ({ response: 1 })
+        },
+        path.resolve('dist/plugins/quick-approval-' + pluginVersion + '.chamber-plugin'),
+      )
+      await setting(button, '插件管理')
       await page.screenshot({ path: path.join(output, 'plugin-install.png'), scale: 'css' })
       await button('从文件安装').click()
       await button('卸载插件').waitFor()
@@ -611,7 +637,7 @@ async function run() {
         win.setSize(880, 600)
         return original
       })
-      await button('外观 · 浅色').click()
+      await setting(button, '深色')
       await page.waitForFunction(
         () => innerWidth <= 880 && document.documentElement.dataset.theme === 'dark',
       )
@@ -622,22 +648,24 @@ async function run() {
       await menu.getByRole('switch', { checked: true }).waitFor()
       assert.match(await shield.getAttribute('aria-description'), /项目全部会话/)
       await page.keyboard.press('Escape')
-      await button('外观 · 深色').click()
-      await button('外观 · 跟随系统').click()
+      await setting(button, '跟随系统')
+      await setting(button, '浅色')
       await app.evaluate(
         ({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setSize(...size),
         size,
       )
-      await button('插件管理').click()
+      await setting(button, '插件管理')
       await button('插件详情').click()
       await button('固定到工具栏 自动批准设置').click()
-      await page.getByRole('button', { name: '固定到工具栏 自动批准设置', pressed: false }).waitFor()
+      await page
+        .getByRole('button', { name: '固定到工具栏 自动批准设置', pressed: false })
+        .waitFor()
       await button('关闭插件管理').click()
       // Even unpinned, an active approval plugin must always offer its switch.
       await shield.click()
       await approvalSwitch.click()
       await shield.waitFor({ state: 'detached' })
-      await button('插件管理').click()
+      await setting(button, '插件管理')
       await button('插件设置').click()
       await page.getByRole('dialog', { name: '快速批准' }).waitFor()
       assert.equal(await page.getByLabel('启用快速批准', exact).isChecked(), false)
@@ -650,7 +678,7 @@ async function run() {
         '✓ Added and reactivated rules, matched repeated commands and new arguments, and checked approval history',
       )
       await input.fill('保留安装前的草稿')
-      await button('插件管理').click()
+      await setting(button, '插件管理')
       await button('卸载插件').click()
       await button('确认卸载').click()
       await visible('尚未安装插件')
@@ -706,7 +734,7 @@ async function run() {
     await button('更名测试').click()
     await visible('已有回复')
     assert.equal(await page.getByText('服务器返回了不同的目录，请检查项目路径', exact).count(), 0)
-    await page.waitForFunction(async () => {
+    await waitForDesktop(page, async () => {
       const p = (await window.desktop.read()).profiles[0]
       return (
         p.workspace.directory === '/work/demo' && !p.workspace.projects.includes('/work/demo-link')
@@ -718,7 +746,8 @@ async function run() {
     await button('打开此目录').click()
     await button('other').waitFor()
     await visible('暂无会话')
-    assert.equal(await button('更名测试').count(), 0)
+    assert.equal(await button('更名测试').count(), 1)
+    assert.equal(await page.getByText('已有回复', exact).count(), 0)
     await send('第二个项目')
     await visible('收到：第二个项目')
     await button('demo').click()
@@ -736,7 +765,7 @@ async function run() {
     await input.fill('断线时的草稿')
     await app.evaluate(({ app }) => app.testDrop())
     await page.getByText('连接中断，正在重新连接…').first().waitFor()
-    await page.waitForFunction(async () => (await window.desktop.read()).state.phase === 'online')
+    await waitForDesktop(page, async () => (await window.desktop.read()).state.phase === 'online')
     assert.equal(await input.inputValue(), '断线时的草稿')
     await input.fill('')
     await visible('已有回复')
@@ -772,7 +801,8 @@ async function run() {
           }
         }, answer)
         await other.hover()
-        await other.getByRole('button', { name: '移除项目' }).click()
+        await other.getByRole('button', { name: '项目操作' }).click()
+        await button('移除项目').click()
         assert.match(
           await page.evaluate(() => window.lastConfirmation),
           /\/work\/other.*远程文件和会话将保留/,
@@ -783,11 +813,11 @@ async function run() {
       assert.deepEqual(await workspace(), before)
       await removeOther(true)
       await other.waitFor({ state: 'detached' })
-      await page.waitForFunction(async () => {
+      await waitForDesktop(page, async () => {
         const { workspace } = (await window.desktop.read()).profiles[0]
         return !workspace.projects.includes('/work/other')
       })
-      assert.deepEqual(await workspace(), { ...before, projects: ['/work/demo'] })
+      assert.deepEqual(await workspace(), { ...before, projects: ['/work/demo'], selections: [] })
       assert.equal(await active.getAttribute('title'), title)
       console.log('✓ Cancelled then confirmed project removal without changing the active session')
     }
@@ -838,8 +868,8 @@ async function run() {
     await button('关闭面板').click()
     console.log('✓ Opened and closed the fixture terminal through the authenticated WebSocket')
     await require('./todos-ui.cjs')({ app, page, button, input, send })
-    await button('断开连接').click()
-    await visible(productName)
+    await disconnect(button)
+    await visible('连接')
     await require('./connect-ui.cjs')({ app, page, button, output })
     assert.deepEqual(await unexpectedResources(), [])
     assert.equal(hits, 0)

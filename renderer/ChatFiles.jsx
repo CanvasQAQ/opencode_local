@@ -176,12 +176,12 @@ export function ChatAttachment({ part, turn }) {
   )
 }
 
-export default function ChatFiles({ directory, online, openFile, onMention, children }) {
+export default function ChatFiles({ directory, route, online, openFile, onMention, children }) {
   const feedback = useFeedback()
   const [target, menu] = useState(null)
   const [viewer, view] = useState(null)
   const [notice, notify] = useState(null)
-  const reader = useMemo(() => imageReader(directory, online), [directory, online])
+  const reader = useMemo(() => imageReader(directory, online, route), [directory, online, route])
   useEffect(() => () => reader.close(), [reader])
   useEffect(() => {
     if (!notice) return
@@ -222,7 +222,7 @@ export default function ChatFiles({ directory, online, openFile, onMention, chil
     feedback.download(filename(file), async (progress) =>
       file.image
         ? window.desktop.saveImage(filename(file), await getUrl())
-        : window.desktop.download(directory, file.relative, progress),
+        : window.desktop.download(directory, file.relative, progress, route),
     )
   }
   return (

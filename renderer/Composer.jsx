@@ -36,19 +36,6 @@ const readFile = (f) =>
     reader.onerror = () => reject(Error('无法读取所选附件'))
     reader.readAsDataURL(f)
   })
-export function draftOf(drafts, key) {
-  return (drafts[key] ??= {
-    text: '',
-    files: [],
-    agent: '',
-    model: '',
-    variant: '',
-    queue: [],
-    paused: false,
-    sending: false,
-    stopping: false,
-  })
-}
 export default function Composer({
   api,
   d,
@@ -63,6 +50,8 @@ export default function Composer({
   stopping,
   report,
   update,
+  saveDraft,
+  flushDrafts,
   handle,
   compact,
   permissionControl,
@@ -86,7 +75,7 @@ export default function Composer({
     !['busy', 'retry'].includes(d.session_status[sessionID]?.type)
   const sendLabel = busy ? '追加指示' : '发送'
   const hasDefaults =
-    !sessionID || d.loaded[sessionID] || d.message[sessionID]?.some((m) => m.role === 'user')
+    !sessionID || d.coverage.has(sessionID) || d.message[sessionID]?.some((m) => m.role === 'user')
   useEffect(() => {
     if (!d.configReady || !hasDefaults) return
     const defaults = defaultsFor(d, sessionID, draft.agent)
@@ -102,6 +91,7 @@ export default function Composer({
   const selected = d.models.find((m) => m.key === model)
   const set = (delta) => {
     Object.assign(draft, delta)
+    if ('text' in delta) saveDraft(sessionID, draft.text)
     update()
   }
   const at = !dismissed && mentionAt(text, caret)
@@ -384,7 +374,10 @@ export default function Composer({
         aria-controls={at || menu.length ? 'composer-suggestions' : undefined}
         aria-activedescendant={menu.length ? 'suggestion-' + active : undefined}
         onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
-        onBlur={() => dismiss(true)}
+        onBlur={() => {
+          flushDrafts()
+          dismiss(true)
+        }}
         value={text}
         onChange={(e) => {
           setCaret(e.target.selectionStart)
@@ -393,7 +386,9 @@ export default function Composer({
           set({ text: e.target.value })
         }}
         onKeyDown={key}
-        placeholder="输入消息，@ 引用会话或文件，/ 查看命令"
+        placeholder={
+          api.route ? '输入消息，@ 引用会话或文件，/ 查看命令' : '可以先写草稿，连接后再发送'
+        }
         onPaste={(e) => {
           const items = [...e.clipboardData.files]
           if (items.length) {
@@ -422,22 +417,28 @@ export default function Composer({
               focus={() => input.current?.focus()}
             />
           )}
-          <Select
-            label="Agent"
-            value={agent}
-            options={d.agent.map((a) => a.name)}
-            placeholder={!d.configReady ? '加载 Agent…' : agent ? '原 Agent 不可用' : '选择 Agent'}
-            searchable={d.agent.length > 10}
-            onChange={(agent) => set({ agent })}
-          />
-          <ModelPicker
-            key={'picker-' + sessionID}
-            models={d.models}
-            ready={d.configReady}
-            {...{ selected, model, variant }}
-            change={set}
-            focus={() => input.current?.focus()}
-          />
+          {(d.configReady || api.route) && (
+            <>
+              <Select
+                label="Agent"
+                value={agent}
+                options={d.agent.map((a) => a.name)}
+                placeholder={
+                  !d.configReady ? '加载 Agent…' : agent ? '原 Agent 不可用' : '选择 Agent'
+                }
+                searchable={d.agent.length > 10}
+                onChange={(agent) => set({ agent })}
+              />
+              <ModelPicker
+                key={'picker-' + sessionID}
+                models={d.models}
+                ready={d.configReady}
+                {...{ selected, model, variant }}
+                change={set}
+                focus={() => input.current?.focus()}
+              />
+            </>
+          )}
         </div>
         <div className="row toolbarActions">
           {permissionControl}
@@ -464,7 +465,7 @@ export default function Composer({
               size="icon"
               className="send"
               disabled={locked || !hasContent}
-              title={sendLabel + ' · Enter'}
+              title={online ? sendLabel + ' · Enter' : '连接并同步会话后可发送'}
               aria-label={sendLabel}
               aria-keyshortcuts="Enter"
               onClick={() => {

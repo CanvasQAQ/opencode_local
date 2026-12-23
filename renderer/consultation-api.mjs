@@ -118,9 +118,10 @@ async function removeTemporary(entry) {
   pendingCleanup.delete(entry)
 }
 
-export async function retryCleanup(profileID, directory, report) {
+export async function retryCleanup(profileID, directory, report, api) {
   for (const entry of pendingCleanup) {
     if (entry.profileID !== profileID || entry.directory !== directory || entry.retrying) continue
+    if (api) entry.api = api
     entry.retrying = true
     try {
       await removeTemporary(entry)

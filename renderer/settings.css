@@ -1,0 +1,192 @@
+.localDialog.settingsDialog[open] {
+  display: grid;
+  grid-template-columns: 168px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 0;
+  width: min(746px, 92vw);
+  height: min(532px, 84vh);
+  max-height: 84vh;
+  padding: 0;
+  overflow: hidden;
+}
+.settingsDialog nav {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 17px 12px;
+  border-right: 1px solid var(--border);
+  background: var(--panel);
+}
+.settingsDialog nav b {
+  padding: 4px 10px 15px;
+  font-size: 15px;
+}
+.settingsDialog nav button {
+  justify-content: flex-start;
+  padding: 8px 10px;
+  gap: 10px;
+}
+.settingsDialog nav svg,
+.hostDetails > svg {
+  color: var(--muted);
+}
+.settingsDialog nav .lucide-arrow-up-right {
+  margin-left: auto;
+}
+.settingsDialog nav button[aria-current] {
+  background: var(--select);
+  font-weight: 550;
+}
+.settingsPane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.settingsPane > header {
+  padding: 16px 19px 13px 25px;
+  border-bottom: 1px solid var(--border);
+}
+.settingsBody {
+  overflow: auto;
+  padding: 4px 25px 24px;
+  scrollbar-width: thin;
+  min-height: 0;
+  overflow-wrap: anywhere;
+}
+.preference {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 18px;
+  padding: 18px 0;
+  border-bottom: 1px solid var(--border);
+}
+.preference:last-child,
+.savedHost:last-child {
+  border-bottom: none;
+}
+.preference:has(input:not(:disabled)) {
+  cursor: pointer;
+}
+.preference small,
+.settingsBody > small {
+  display: block;
+  margin-top: 5px;
+}
+.settingsBody > small {
+  margin-top: 16px;
+}
+.preference input[role='switch'] {
+  cursor: pointer;
+  appearance: none;
+  margin: 0;
+  width: 31px;
+  height: 19px;
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--muted) 42%, var(--bg));
+  padding: 2px;
+  flex: none;
+}
+.preference input[role='switch']:checked {
+  background: var(--accent);
+}
+.preference input[role='switch']::after {
+  content: '';
+  display: block;
+  border-radius: 50%;
+  width: 15px;
+  height: 15px;
+  background: white;
+  box-shadow: 0 1px 3px #0002;
+}
+.preference input[role='switch']:checked::after {
+  transform: translateX(12px);
+}
+:root[data-theme='dark'] .preference input[role='switch']:checked::after {
+  background: var(--panel);
+}
+.preference input[role='switch']:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.appearance {
+  padding: 3px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  gap: 2px;
+}
+.appearance button {
+  padding: 5px 9px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.appearance button[aria-pressed='true'] {
+  background: var(--elevated);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+.savedHost {
+  border-bottom: 1px solid var(--border);
+  padding-block: 5px;
+}
+.hostDetails {
+  width: 100%;
+  text-align: left;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 11px 5px;
+}
+.hostDetails span {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+}
+.hostDetails span > * {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hostDetails[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+.hostFields {
+  display: grid;
+  gap: 14px;
+  padding: 1px 6px 6px 29px;
+}
+.hostFields .preference {
+  padding: 0 0 6px;
+}
+.hostFields label {
+  min-width: 0;
+  white-space: nowrap;
+}
+.hostAlias label {
+  flex: 1;
+}
+.hostAlias input {
+  flex: 1;
+  min-width: 0;
+}
+.hostActions button {
+  font-size: 12px;
+}
+.cacheSettings {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+  flex: 1;
+}
+.settingsBody:has(.cacheSettings) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  padding-top: 20px;
+}
+.cacheSettings .localBody {
+  scrollbar-width: thin;
+  flex: 1;
+}

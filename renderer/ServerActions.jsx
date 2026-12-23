@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { Icon } from './Messages'
 import Select from './Select'
-import { urlFor } from './sync'
 import { editableProjectConfig } from '../desktop/remote-metadata.cjs'
 
 const json = (value) => JSON.stringify(value, null, 2)
@@ -172,7 +171,7 @@ export default function ServerActions({
         return
       wait(true)
       if (method === 'GET' && path.split('?')[0].endsWith('/event')) {
-        const stream = new EventSource(urlFor(path, directory))
+        const stream = new EventSource(api.url(path))
         events.current = stream
         stream.onmessage = (e) => show((prev) => prev + e.data + '\n')
         stream.onerror = () => fail('事件流中断，正在等待重新连接')
@@ -243,7 +242,7 @@ export default function ServerActions({
                 onChange={selectPart}
                 options={seed.parts.map((p, i) => ({
                   value: p.id,
-                  label: (i + 1) + ' · ' + p.type + (p.tool ? ' ' + p.tool : ''),
+                  label: i + 1 + ' · ' + p.type + (p.tool ? ' ' + p.tool : ''),
                 }))}
               />
             )}

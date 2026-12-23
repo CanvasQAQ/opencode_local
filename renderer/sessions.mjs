@@ -1,3 +1,24 @@
+export const hostLabel = (p) =>
+  (p.user ? p.user + '@' : '') + p.host + (p.sshPort ? ':' + p.sshPort : '')
+
+export function hostName(host) {
+  const label = hostLabel(host.profile)
+  const duplicate = [...host.desk.hosts.values()].some(
+    (other) => other !== host && hostLabel(other.profile) === label,
+  )
+  return duplicate ? label + ' · ' + host.profile.port : label
+}
+
+// Remove host and project qualifiers before matching the remaining title or ID.
+export function sessionQuery(query, host, directory) {
+  if (!query) return ''
+  const location = (host + ' ' + directory).toLowerCase()
+  return query
+    .split(/\s+/)
+    .filter((word) => !location.includes(word.toLowerCase()))
+    .join(' ')
+}
+
 // Shared by normal sends and the isolated planner, including provider/model
 // names that contain more than one slash.
 export function promptSettings(models, { agent, model, variant }) {

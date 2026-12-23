@@ -215,7 +215,9 @@ async function startFixture({ pauseDownload, chunkedDownload, skill, pauseHistor
     const pieces = explain
       ? [
           '入口文件 [src/index.js](src/index.js) 只导出了一个常量 **hello**。\n\n',
-          '```js\n' + files['src/index.js'] + '```\n\n这是具名导出，值为 “Hello, world!”。文件中没有默认导出。',
+          '```js\n' +
+            files['src/index.js'] +
+            '```\n\n这是具名导出，值为 “Hello, world!”。文件中没有默认导出。',
         ]
       : ['收到：', text]
     const timer = setInterval(() => {
@@ -323,7 +325,10 @@ async function startFixture({ pauseDownload, chunkedDownload, skill, pauseHistor
           type: 'tool',
           tool: 'bash',
           id: id('prt'),
-          state: { status: 'running', input: { command: ask.metadata.command, workdir: directory } },
+          state: {
+            status: 'running',
+            input: { command: ask.metadata.command, workdir: directory },
+          },
         }
         ask.metadata = {}
         s.history.at(-1).parts.push(part)
@@ -595,13 +600,25 @@ async function startFixture({ pauseDownload, chunkedDownload, skill, pauseHistor
           if (!partID && method === 'DELETE') s.history = s.history.filter((r) => r !== row)
           return send(true)
         }
-        if (query.has('limit') && s.history.length > 1) {
+        if (
+          query.has('limit') &&
+          key === 'ses_demo' &&
+          s.history.length === 2 &&
+          (!pauseHistory || pauseHistory())
+        ) {
           if (query.has('before')) {
             if (pauseHistory) await pauseHistory()
             return send(s.history.slice(0, -1))
           }
           res.setHeader('x-next-cursor', 'previous')
           return send(s.history.slice(-1))
+        }
+        const n = Number(query.get('limit'))
+        if (n > 0 && (n < s.history.length || query.has('before'))) {
+          const end = Number(query.get('before')) || s.history.length
+          const offset = Math.max(0, end - n)
+          if (offset) res.setHeader('x-next-cursor', String(offset))
+          return send(s.history.slice(offset, end))
         }
         return send(s.history)
       }
@@ -685,6 +702,31 @@ async function startFixture({ pauseDownload, chunkedDownload, skill, pauseHistor
   return {
     origin: 'http://127.0.0.1:' + server.address().port,
     requests,
+    longHistory(length) {
+      const s = session(home, { title: '长记录' })
+      const sessionID = s.info.id
+      s.history = Array.from({ length }, (_, i) => {
+        const messageID = id('msg')
+        return {
+          info: {
+            id: messageID,
+            sessionID,
+            role: i % 2 ? 'assistant' : 'user',
+            time: { created: i + 1, completed: i + 2 },
+          },
+          parts: [
+            {
+              id: id('prt'),
+              messageID,
+              sessionID,
+              type: 'text',
+              text: '第 ' + (i + 1) + ' 条消息',
+            },
+          ],
+        }
+      })
+      return sessionID
+    },
     setTodos(directory, sessionID, todos, status) {
       const s = projects.get(directory).sessions.get(sessionID)
       s.todos = todos

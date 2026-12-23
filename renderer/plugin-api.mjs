@@ -73,9 +73,10 @@ export function allowedEvent(p, name) {
   const key = eventReads.get(name)
   return p.permissions.includes('events') && (key === null || p.permissions.includes(key))
 }
-export async function dataRequest(plugin, { profileID, directory }, method, args = []) {
+export async function dataRequest(plugin, { profileID, directory, api }, method, args = []) {
   const result = await window.desktop.plugin({
     action: 'data',
+    route: api?.route,
     id: profileID,
     directory,
     digest: plugin.digest,

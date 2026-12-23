@@ -2,6 +2,7 @@
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
+const { setting } = require('./navigation.cjs')
 
 function activate(api) {
   let event,
@@ -69,7 +70,7 @@ module.exports = async function checkPluginEvents({ app, page, button, data, sen
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] })
     dialog.showMessageBox = async () => ({ response: 1 })
   }, directory)
-  await button('插件管理').click()
+  await setting(button, '插件管理')
   await button('从目录加载').click()
   await page.getByRole('group', { name: '事件测试' }).waitFor()
   await button('关闭插件管理').click()
@@ -117,7 +118,7 @@ module.exports = async function checkPluginEvents({ app, page, button, data, sen
       delete window.approvalPrompts
     })
   }
-  await button('插件管理').click()
+  await setting(button, '插件管理')
   await button('卸载插件').click()
   await button('确认卸载').click()
   await page.getByText('尚未安装插件', { exact: true }).waitFor()

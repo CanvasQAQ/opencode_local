@@ -1,6 +1,8 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const { randomUUID } = require('node:crypto')
+const cacheLimits = [0, 64, 256, 512]
+const defaults = { restore: true, requests: true, completions: true, downloads: true }
 const emptyWorkspace = () => ({ projects: [], directory: '', sessionID: '' })
 const sameLogin = (a, b) =>
   a.host === b.host &&
@@ -53,12 +55,32 @@ function createStore(dir, safe) {
     }
     return profile
   })
+  if (!Array.isArray(db.resumeHosts)) delete db.resumeHosts
+  db.preferences = { ...defaults, ...db.preferences }
+  function syncProjects() {
+    const keys = new Set(
+      db.profiles.flatMap((p) => (p.workspace?.projects || []).map((dir) => p.id + '\0' + dir)),
+    )
+    const saved = db.preferences
+    saved.order = [...new Set([...(saved.order || []).filter((key) => keys.has(key)), ...keys])]
+    saved.folded = (saved.folded || []).filter((key) => keys.has(key))
+  }
+  syncProjects()
+  // Profiles created before local history have no limit. A saved 0 means off.
+  if (db.cacheLimit === undefined) db.cacheLimit = 256
+  else if (!cacheLimits.includes(db.cacheLimit)) db.cacheLimit = 0
   if (migrated) save()
   function read() {
     return {
       theme: db.theme,
+      preferences: { ...db.preferences },
+      lastHost: db.lastHost,
+      resumeHosts: db.resumeHosts,
+      cacheLimit: db.cacheLimit,
       profiles: db.profiles.map((p) => ({
         id: p.id,
+        alias: p.alias || '',
+        pending: p.pending || [],
         host: p.host,
         user: p.user,
         sshPort: p.sshPort,
@@ -67,7 +89,7 @@ function createStore(dir, safe) {
         auto: p.auto,
         startService: p.startService,
         stopped: p.stopped,
-        workspace: p.workspace,
+        workspace: p.workspace || emptyWorkspace(),
         prefix: p.prefix || '',
         ...(p.secret ? { prefixUnavailable: true } : {}),
       })),
@@ -99,10 +121,11 @@ function createStore(dir, safe) {
     const profile = {
       ...account,
       id: same ? existing.id : randomUUID(),
+      alias: value('alias', 64).trim(),
       prefix: value('prefix', 512).trim(),
       auto: raw.auto !== false,
       startService: raw.startService !== false,
-      workspace: same ? existing.workspace : emptyWorkspace(),
+      workspace: same && existing.workspace ? existing.workspace : emptyWorkspace(),
     }
     const unavailable = existing?.secret && !profile.prefix
     if (profile.startService && unavailable) throw Error('无法读取以前的启动前缀，请重新填写')
@@ -117,7 +140,7 @@ function createStore(dir, safe) {
       },
     }
   }
-  function remember(profile) {
+  function remember(profile, protectedIDs = []) {
     // Keep plugin settings across reconnects without exposing them in connection history.
     let existing = db.profiles.find((p) => p.id === profile.id)
     // Clearing a pinned port may discover another instance. Keep the old
@@ -131,11 +154,21 @@ function createStore(dir, safe) {
       profile = { ...profile, id: randomUUID(), workspace: emptyWorkspace() }
       existing = undefined
     }
+    // Selection or removal may have happened while SSH was starting.
+    if (existing?.workspace) profile.workspace = existing.workspace
     if (profile.prefix && existing) delete existing.secret
     db.profiles = [
       { ...existing, ...profile, stopped: false },
       ...db.profiles.filter((p) => p.id !== profile.id),
-    ].slice(0, 30)
+    ]
+    while (db.profiles.length > 30) {
+      const index = db.profiles.findLastIndex(
+        (p) =>
+          p.id !== profile.id && !protectedIDs.includes(p.id) && !p.workspace?.projects?.length,
+      )
+      if (index < 0) break
+      db.profiles.splice(index, 1)
+    }
     updateService(profile, false)
     save()
     return profile
@@ -168,6 +201,9 @@ function createStore(dir, safe) {
       !/^[a-zA-Z0-9_-]{0,200}$/.test(ctx.sessionID || '')
     )
       throw Error('工作区参数无效')
+    if (ctx.focus) db.lastHost = id
+    if (ctx.focus && db.resumeHosts?.includes(id))
+      db.resumeHosts = [id, ...db.resumeHosts.filter((key) => key !== id)]
     profile.workspace = {
       projects: [...new Set(ctx.projects)],
       ...(Number.isSafeInteger(ctx.inspectorWidth) && ctx.inspectorWidth >= 270
@@ -175,7 +211,22 @@ function createStore(dir, safe) {
         : {}),
       directory: ctx.directory || '',
       sessionID: ctx.sessionID || '',
+      ...(Array.isArray(ctx.selections) && {
+        selections: ctx.selections
+          .filter(
+            (pair) =>
+              Array.isArray(pair) &&
+              pair.length === 2 &&
+              ctx.projects.includes(pair[0]) &&
+              typeof pair[1] === 'string' &&
+              /^[a-zA-Z0-9_-]{1,200}$/.test(pair[1]),
+          )
+          .slice(0, ctx.projects.length),
+      }),
     }
+    if (profile.pending)
+      profile.pending = profile.pending.filter(([dir]) => ctx.projects.includes(dir))
+    syncProjects()
     save()
   }
   return {
@@ -186,6 +237,67 @@ function createStore(dir, safe) {
       if (updateService(profile, stopped)) save()
     },
     workspace,
+    preference({ key, value, id }) {
+      const profile = db.profiles.find((p) => p.id === id)
+      let target = db.preferences
+      if (
+        key === 'alias' &&
+        profile &&
+        typeof value === 'string' &&
+        value.length <= 64 &&
+        !/[\x00-\x1f\x7f]/.test(value)
+      ) {
+        value = value.trim()
+        target = profile
+      } else if (key === 'auto' && profile && typeof value === 'boolean') {
+        target = profile
+      } else if (key === 'pending' && profile && Array.isArray(value)) {
+        // A hint for choosing which tunnels to restore, never a source of live state.
+        value = value.filter(
+          ([dir, ids]) =>
+            profile.workspace.projects.includes(dir) &&
+            Array.isArray(ids) &&
+            ids.length &&
+            ids.every((s) => typeof s === 'string' && /^[a-zA-Z0-9_-]{1,200}$/.test(s)),
+        )
+        target = profile
+      } else if (['folded', 'order'].includes(key) && Array.isArray(value)) {
+        const known = new Set(db.preferences.order)
+        value = [...new Set(value.filter((k) => known.has(k)))]
+        if (key === 'order') value = [...new Set([...value, ...known])]
+      } else if (!Object.hasOwn(defaults, key) || typeof value !== 'boolean') {
+        throw Error('设置内容不合法')
+      }
+      const previous = target[key]
+      if (JSON.stringify(previous) === JSON.stringify(value)) return
+      target[key] = value
+      try {
+        save()
+      } catch (error) {
+        target[key] = previous
+        throw error
+      }
+    },
+    opened(id, open, previousID) {
+      if (open && !previousID && db.resumeHosts?.includes(id)) return
+      const ids = new Set(db.profiles.map((p) => p.id))
+      const rest = (db.resumeHosts || []).filter(
+        (key) => key !== id && key !== previousID && ids.has(key),
+      )
+      db.resumeHosts = open ? [id, ...rest] : rest
+      save()
+    },
+    cacheLimit(value) {
+      if (!cacheLimits.includes(value)) throw Error('缓存容量无效')
+      const previous = db.cacheLimit
+      db.cacheLimit = value
+      try {
+        save()
+      } catch (error) {
+        db.cacheLimit = previous
+        throw error
+      }
+    },
     settings(plugin, { id, directory, value }) {
       const profile = db.profiles.find((p) => p.id === id)
       if (
@@ -217,6 +329,9 @@ function createStore(dir, safe) {
     },
     forget(id) {
       db.profiles = db.profiles.filter((p) => p.id !== id)
+      if (db.resumeHosts) db.resumeHosts = db.resumeHosts.filter((key) => key !== id)
+      if (db.lastHost === id) delete db.lastHost
+      syncProjects()
       save()
     },
     theme(theme) {
@@ -227,4 +342,4 @@ function createStore(dir, safe) {
     },
   }
 }
-module.exports = { createStore }
+module.exports = { createStore, sameLogin }

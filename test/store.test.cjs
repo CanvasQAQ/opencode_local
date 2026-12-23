@@ -15,6 +15,33 @@ function setup(t) {
 }
 const raw = { host: 'demo', port: 4096, prefix: 'example-launcher' }
 
+test('local history defaults to 256 MiB on fresh installs and upgrades without a preference', (t) => {
+  const { dir, store } = setup(t)
+  assert.equal(store.read().cacheLimit, 256)
+  const file = path.join(dir, 'profiles.json')
+  const legacy = { theme: 'dark', profiles: [{ id: 'saved', ...raw }] }
+  fs.writeFileSync(file, JSON.stringify(legacy))
+  const upgraded = createStore(dir)
+  assert.equal(upgraded.read().cacheLimit, 256)
+  assert.equal(upgraded.read().profiles[0].id, 'saved')
+  assert.equal(upgraded.read().theme, 'dark')
+  for (const limit of [64, 512, 0]) {
+    upgraded.cacheLimit(limit)
+    assert.equal(createStore(dir).read().cacheLimit, limit)
+  }
+  fs.writeFileSync(file, JSON.stringify({ ...legacy, cacheLimit: 'invalid' }))
+  assert.equal(createStore(dir).read().cacheLimit, 0)
+})
+
+test('a failed settings write keeps the active history preference in sync with disk', (t) => {
+  const { dir, store } = setup(t)
+  store.cacheLimit(0)
+  fs.mkdirSync(path.join(dir, 'profiles.json.tmp'))
+  assert.throws(() => store.cacheLimit(256))
+  assert.equal(store.read().cacheLimit, 0)
+  assert.equal(createStore(dir).read().cacheLimit, 0)
+})
+
 test('restores a visible prefix, defaults to automatic startup and ignores removed connection fields', (t) => {
   const { store, dir } = setup(t)
   const { profile, connection } = store.prepare({
@@ -290,4 +317,90 @@ test('stopping from a fresh form suppresses every matching history entry even af
       .read()
       .profiles.every((p) => !p.stopped),
   )
+})
+
+test('restoring a slow connection cannot overwrite recent offline selections or a removed directory', (t) => {
+  const { dir, store } = setup(t)
+  const a = store.remember(store.prepare(raw).profile)
+  const b = store.remember(store.prepare({ ...raw, host: 'another' }).profile)
+  store.opened(a.id, true)
+  store.opened(b.id, true)
+  store.workspace(a.id, {
+    directory: '/active',
+    sessionID: 'ses_a',
+    projects: ['/active', '/other', '/removed'],
+  })
+  const pending = store.prepare(a).profile
+  store.workspace(a.id, {
+    focus: true,
+    directory: '/other',
+    sessionID: 'ses_b',
+    projects: ['/active', '/other'],
+    selections: [
+      ['/active', 'ses_a'],
+      ['/removed', 'ses_c'],
+    ],
+  })
+  store.remember(pending)
+  store.opened(b.id, true)
+  const data = createStore(dir).read()
+  assert.deepEqual(data.resumeHosts, [a.id, b.id])
+  assert.deepEqual(data.profiles.find((p) => p.id === a.id).workspace, {
+    projects: ['/active', '/other'],
+    directory: '/other',
+    sessionID: 'ses_b',
+    selections: [['/active', 'ses_a']],
+  })
+  store.forget(a.id)
+  assert.deepEqual(createStore(dir).read().resumeHosts, [b.id])
+})
+
+test('preserves project layout, focused offline host, alias and pending hints separately from resume eligibility', (t) => {
+  const { dir, store } = setup(t)
+  const a = store.remember(store.prepare({ ...raw, alias: '开发机' }).profile)
+  const b = store.remember(store.prepare({ ...raw, host: 'test' }).profile)
+  for (const { id } of [a, b]) {
+    store.workspace(id, { projects: ['/demo'], directory: '/demo' })
+    store.opened(id, true)
+  }
+  const order = [b.id + '\0/demo', a.id + '\0/demo']
+  store.preference({ key: 'order', value: [...order, 'unknown'] })
+  store.preference({ key: 'folded', value: [order[1], 'unknown'] })
+  store.preference({
+    key: 'pending',
+    id: a.id,
+    value: [
+      ['/demo', ['ses_running']],
+      ['/gone', ['old']],
+    ],
+  })
+  store.preference({ key: 'requests', value: false })
+  store.preference({ key: 'restore', value: false })
+  store.preference({ key: 'auto', value: false, id: a.id })
+  store.preference({ key: 'alias', value: '  办公  ', id: a.id })
+  store.opened(a.id, false)
+  store.workspace(a.id, { projects: ['/demo'], directory: '/demo', focus: true })
+  const saved = createStore(dir).read()
+  assert.equal(saved.lastHost, a.id)
+  assert.deepEqual(saved.resumeHosts, [b.id])
+  assert.deepEqual(saved.preferences.order, order)
+  assert.deepEqual(saved.preferences.folded, [order[1]])
+  assert.equal(saved.preferences.restore, false)
+  assert.equal(saved.preferences.requests, false)
+  assert.equal(saved.preferences.completions, true)
+  assert.equal(saved.preferences.downloads, true)
+  const host = saved.profiles.find((p) => p.id === a.id)
+  assert.deepEqual(host.pending, [['/demo', ['ses_running']]])
+  assert.equal(host.alias, '办公')
+  assert.equal(host.auto, false)
+  assert.equal(store.prepare(host).profile.id, a.id)
+  assert.throws(() => store.preference({ key: 'alias', id: a.id, value: 'bad\nalias' }))
+  assert.throws(() => store.preference({ key: 'requests', value: 0 }))
+  assert.throws(() => store.preference({ key: 'host', id: b.id, value: 'another' }))
+  store.workspace(a.id, { projects: [] })
+  assert.deepEqual(store.read().preferences.folded, [])
+  assert.deepEqual(store.read().profiles.find((p) => p.id === a.id).pending, [])
+  store.forget(a.id)
+  assert.deepEqual(store.read().preferences.order, [order[0]])
+  assert.equal(store.read().lastHost, undefined)
 })

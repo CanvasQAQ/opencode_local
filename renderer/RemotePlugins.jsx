@@ -120,6 +120,7 @@ function ServerPlugin({ plugin, project, busy, drafts, draftKey, setRemoteBusy }
         action: 'remote',
         operation,
         id: project.profileID,
+        route: project.route,
         directory: project.directory,
         digest: plugin.digest,
       }

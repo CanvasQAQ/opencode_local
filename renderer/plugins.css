@@ -1,6 +1,3 @@
-.plugin-trigger[data-warning='true'] {
-  color: var(--danger);
-}
 .plugins {
   width: min(516px, 92vw);
   max-height: min(648px, 86vh);

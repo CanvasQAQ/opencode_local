@@ -372,7 +372,7 @@ function Files({ api, directory, revision, onMention, linkedFile }) {
     busy(true)
     try {
       await feedback.download(target.path.split('/').pop(), (progress) =>
-        window.desktop.download(directory, target.path, progress),
+        window.desktop.download(directory, target.path, progress, api.route),
       )
     } finally {
       busy(false)
@@ -671,7 +671,7 @@ function TerminalViewport({ id, api, directory, onExit }) {
     term.parser.registerOscHandler(52, () => true)
     term.parser.registerOscHandler(8, () => true)
     const path = '/pty/' + encode(id)
-    const url = new URL('/api' + path + '/connect', location.origin)
+    const url = new URL(api.url(path + '/connect'), location.origin)
     url.protocol = 'ws:'
     url.searchParams.set('directory', directory)
     url.searchParams.set('cursor', '0')
@@ -918,9 +918,6 @@ export default function Inspector({
   const { width, handle } = usePanelWidth(inspectorWidth, resizeInspector, collapsed)
   const [updated, update] = useState(revision)
   const [opened, remember] = useState(() => new Set([tab]))
-  const apiRef = useRef(api)
-  apiRef.current = api
-  const request = React.useCallback((...args) => apiRef.current(...args), [])
   useEffect(() => {
     if (!opened.has(tab)) remember((prev) => new Set([...prev, tab]))
   }, [tab, opened])
@@ -969,7 +966,7 @@ export default function Inspector({
               <div className="ins-pane" key={name} hidden={tab !== name}>
                 <Panel
                   {...{ directory, sessionID, onMention, linkedFile, manage }}
-                  api={request}
+                  api={api}
                   revision={
                     name === 'terminal' || name === 'tools'
                       ? manual + ':' + panelVersion

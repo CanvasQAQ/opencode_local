@@ -16,13 +16,12 @@ const reminders = require('./reminders.cjs')
 if (process.platform === 'win32') app.setAppUserModelId('local.chamber.desktop')
 const { existsSync } = require('node:fs')
 const path = require('node:path')
-const { SshConnection } = require('./ssh.cjs')
+const { createConnections } = require('./connections.cjs')
 const { pluginData } = require('./plugin-data.cjs')
 const { createPlugins } = require('./plugins.cjs')
-const { remoteManager, idle } = require('./remote-plugins.cjs')
+const { createLocalCache } = require('./local-cache.cjs')
 const { createStore } = require('./store.cjs')
 const { startServer } = require('./server.cjs')
-const { createGateway } = require('./gateway.cjs')
 const { checkImage, saveImage } = require('./chat-image.cjs')
 
 // Keep existing profiles, plugins and the single-instance lock together on upgrades.
@@ -62,188 +61,9 @@ app.commandLine.appendSwitch('host-resolver-rules', 'MAP * ~NOTFOUND, EXCLUDE 12
 let win,
   store,
   local,
-  gateway,
-  desired,
-  epoch = 0,
-  timer,
-  attempts = 0,
-  serviceBusy = false,
+  connections,
+  cache,
   closing = false
-const ssh = new SshConnection()
-let state = { phase: 'idle' }
-function notify(phase, extra = {}) {
-  state = { phase, id: desired?.profile.id, ...extra }
-  if (win && !win.isDestroyed()) win.webContents.send('status', state)
-}
-function closeGateway() {
-  gateway?.close()
-  gateway = null
-}
-async function disconnect() {
-  ++epoch
-  desired = null
-  clearTimeout(timer)
-  closeGateway()
-  notify('idle')
-  await ssh.disconnect()
-}
-function retry() {
-  if (!desired || ['stopping', 'stopped', 'restarting', 'starting'].includes(state.phase)) return
-  closeGateway()
-  clearTimeout(timer)
-  if (++attempts > 4) {
-    notify('offline', { error: '连接中断，请检查网络后重试' })
-    return
-  }
-  notify('reconnecting', { attempts })
-  timer = setTimeout(() => open('automatic'), Math.min(1000 * 2 ** (attempts - 1), 8000))
-}
-ssh.on('offline', retry)
-function connected(target, remember) {
-  const { profile, connection } = desired
-  connection.port = profile.port = target.port
-  delete connection.resume
-  if (remember) desired.profile = store.remember(profile)
-  else store.service(profile, false)
-  gateway = createGateway(target)
-  attempts = 0
-  notify('online', {
-    version: target.version,
-    profile: store.read().profiles.find((p) => p.id === desired.profile.id),
-  })
-}
-async function open(mode = 'initial') {
-  const current = ++epoch
-  const { connection } = desired
-  if (mode !== 'automatic') notify('connecting')
-  try {
-    const target = await ssh.connect(
-      mode === 'initial' ? connection : { ...connection, resume: true },
-    )
-    if (epoch !== current) return
-    connected(target, mode === 'initial')
-  } catch (error) {
-    if (epoch !== current) return
-    if (mode === 'automatic') return retry()
-    const message =
-      /[\u4e00-\u9fff]/.test(error.message) && !error.code
-        ? error.message
-        : '连接失败，请检查主机和本机配置'
-    if (mode === 'initial') desired = null
-    await ssh.disconnect()
-    if (epoch === current) notify(desired ? 'offline' : 'idle', { error: message })
-  }
-}
-
-async function controlService({ action, id, profile: form, directory }) {
-  if (!['start', 'restart', 'stop', 'reload'].includes(action)) throw Error('未知服务操作')
-  const active = desired
-  if (active ? form || !id || id !== active.profile.id : !form || state.phase !== 'idle')
-    throw Error('连接已变化，请重新选择服务')
-  const request =
-    active || store.prepare(action === 'stop' ? { ...form, startService: false } : form)
-  const { connection, profile } = request
-  const confirmedPort = connection.port
-  if (action !== 'start' && !confirmedPort) throw Error('请先连接服务，或在高级设置中指定服务端口')
-  const host =
-    (profile.user ? profile.user + '@' : '') +
-    profile.host +
-    (profile.sshPort ? ' · SSH ' + profile.sshPort : '') +
-    ' · 服务端口 ' +
-    confirmedPort
-  if (action === 'reload') {
-    const current = gateway
-    const check = () => {
-      const saved = store.read().profiles.find((p) => p.id === id)
-      if (!current || current !== gateway || !directory || saved?.workspace.directory !== directory)
-        throw Error('项目已变化，请重新打开项目')
-    }
-    check()
-    const { response } = await dialog.showMessageBox(win, {
-      type: 'question',
-      message: '重新加载当前项目？',
-      detail:
-        host +
-        '\n' +
-        directory +
-        '\n重新读取技能、命令和配置。连接到此项目的其他客户端也会受到影响。',
-      buttons: ['取消', '重新加载'],
-      defaultId: 0,
-      cancelId: 0,
-    })
-    if (response !== 1) return
-    const call = (path) => {
-      check()
-      return current.pluginRequest(directory, path).catch(() => {
-        throw Error('项目重新加载失败，请检查服务状态')
-      })
-    }
-    if ((await call('/path'))?.directory !== directory) throw Error('服务端项目路径已变化')
-    await idle(call)
-    if ((await call('/instance/dispose')) !== true) throw Error('服务端未能重新加载项目')
-    check()
-    return { reloaded: true }
-  }
-  if (action === 'start' && state.phase === 'online') return
-  if (action !== 'stop' && connection.prefixUnavailable)
-    throw Error('无法读取以前的启动前缀，请重新填写')
-  if (action !== 'start') {
-    const verb = action === 'restart' ? '重启' : '停止'
-    const { response } = await dialog.showMessageBox(win, {
-      type: 'warning',
-      message: verb + ' OpenCode 服务？',
-      detail:
-        host + '\n会中断此服务上所有项目的任务和终端，影响其他客户端。服务无响应时将强制结束进程。',
-      buttons: ['取消', verb + '服务'],
-      defaultId: 0,
-      cancelId: 0,
-    })
-    if (response !== 1 || closing || active !== desired) return
-    if (connection.port !== confirmedPort) throw Error('服务端口已变化，请重新确认')
-    // Persist the confirmed intent before the SSH command so app exit or
-    // disconnection during stop cannot trigger a launch on next startup.
-    if (action === 'stop') store.service(profile, true)
-  }
-  // Invalidate pending retries before touching the old tunnel. Retain the
-  // workspace while offline and never persist the one-off start override.
-  const current = ++epoch
-  clearTimeout(timer)
-  const wasOnline = state.phase === 'online'
-  desired = request
-  notify({ start: 'starting', restart: 'restarting', stop: 'stopping' }[action])
-  closeGateway()
-  let stopped = false
-  try {
-    if (action !== 'start') {
-      await ssh.stopService(connection, action === 'restart')
-      if (current !== epoch) return
-      stopped = true
-      if (action === 'stop') {
-        connection.resume = true
-        if (!active) desired = null
-        notify(active ? 'stopped' : 'idle')
-        return { stopped: true }
-      }
-    }
-    const target = await ssh.connect({ ...connection, startService: true, resume: !!confirmedPort })
-    if (current === epoch) connected(target, !active)
-  } catch (error) {
-    if (current !== epoch) return
-    // A failed identity or launcher check can leave the original server alive.
-    // Only try to reattach. Never relaunch behind a user's stop request.
-    const target =
-      wasOnline && !stopped
-        ? await ssh.connect({ ...connection, startService: false, resume: true }).catch(() => null)
-        : null
-    if (current !== epoch) return
-    if (target) connected(target, false)
-    else {
-      if (!active) desired = null
-      notify(active ? 'offline' : 'idle')
-    }
-    throw error
-  }
-}
 async function start() {
   // Packaged builds use the native app bundle / executable icon.
   const icon = app.isPackaged
@@ -252,13 +72,21 @@ async function start() {
   if (icon && process.platform === 'darwin') app.dock.setIcon(icon)
   store = createStore(app.getPath('userData'), safeStorage)
   const plugins = createPlugins(app.getPath('userData'))
-  const manageRemote = remoteManager({
-    ssh,
+  connections = createConnections({
     store,
     plugins,
-    confirm: async (options) => (await dialog.showMessageBox(win, options)).response === 1,
+    status: (state) => {
+      if (!win?.isDestroyed()) win?.webContents.send('status', state)
+    },
+    confirm: (options) => dialog.showMessageBox(win, options),
+    prune: () => cache?.prune(),
   })
-  local = await startServer(() => gateway, plugins.asset, plugins.worker)
+  cache = createLocalCache({ dir: app.getPath('userData'), store, connections })
+  local = await startServer(
+    (route) => connections.byRoute(route)?.gateway,
+    plugins.asset,
+    plugins.worker,
+  )
   const client = session.fromPartition('chamber-isolated', { cache: false })
   const allow = (url) =>
     url.startsWith(local.origin + '/') ||
@@ -307,8 +135,14 @@ async function start() {
     const old = notifications.get(id)
     notifications.delete(id)
     old?.close()
+    const group = ['finished', 'updated'].includes(kind)
+      ? 'completions'
+      : ['saved', 'failed'].includes(kind)
+        ? 'downloads'
+        : 'requests'
     if (
       !Object.hasOwn(reminders, kind) ||
+      !store.read().preferences[group] ||
       (!other && win.isFocused() && !win.isMinimized()) ||
       !Notification.isSupported()
     )
@@ -371,7 +205,7 @@ async function start() {
     const choice = dialog.showMessageBoxSync(win, {
       type: 'warning',
       message: '还有未发送的内容',
-      detail: '退出后会清除草稿、队列和未发送的询问结果。',
+      detail: '退出后将丢失尚未保存的草稿、附件、队列和未提交的回答。',
       buttons: ['继续编辑', '放弃并退出'],
       cancelId: 0,
       defaultId: 0,
@@ -400,11 +234,12 @@ async function start() {
     ]),
   )
   win.setMenuBarVisibility(false)
-  function currentGateway(directory) {
-    const workspace = store.read().profiles.find((p) => p.id === desired?.profile.id)?.workspace
-    if (!gateway || !workspace?.directory || workspace.directory !== directory)
+  function currentGateway({ route, directory }) {
+    const host = connections.byRoute(route)
+    const workspace = host && store.read().profiles.find((p) => p.id === host.id)?.workspace
+    if (!workspace?.directory || workspace.directory !== directory)
       throw Error('当前项目已变化，请重新选择文件')
-    return gateway
+    return host.gateway
   }
   async function destination(name) {
     const result = await dialog.showSaveDialog(win, {
@@ -422,13 +257,51 @@ async function start() {
       throw Error('拒绝访问')
     try {
       switch (action) {
-        case 'read':
-          return { ...store.read(), state }
+        case 'read': {
+          const states = connections.states()
+          return { ...store.read(), states, state: states[0] || { phase: 'idle' } }
+        }
+        case 'cache':
+          return await cache.run(data)
+        case 'watch': {
+          const { route, directory = '', subscription } = data
+          const host = connections.requireHost(data)
+          if (
+            directory &&
+            !store
+              .read()
+              .profiles.find((p) => p.id === host.id)
+              ?.workspace.projects.includes(directory)
+          )
+            throw Error('项目已变化')
+          host.gateway.watch(
+            directory,
+            subscription
+              ? (kind, raw) => {
+                  if (!wc.isDestroyed()) wc.send('server-event', { route, subscription, kind, raw })
+                }
+              : null,
+          )
+          return
+        }
         case 'theme':
           return store.theme(data)
-        case 'workspace':
-          if (desired && data.id === desired.profile.id) store.workspace(data.id, data)
+        case 'preference':
+          return store.preference(data)
+        case 'workspace': {
+          const previous = store.read().profiles.find((p) => p.id === data.id)?.workspace.projects
+          // A restored host may still be unavailable. Existing directories can
+          // be selected or removed offline, but adding a path needs a connection.
+          if (
+            !previous ||
+            (!connections.get(data.id)?.gateway &&
+              data.projects.some((dir) => !previous.includes(dir)))
+          )
+            throw Error('请先连接该主机')
+          store.workspace(data.id, data)
+          if (previous.some((p) => !data.projects.includes(p))) await cache.prune()
           return
+        }
         case 'remind':
           return remind(data)
         case 'revealDownload': {
@@ -451,12 +324,7 @@ async function start() {
           const result =
             action === 'saveImage'
               ? await saveImage(data.filename, data.dataUrl, choose)
-              : await currentGateway(data.directory).download(
-                  data.directory,
-                  data.file,
-                  choose,
-                  progress,
-                )
+              : await currentGateway(data).download(data.directory, data.file, choose, progress)
           if (!result.saved) return result
           const revealId = randomUUID()
           savedFiles.set(revealId, target)
@@ -464,9 +332,9 @@ async function start() {
           return { ...result, name: path.basename(target), revealId }
         }
         case 'previewImage': {
-          const active = currentGateway(data.directory)
+          const active = currentGateway(data)
           const image = await active.previewImage(data.directory, data.file)
-          if (active !== currentGateway(data.directory)) throw Error('连接已变化，请重试')
+          if (active !== currentGateway(data)) throw Error('连接已变化，请重试')
           return image
         }
         case 'checkImage':
@@ -475,27 +343,26 @@ async function start() {
         case 'plugin': {
           if (data.action === 'status') return plugins.status()
           if (data.action === 'remote') {
-            const active = currentGateway(data.directory)
-            const opened = epoch
-            return await manageRemote(data, {
-              profile: desired.profile,
-              version: state.version,
+            const active = currentGateway(data)
+            const host = connections.requireHost(data)
+            return await host.manage(data, {
+              profile: host.profile,
+              version: host.state.version,
               gateway: active,
-              valid: () =>
-                state.phase === 'online' &&
-                epoch === opened &&
-                desired?.profile.id === data.id &&
-                currentGateway(data.directory) === active,
+              valid: () => host.gateway === active && currentGateway(data) === active,
             })
           }
           if (data.action === 'settings' || data.action === 'data') {
             const lookup = () =>
               plugins.status().find((p) => p.enabled && p.digest && p.digest === data.digest)
             const plugin = lookup()
+            const host = connections.get(data.id)
+            const gateway = host?.gateway
             const valid = () =>
               !!lookup() &&
-              state.phase === 'online' &&
-              desired?.profile.id === data.id &&
+              !!gateway &&
+              host.gateway === gateway &&
+              ((data.action === 'settings' && !data.route) || data.route === host.state.route) &&
               store.read().profiles.find((p) => p.id === data.id)?.workspace.directory ===
                 data.directory
             if (!plugin || !valid()) throw Error('插件或连接已变化，请重新打开设置')
@@ -504,32 +371,20 @@ async function start() {
           return await plugins.manage(data, dialog, win)
         }
         case 'forget':
-          if (desired?.profile.id !== data) store.forget(data)
+          if (connections.get(data)) throw Error('请先断开该主机')
+          store.forget(data)
+          await cache?.prune()
           return store.read()
         case 'service':
-          if (serviceBusy || state.phase === 'connecting')
-            return { error: '正在处理服务操作，请稍后重试' }
-          serviceBusy = true
-          try {
-            return await controlService(data)
-          } finally {
-            serviceBusy = false
-          }
-        case 'connect': {
-          if (state.phase === 'connecting' || serviceBusy) return
-          if (state.phase === 'offline' && desired && data.id === desired.profile.id)
-            return open('retry')
-          const request = store.prepare(data)
-          await disconnect()
-          desired = request
-          attempts = 0
-          return open()
-        }
+          return await connections.service(data)
+        case 'connect':
+          return await connections.connect(data)
         case 'disconnect':
-          return disconnect()
+          return await connections.disconnect(data)
       }
     } catch (error) {
       if (!error.code && /^[\u4e00-\u9fff]/.test(error.message)) return { error: error.message }
+      if (action === 'cache') return { error: '本地缓存暂不可用，请检查磁盘空间或清理缓存' }
       if (action === 'service')
         return {
           error: /^SSH [\u4e00-\u9fff]/.test(error.message)
@@ -557,7 +412,7 @@ app.on('will-quit', (event) => {
   if (closing) return
   event.preventDefault()
   closing = true
-  disconnect().finally(() => {
+  Promise.allSettled([connections?.close(), cache?.close()]).finally(() => {
     local?.close()
     setImmediate(() => app.exit(0))
   })

@@ -1,0 +1,212 @@
+import { defaultsFor, post } from './api.mjs'
+import { promptSettings, referenceHint } from './sessions.mjs'
+import { exceedsImageLimit } from './image-limits.mjs'
+export function draftOf(drafts, key) {
+  return (drafts[key] ??= {
+    text: '',
+    files: [],
+    agent: '',
+    model: '',
+    variant: '',
+    queue: [],
+    paused: false,
+    sending: false,
+    stopping: false,
+  })
+}
+export function hasUnsentWork(draft) {
+  return (
+    draft.sending ||
+    draft.text ||
+    draft.queue.length ||
+    draft.files.length ||
+    (draft.consultation && draft.consultation.phase !== 'done')
+  )
+}
+
+// A queued job belongs to its original project and session. Selection is
+// deliberately not part of the delivery condition. Re-check at dispatch.
+export function createOutbox(project) {
+  const { d, host, directory, update } = project
+  const { drafts } = host
+  const prefix = directory + '\0'
+  const queuedIDs = new Set()
+  const timers = new Map()
+  function pause(id) {
+    for (const key of queuedIDs) {
+      if (id && key !== id) continue
+      const draft = drafts[prefix + key]
+      if (draft?.queue.length) draft.paused = true
+      clearTimeout(timers.get(key))
+      timers.delete(key)
+    }
+  }
+  function eligible(id, draft) {
+    return (
+      project.canSend(id) &&
+      d.live &&
+      !draft.sending &&
+      !draft.stopping &&
+      !draft.paused &&
+      !d.awaitingStatus.has(id) &&
+      d.session_status[id]?.type === 'idle' &&
+      !d.permission[id]?.length &&
+      !d.question[id]?.length &&
+      d.session.some((s) => s.id === id && !s.time?.archived)
+    )
+  }
+  function check() {
+    for (const id of queuedIDs) {
+      const draft = drafts[prefix + id]
+      const job = draft?.queue[0]
+      if (!job && !draft?.sending) queuedIDs.delete(id)
+      if (!job || !eligible(id, draft)) {
+        clearTimeout(timers.get(id))
+        timers.delete(id)
+        continue
+      }
+      if (timers.has(id)) continue
+      timers.set(
+        id,
+        setTimeout(() => {
+          timers.delete(id)
+          if (draft.queue[0] === job && eligible(id, draft)) void submit(id, { queued: job })
+          else check()
+        }, 300),
+      )
+    }
+  }
+  async function submit(id, { enqueue, queued, custom, receipt } = {}) {
+    const draft = draftOf(drafts, prefix + id)
+    const api = project.api
+    const serverPort = host.profile.port
+    const report = (message) => project.report(message, id)
+    const valid = () => !project.closed && project.api === api && project.online
+    const busy =
+      id && (d.awaitingStatus.has(id) || ['busy', 'retry'].includes(d.session_status[id]?.type))
+    if (!valid() || draft.sending || draft.stopping) return
+    if (!project.canSend(id)) return report('正在恢复会话和服务设置，草稿已保留')
+    if (receipt && (!id || project.current() !== id || !d.live)) return
+    const job = queued ||
+      custom || {
+        text: receipt ? '' : draft.text.trim(),
+        files: receipt ? [] : draft.files,
+        agent: draft.agent,
+        model: draft.model,
+        variant: draft.variant,
+      }
+    if (!receipt && !job.text && !job.files.length) return
+    const cmd = job.text.match(/^\/([^\s]+)(?:\s+([\s\S]*))?$/)
+    const limit = exceedsImageLimit(d, job, cmd?.[1], () => defaultsFor(d, id, job.agent).model)
+    if (limit) {
+      if (queued) {
+        draft.paused = true
+        update()
+      }
+      return report('当前模型每次最多发送 ' + limit + ' 张图片，请减少图片或分批发送。')
+    }
+    if (enqueue && (busy || draft.queue.length)) {
+      draft.queue.push(job)
+      queuedIDs.add(id)
+      if (!d.live || d.session_status[id]?.type === 'retry') draft.paused = true
+      draft.text = ''
+      project.disk.draft(id, '')
+      draft.files = []
+      update()
+      return
+    }
+    if (queued) draft.queue.shift()
+    draft.sending = true
+    update()
+    report('')
+    let target = id
+    let accepted = false
+    function accept() {
+      if (accepted) return
+      accepted = true
+      draft.sending = false
+      if (
+        !receipt &&
+        !queued &&
+        !custom &&
+        draft.text.trim() === job.text &&
+        draft.files === job.files
+      ) {
+        draft.text = ''
+        project.disk.draft(target, '')
+        draft.files = []
+      }
+    }
+    // /command can keep its HTTP request open for the entire run.
+    const started = () => {
+      if (cmd) accept()
+    }
+    try {
+      if (!target) {
+        const created = await post(api, '/session', {})
+        if (!valid()) return
+        target = created.id
+        if (!d.session.some((s) => s.id === target)) {
+          d.session.push(created)
+          d.session.sort((a, b) => (a.id < b.id ? -1 : 1))
+        }
+        drafts[prefix + target] = draft
+        delete drafts[prefix]
+        project.disk.draft(target, draft.text)
+        project.disk.draft('', '')
+        project.disk.retain(true)
+        if (host.selected(directory) === '') host.setSession(directory, target)
+        host.desk.touch(project, target)
+      }
+      const body = promptSettings(d.models, job)
+      if (cmd && job.model) body.model = job.model
+      if (receipt) body.parts = receipt
+      else if (cmd)
+        Object.assign(body, {
+          command: cmd[1],
+          arguments: cmd[2] || '',
+          parts: job.files,
+        })
+      else {
+        body.parts = [...(job.text ? [{ type: 'text', text: job.text }] : []), ...job.files]
+        const hint = referenceHint(job.text, d.session, target, serverPort)
+        if (hint) body.parts.push(hint)
+      }
+      // Busy sessions accept follow-ups on the same endpoint, without an abort.
+      // Hold local queue delivery until the next status event or a fresh status read.
+      d.awaitingStatus.set(target, started)
+      project.track()
+      update()
+      await api('/session/' + target + (cmd ? '/command' : '/prompt_async'), {
+        method: 'POST',
+        body,
+        signal: receipt ? AbortSignal.timeout(20000) : undefined,
+      })
+      accept()
+      if (d.awaitingStatus.get(target) === started) {
+        setTimeout(async () => {
+          if (!valid() || d.awaitingStatus.get(target) !== started) return
+          const previous = d.session_status
+          await project.reconcile(false)
+          if (d.awaitingStatus.get(target) !== started) return
+          if (d.session_status === previous) pause(target)
+          d.awaitingStatus.delete(target)
+          project.track()
+          update()
+        }, 650)
+      }
+      return true
+    } catch (e) {
+      if (queued && !accepted) draft.queue.unshift(queued)
+      draft.paused = draft.queue.length > 0
+      if (d.awaitingStatus.get(target) === started) d.awaitingStatus.delete(target)
+      project.track()
+      if (valid()) project.report(e.message + '。请先核对会话记录，再决定是否重试。', target)
+    } finally {
+      if (!accepted) draft.sending = false
+      update()
+    }
+  }
+
+  return { submit, pause, check }
+}

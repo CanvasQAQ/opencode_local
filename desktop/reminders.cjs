@@ -5,6 +5,7 @@ module.exports = {
   question: '等待回答',
   decision: '等待选择',
   finished: '本轮对话已完成',
+  updated: '连接已恢复，后台会话有更新',
   saved: '下载完成',
   failed: '下载失败',
 }

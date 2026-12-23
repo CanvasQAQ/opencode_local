@@ -1,4 +1,5 @@
 'use strict'
+const { waitForDesktop } = require('./navigation.cjs')
 
 const assert = require('node:assert/strict')
 const path = require('node:path')
@@ -13,7 +14,7 @@ module.exports = async function serviceUI({ app, page, button, input, output, se
   }
   const state = async () => (await page.evaluate(() => window.desktop.read())).state
   const online = async () => {
-    await page.waitForFunction(async () => (await window.desktop.read()).state.phase === 'online')
+    await waitForDesktop(page, async () => (await window.desktop.read()).state.phase === 'online')
     await page.getByText('同步中', { exact: true }).waitFor({ state: 'hidden' })
     await page.waitForFunction(() => !document.querySelector('[aria-label="管理服务"]').disabled)
   }
@@ -33,7 +34,7 @@ module.exports = async function serviceUI({ app, page, button, input, output, se
   await page.screenshot({
     path: path.join(output, 'service-menu.png'),
     scale: 'css',
-    clip: { x: 0, y: 0, width: 260, height: 244 },
+    clip: { x: 0, y: 415, width: 260, height: 410 },
   })
   await menu.getByRole('button', { name: '停止服务' }).click()
   await online()
@@ -121,12 +122,12 @@ module.exports.fromConnect = async ({ app, page, button, output }) => {
   await page.getByText('服务已停止', { exact: true }).waitFor()
   await button('管理服务').click()
   await menu.getByRole('button', { name: '启动服务' }).click()
-  await page.waitForFunction(async () => (await window.desktop.read()).state.phase === 'online')
+  await waitForDesktop(page, async () => (await window.desktop.read()).state.phase === 'online')
   assert.equal(
     await page.evaluate(async () => (await window.desktop.read()).profiles[0].startService),
     false,
   )
   await button('断开连接').click()
-  await button('高级设置').click()
+  await button('编辑连接').waitFor()
   console.log('✓ Controlled a disconnected service without changing its auto-start preference')
 }

@@ -1,33 +1,45 @@
 const { contextBridge, ipcRenderer } = require('electron')
 const invoke = (action, data) => ipcRenderer.invoke('local', action, data)
 let transfer = 0
+const subscribers = new Set()
+ipcRenderer.on('reminder-click', (_, id, reply) => {
+  for (const fn of subscribers) fn(id, reply)
+})
 contextBridge.exposeInMainWorld('desktop', {
   read: () => invoke('read'),
   connect: (data) => invoke('connect', data),
-  disconnect: () => invoke('disconnect'),
+  disconnect: (id) => invoke('disconnect', id),
+  cache: (data) => invoke('cache', data),
+  watch: (data) => invoke('watch', data),
+  events: (fn) => {
+    const listener = (_, packet) => fn(packet)
+    ipcRenderer.on('server-event', listener)
+    return () => ipcRenderer.removeListener('server-event', listener)
+  },
   service: (data) => invoke('service', data),
   forget: (id) => invoke('forget', id),
   workspace: (data) => invoke('workspace', data),
-  download: async (directory, file, progress) => {
+  preference: (data) => invoke('preference', data),
+  download: async (directory, file, progress, route) => {
     const id = ++transfer
     const listener = (_, key, value) => {
       if (id === key) progress?.(value)
     }
     ipcRenderer.on('download-progress', listener)
     try {
-      return await invoke('download', { directory, file, id })
+      return await invoke('download', { directory, file, id, route })
     } finally {
       ipcRenderer.removeListener('download-progress', listener)
     }
   },
   revealDownload: (id) => invoke('revealDownload', id),
-  remind: (id, kind, other = false, permission) => invoke('remind', { id, kind, other, permission }),
+  remind: (id, kind, other = false, permission) =>
+    invoke('remind', { id, kind, other, permission }),
   onReminder: (fn) => {
-    const listener = (_, id, reply) => fn(id, reply)
-    ipcRenderer.on('reminder-click', listener)
-    return () => ipcRenderer.removeListener('reminder-click', listener)
+    subscribers.add(fn)
+    return () => subscribers.delete(fn)
   },
-  previewImage: (directory, file) => invoke('previewImage', { directory, file }),
+  previewImage: (directory, file, route) => invoke('previewImage', { directory, file, route }),
   checkImage: (dataUrl) => invoke('checkImage', dataUrl),
   saveImage: (filename, dataUrl) => invoke('saveImage', { filename, dataUrl }),
   plugin: (data) => invoke('plugin', data),

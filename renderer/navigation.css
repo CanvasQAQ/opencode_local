@@ -1,0 +1,76 @@
+.foot .settingsButton {
+  width: 100%;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 8px 10px;
+  color: var(--muted);
+}
+.serviceTrigger[aria-expanded='true'] {
+  background: var(--hover);
+}
+.navPopup {
+  position: fixed;
+  position-anchor: auto;
+  inset: auto;
+  top: calc(anchor(bottom) + 5px);
+  left: anchor(left);
+  position-try-fallbacks:
+    flip-inline,
+    flip-block,
+    flip-inline flip-block;
+  margin: 0;
+  width: 230px;
+  padding: 6px;
+  background: var(--elevated);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  font-size: 13px;
+}
+.navPopup hr {
+  margin: 5px 7px;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+.navPopup > button {
+  width: 100%;
+  justify-content: start;
+  gap: 10px;
+  min-height: 33px;
+  padding: 7px 9px;
+}
+.navPopup button:focus-visible {
+  outline-offset: -2px;
+}
+.navPopup button svg {
+  color: var(--muted);
+}
+.servicePopup header > * {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.foot .servicePopup {
+  left: max(8px, calc(anchor(right) - 230px));
+  top: auto;
+  bottom: calc(anchor(top) + 6px);
+}
+.con-page .servicePopup,
+.hostActions .servicePopup {
+  left: auto;
+  right: anchor(right);
+}
+.servicePopup header {
+  margin: 0 8px 5px;
+  padding: 5px 0 10px;
+  border-bottom: 1px solid var(--border);
+}
+.servicePopup small {
+  margin-top: 1px;
+  font-variant-numeric: tabular-nums;
+}
+.servicePopup button.serviceStop svg {
+  color: var(--danger);
+}

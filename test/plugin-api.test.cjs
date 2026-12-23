@@ -113,7 +113,7 @@ test('workers may read a declared setting but cannot list or write settings thro
   const { request } = await api
   const ipc = t.mock.fn(() => ({ value: '草稿' }))
   mockWindow(t, { desktop: { plugin: ipc } })
-  const host = { directory: '/work', profileID: 'profile' }
+  const host = { directory: '/work', profileID: 'profile', api: { route: 'gateway-a' } }
   const call = (method, args) => request(plugin('storage'), host, method, args)
   assert.throws(() => call('settings.get', ['other']), /未声明/)
   assert.throws(() => call('settings.list', []), /未知/)
@@ -124,6 +124,7 @@ test('workers may read a declared setting but cannot list or write settings thro
   assert.deepEqual(ipc.mock.calls[0].arguments, [
     {
       action: 'data',
+      route: 'gateway-a',
       id: 'profile',
       directory: '/work',
       digest: plugin().digest,

@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict')
 const path = require('node:path')
 const fs = require('node:fs')
+const { setting } = require('./navigation.cjs')
 
 module.exports = async function checkInspector({ page, app, data, input, button, output }) {
   const dest = path.join(data, 'local-index.js')
@@ -97,7 +98,7 @@ module.exports = async function checkInspector({ page, app, data, input, button,
   await button('下载文件…').click()
   await page.getByText('已接收 12 B').waitFor()
   assert.equal(await progress.count(), 0)
-  await button('外观 · 浅色').click()
+  await setting(button, '深色')
   await page.waitForSelector('html[data-theme="dark"]')
   await capture('download-unknown-dark')
   await app.evaluate(({ app }) => {
@@ -108,8 +109,8 @@ module.exports = async function checkInspector({ page, app, data, input, button,
   await capture('download-feedback-dark')
   await button('关闭提醒').click()
   await page.locator('.feedback').waitFor({ state: 'hidden' })
-  await button('外观 · 深色').click()
-  await button('外观 · 跟随系统').click()
+  await setting(button, '跟随系统')
+  await setting(button, '浅色')
   await page.waitForSelector('html[data-theme="light"]')
   await handle.press('ArrowLeft')
   await handle.dblclick()

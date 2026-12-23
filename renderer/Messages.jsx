@@ -21,6 +21,7 @@ import { messagesBefore } from '@/sync/message-ordering'
 import { getVisiblePermissionPatterns } from '@/components/chat/permissionCardPatterns'
 import 'katex/dist/katex.min.css'
 import { post } from './sync'
+import { LocalRows } from './LocalRows'
 import { initialHistorySize } from './history.mjs'
 import { copyContent } from './message-copy'
 import { messageParts } from './message-parts.mjs'
@@ -176,6 +177,7 @@ function Message({
   )
   return (
     <article
+      data-message={m.id}
       aria-label={author}
       onContextMenu={(e) => messageContext?.(e, m)}
       className={user ? 'user' : 'assistant'}
@@ -236,25 +238,110 @@ function Message({
 
 const nearBottom = (el) => el.scrollHeight - el.scrollTop - el.clientHeight < 90
 
-export function Transcript({ d, session, openFile, directory, online, onMention, ...actions }) {
-  const id = session?.id
-  const rows = messagesBefore(d.message[id] || [], session?.revert?.messageID)
-  const ref = useRef(),
-    sticky = useRef(true)
-  const [limit, setLimit] = useState(initialHistorySize)
+// Keep the most recent page immediately available. For deep scrollback,
+// mount expensive Markdown, attachments and tool views only near the viewport.
+function OlderMessage({ viewport, ...props }) {
+  const ref = useRef()
+  const [height, hide] = useState(null)
   useLayoutEffect(() => {
     const el = ref.current
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) hide(null)
+        else if (
+          el.firstElementChild &&
+          !el.contains(document.activeElement) &&
+          !el.querySelector('details[open]') &&
+          !window.getSelection()?.containsNode(el, true)
+        )
+          hide(el.offsetHeight)
+      },
+      { root: viewport.current, rootMargin: '1200px 0px' },
+    )
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [viewport])
+  return (
+    <div ref={ref} className="olderMessage" style={{ height: height ?? 'auto' }}>
+      {height === null && <Message {...props} />}
+    </div>
+  )
+}
+
+export function Transcript({
+  d,
+  session,
+  openFile,
+  directory,
+  online,
+  onMention,
+  history,
+  disk,
+  route,
+  ...actions
+}) {
+  const id = session?.id
+  const marker = session?.revert?.messageID
+  const messages = d.message[id] || []
+  const rows =
+    marker && !messages.some((m) => m.id === marker) ? [] : messagesBefore(messages, marker)
+  const page = d.coverage.get(id)
+  const preview = !rows.length && !marker && d.preview.get(id)
+  const loading = !!history?.loading(id) || preview?.loading
+  const saved = d.scroll.get(id)
+  const ref = useRef(),
+    sticky = useRef(saved?.sticky ?? true),
+    anchor = useRef()
+  const [limit, setLimit] = useState(saved?.limit || initialHistorySize)
+  const expandable = rows.length > limit || (online && page && !page.complete) || preview?.more
+  const lastTop = useRef(0)
+  const max = useRef(limit)
+  max.current = limit
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (saved && !sticky.current) el.scrollTop = saved.top
     const observer = new ResizeObserver(() => {
       if (sticky.current) el.scrollTop = el.scrollHeight
     })
     observer.observe(el.querySelector('.page'))
     observer.observe(el)
-    return () => observer.disconnect()
+    return () => {
+      if (id && (d.coverage.has(id) || d.preview.has(id)))
+        d.scroll.set(id, { sticky: sticky.current, top: el.scrollTop, limit: max.current })
+      observer.disconnect()
+    }
   }, [id])
   useLayoutEffect(() => {
     const el = ref.current
-    if (sticky.current && el) el.scrollTop = el.scrollHeight
+    const item = anchor.current
+    if (item && !loading) {
+      const old = Array.from(el.querySelectorAll('[data-message]')).find(
+        (node) => node.dataset.message === item.id,
+      )
+      el.scrollTop += old
+        ? old.getBoundingClientRect().top - item.top
+        : el.scrollHeight - item.height
+      anchor.current = null
+      sticky.current = nearBottom(el)
+    } else if (sticky.current && el) el.scrollTop = el.scrollHeight
   })
+  async function more() {
+    const el = ref.current
+    const old = el.querySelector('[data-message]')
+    sticky.current = false
+    anchor.current = {
+      height: el.scrollHeight,
+      limit,
+      id: old?.dataset.message,
+      top: old?.getBoundingClientRect().top,
+    }
+    if (preview?.more) await disk.read(id, true)
+    else if (rows.length > limit) setLimit((n) => n + 100)
+    else if (online) {
+      setLimit((n) => n + 100)
+      await history.older(id)
+    }
+  }
   return (
     <div
       className="transcript"
@@ -273,48 +360,75 @@ export function Transcript({ d, session, openFile, directory, online, onMention,
       }}
       ref={ref}
       onScroll={(e) => {
-        sticky.current = nearBottom(e.currentTarget)
+        const el = e.currentTarget
+        sticky.current = nearBottom(el)
+        if (
+          el.scrollTop < lastTop.current &&
+          el.scrollTop < 180 &&
+          !loading &&
+          !anchor.current &&
+          expandable
+        )
+          void more()
+        lastTop.current = el.scrollTop
       }}
     >
-      <ChatFiles key={id} {...{ directory, online, openFile, onMention }}>
+      <ChatFiles key={id} {...{ directory, route, online, openFile, onMention }}>
         <div className="page">
-          {rows.length > limit && (
-            <button
-              className="more"
-              onClick={() => {
-                const el = ref.current,
-                  old = el.scrollHeight
-                setLimit((n) => n + 100)
-                requestAnimationFrame(() => {
-                  el.scrollTop += el.scrollHeight - old
-                })
-              }}
-            >
-              展开更早的消息
+          {expandable && (
+            <button className="more" disabled={loading} onClick={more}>
+              {loading ? '正在读取…' : '展开更早的消息'}
             </button>
           )}
-          {!rows.length && (
-            <div className="empty">{id && !d.loaded[id] ? '正在读取会话…' : '新会话'}</div>
+          {preview ? (
+            <>
+              <small>本地记录</small>
+              <LocalRows rows={preview.rows} />
+            </>
+          ) : (
+            !rows.length && (
+              <div className="empty">
+                {id && !page ? (online ? '正在读取会话…' : '尚无本地记录') : '新会话'}
+              </div>
+            )
           )}
-          {rows.slice(-limit).map((m) => (
-            <Message
-              key={m.id}
-              m={m}
-              parts={d.part[m.id] || []}
-              complete={!!m.time?.completed || !!m.error || d.session_status[id]?.type === 'idle'}
-              {...actions}
-            />
-          ))}
+          {rows.slice(-limit).map((m, index, visible) => {
+            const Row = visible.length - index > initialHistorySize ? OlderMessage : Message
+            return (
+              <Row
+                viewport={ref}
+                key={m.id}
+                m={m}
+                parts={d.part[m.id] || []}
+                complete={!!m.time?.completed || !!m.error || d.session_status[id]?.type === 'idle'}
+                {...actions}
+              />
+            )
+          })}
         </div>
       </ChatFiles>
     </div>
   )
 }
-export function Approval({ item, api, report, reconcile, renderAction, directory, attempts }) {
-  const [sending, setBusy] = useState(false),
-    [answers, setAnswers] = useState({}),
-    [other, setOther] = useState({})
+export function Approval({
+  item,
+  responses,
+  api,
+  report,
+  reconcile,
+  renderAction,
+  directory,
+  attempts,
+}) {
   const ask = !!item.questions
+  const saved = responses.get(item.id)
+  const matching = saved && saved.questions === JSON.stringify(item.questions)
+  const [sending, setBusy] = useState(false),
+    [answers, setAnswers] = useState(matching ? saved.answers : {}),
+    [other, setOther] = useState(matching ? saved.other : {})
+  useLayoutEffect(() => {
+    if (ask) responses.set(item.id, { answers, other, questions: JSON.stringify(item.questions) })
+  }, [item, answers, other, ask, responses])
   const key = lockManager.keyOf(directory, item)
   const lock = attempts.get(key)
   const busy = sending || (!ask && (lock?.posting || lock?.done))

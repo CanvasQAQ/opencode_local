@@ -2,11 +2,14 @@ const assert = require('node:assert/strict')
 
 module.exports = async function checkSessionUI({ page, input, button, output }) {
   const child = await page.evaluate(async () => {
-    const res = await fetch('/api/session?directory=/work/demo', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title: '排查重连', parentID: 'ses_demo' }),
-    })
+    const res = await fetch(
+      '/api/session?directory=/work/demo&__oc=' + (await window.desktop.read()).state.route,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: '排查重连', parentID: 'ses_demo' }),
+      },
+    )
     return res.json()
   })
   const branch = button('更名测试 的子会话 (1)')

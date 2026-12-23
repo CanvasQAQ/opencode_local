@@ -12,11 +12,14 @@ module.exports = async function checkConsultation({
 }) {
   const { a, b } = await page.evaluate(async () => {
     async function api(url, body, method = 'POST') {
-      const res = await fetch('/api' + url + '?directory=/work/demo', {
-        method,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      })
+      const res = await fetch(
+        '/api' + url + '?directory=/work/demo&__oc=' + (await window.desktop.read()).state.route,
+        {
+          method,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        },
+      )
       if (!res.ok) throw Error('Fixture setup failed')
       return res.status === 204 ? null : res.json()
     }
@@ -60,11 +63,17 @@ module.exports = async function checkConsultation({
   await input.focus()
   await tip.waitFor({ state: 'hidden' })
   await page.evaluate(async (id) => {
-    await fetch('/api/session/' + id + '/prompt_async?directory=/work/demo', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ parts: [{ type: 'text', text: '长任务' }] }),
-    })
+    await fetch(
+      '/api/session/' +
+        id +
+        '/prompt_async?directory=/work/demo&__oc=' +
+        (await window.desktop.read()).state.route,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ parts: [{ type: 'text', text: '长任务' }] }),
+      },
+    )
   }, b.id)
 
   const calls = []

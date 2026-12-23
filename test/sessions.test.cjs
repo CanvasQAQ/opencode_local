@@ -1,6 +1,35 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { mentionAt, referenceHint, sessionFamily, sessionTree } = require('../renderer/sessions.mjs')
+const {
+  hostName,
+  sessionQuery,
+  mentionAt,
+  referenceHint,
+  sessionFamily,
+  sessionTree,
+} = require('../renderer/sessions.mjs')
+
+test('host names only need service ports to distinguish identical SSH accounts', () => {
+  const desk = { hosts: new Map() }
+  const a = { desk, profile: { host: 'dev', user: 'me', sshPort: 22, port: 4096 } }
+  const b = { desk, profile: { ...a.profile, port: 4097 } }
+  desk.hosts.set('a', a)
+  assert.equal(hostName(a), 'me@dev:22')
+  desk.hosts.set('b', b)
+  assert.equal(hostName(a), 'me@dev:22 · 4096')
+  assert.equal(hostName(b), 'me@dev:22 · 4097')
+  b.profile.user = 'unrelated'
+  assert.equal(hostName(a), 'me@dev:22')
+})
+
+test('cross-host search combines SSH host and project path with a session title or ID', () => {
+  const query = (value) => sessionQuery(value, 'me@Work.example:22 · 4097', '/work/project/app')
+  assert.equal(query('app work.example 4097'), '')
+  assert.equal(query(' WORK.EXAMPLE    app 登录  '), '登录')
+  assert.equal(query('4097 ses_A'), 'ses_A')
+  assert.equal(query('me@work /project/app Release notes'), 'Release notes')
+  assert.equal(query('other.example 登录'), 'other.example 登录')
+})
 
 test('deletion checks all known descendants regardless of list order, filters or cycles', () => {
   const sessions = [

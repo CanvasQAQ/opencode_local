@@ -3,11 +3,14 @@ const assert = require('node:assert/strict')
 module.exports = async function checkTodos({ app, page, button, input, send }) {
   const create = (title) =>
     page.evaluate(async (title) => {
-      const res = await fetch('/api/session?directory=/work/demo', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title }),
-      })
+      const res = await fetch(
+        '/api/session?directory=/work/demo&__oc=' + (await window.desktop.read()).state.route,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title }),
+        },
+      )
       return res.json()
     }, title)
   const a = await create('清单测试')
