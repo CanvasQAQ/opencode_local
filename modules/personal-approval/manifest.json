@@ -1,0 +1,18 @@
+{
+  "api": 2,
+  "id": "permission-review",
+  "runtime": "native",
+  "name": "直接批准（自用）",
+  "version": "1.0.0",
+  "description": "启用后自动批准各类权限请求，包括组合命令和外部目录访问。强制或递归删除需手动确认。",
+  "permissions": ["session.read", "message.read", "permission.read", "permission.reply"],
+  "commands": [
+    {
+      "id": "controls",
+      "title": "直接批准设置",
+      "icon": "shield",
+      "menu": ["composer.toolbar"],
+      "pinned": true
+    }
+  ]
+}

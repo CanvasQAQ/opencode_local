@@ -1,5 +1,7 @@
-const { matchApproval } = require('./rules.cjs')
-const { fromParts, resolveRequest } = require('./request.cjs')
+const standard = {
+  ...require('./request.cjs'),
+  matchApproval: require('./rules.cjs').matchApproval,
+}
 const { keyOf } = require('../../renderer/permission-lock.cjs')
 
 function scopedSessions(rows, directory, root) {
@@ -47,6 +49,7 @@ function startApproval({
   attempts,
   directory,
   rules,
+  policy = standard,
   record,
   reconcile,
   update,
@@ -54,6 +57,7 @@ function startApproval({
 }) {
   const key = keyOf(directory, item)
   if (attempts.has(key) || !rules?.enabled || item.questions) return
+  const { fromParts, resolveRequest, matchApproval } = policy
   // Inactive sessions may have no message history in the renderer.
   let snapshot = fromParts(item, parts)
   if (snapshot && !matchApproval(snapshot, rules, directory)) return

@@ -16,7 +16,7 @@ function readForm(form) {
   })
 }
 
-function Toggle({ label, detail, checked, change }) {
+export function Toggle({ label, detail, checked, change }) {
   return (
     <label className="ruleToggle">
       <span>
@@ -235,9 +235,9 @@ function Records({ records }) {
   ))
 }
 
-export function History({ records, close }) {
+export function History({ records, close, toggle }) {
   return (
-    <RuleDialog title="批准记录" close={close}>
+    <RuleDialog title="批准记录" close={close} toggle={toggle}>
       <div className="rulesBody approvalHistory">
         <Records records={records} />
       </div>

@@ -6,6 +6,12 @@ function needsCommand(item) {
   return (
     ['bash', 'shell'].includes(item.permission) &&
     item.metadata?.command == null &&
+    hasToolCall(item)
+  )
+}
+
+function hasToolCall(item) {
+  return (
     [item.sessionID, item.tool?.messageID].every(
       (id) => typeof id === 'string' && /^[\w-]+$/.test(id),
     ) &&
@@ -14,8 +20,7 @@ function needsCommand(item) {
   )
 }
 
-function fromParts(item, parts) {
-  if (!needsCommand(item)) return item
+function runningTool(item, parts) {
   if (!Array.isArray(parts)) return null
   const calls = parts.filter((p) => p?.type === 'tool' && p.callID === item.tool.callID)
   const part = calls[0]
@@ -23,10 +28,16 @@ function fromParts(item, parts) {
     calls.length !== 1 ||
     part.sessionID !== item.sessionID ||
     part.messageID !== item.tool.messageID ||
-    !['bash', 'shell'].includes(part.tool) ||
     part.state?.status !== 'running'
   )
     return null
+  return part
+}
+
+function fromParts(item, parts) {
+  if (!needsCommand(item)) return item
+  const part = runningTool(item, parts)
+  if (!part || !['bash', 'shell'].includes(part.tool)) return null
   const input = part.state.input
   if (typeof input?.command !== 'string' || !input.command.trim()) return null
   const metadata = { ...item.metadata, command: input.command }
@@ -38,8 +49,7 @@ function fromParts(item, parts) {
   return { ...item, metadata }
 }
 
-async function resolveRequest(item, api, signal) {
-  if (!needsCommand(item)) return item
+async function readParts(item, api, signal) {
   const { sessionID, tool } = item
   const message = await api('/session/' + sessionID + '/message/' + tool.messageID, { signal })
   if (
@@ -48,7 +58,12 @@ async function resolveRequest(item, api, signal) {
     message.info.sessionID !== sessionID
   )
     return null
-  return fromParts(item, message.parts)
+  return message.parts
 }
 
-module.exports = { fromParts, resolveRequest }
+async function resolveRequest(item, api, signal) {
+  if (!needsCommand(item)) return item
+  return fromParts(item, await readParts(item, api, signal))
+}
+
+module.exports = { fromParts, resolveRequest, hasToolCall, runningTool, readParts }

@@ -5,15 +5,18 @@ const { verifyPackage } = require('../desktop/plugins.cjs')
 const { readWorker, archive, write } = require('../plugin-sdk/pack.cjs')
 
 const root = path.join(__dirname, '..')
-const nativeDir = path.join(root, 'modules/auto-approval')
+const approvalPackages = new Map([
+  [path.join(root, 'modules/auto-approval'), 'quick-approval'],
+  [path.join(root, 'modules/personal-approval'), 'personal-approval'],
+])
 
 // The approval plugin bundles its React entry point and styles separately.
-function buildApproval() {
+function buildApproval(folder) {
   const { buildSync } = require('esbuild')
-  const manifest = require('../modules/auto-approval/manifest.json')
+  const manifest = require(path.join(folder, 'manifest.json'))
   const result = buildSync({
     absWorkingDir: root,
-    entryPoints: ['modules/auto-approval/index.jsx'],
+    entryPoints: [path.join(folder, 'index.jsx')],
     outfile: 'plugin.js',
     write: false,
     bundle: true,
@@ -28,7 +31,11 @@ function buildApproval() {
     metafile: true,
   })
   for (const input of Object.keys(result.metafile.inputs)) {
-    if (!input.startsWith('modules/auto-approval/') && input !== 'renderer/permission-lock.cjs')
+    if (
+      !input.startsWith('modules/auto-approval/') &&
+      !path.resolve(root, input).startsWith(folder + path.sep) &&
+      input !== 'renderer/permission-lock.cjs'
+    )
       throw Error('Unexpected plugin dependency: ' + input)
   }
   const output = (ext) => result.outputFiles.find((file) => file.path.endsWith(ext)).text
@@ -47,11 +54,11 @@ function build(args) {
   ]
   const folder = candidates.find((dir) => fs.existsSync(path.join(dir, 'manifest.json')))
   if (!folder) throw Error('找不到插件清单 ' + target)
-  const approval = folder === nativeDir
-  const plugin = approval ? buildApproval() : readWorker(folder)
+  const approval = approvalPackages.get(folder)
+  const plugin = approval ? buildApproval(folder) : readWorker(folder)
   const bytes = archive(plugin)
   verifyPackage(bytes)
-  const file = write(bytes, approval ? 'quick-approval' : plugin.id, plugin.version, 'dist/plugins')
+  const file = write(bytes, approval || plugin.id, plugin.version, 'dist/plugins')
   console.log('已打包', file)
 }
 
