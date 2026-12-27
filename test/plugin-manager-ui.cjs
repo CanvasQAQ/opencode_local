@@ -25,7 +25,7 @@ module.exports = async function checkPluginManager({ app, page, button, input, o
   )
 
   const dialog = (name) => page.getByRole('dialog', { name, exact: true })
-  const manager = dialog('插件管理')
+  const manager = page.getByRole('region', { name: '插件管理', exact: true })
   const item = (name) => manager.getByRole('group', { name, exact: true })
   const action = (plugin, name) => plugin.getByRole('button', { name, exact: true })
   const open = async () => {
@@ -33,7 +33,7 @@ module.exports = async function checkPluginManager({ app, page, button, input, o
     await manager.waitFor()
   }
   const close = async () => {
-    if (await manager.isVisible()) await button('关闭插件管理').click()
+    if (await manager.isVisible()) await button('关闭设置').click()
     await manager.waitFor({ state: 'hidden' })
   }
   const remove = async (plugin) => {

@@ -7,6 +7,8 @@ const {
   referenceHint,
   sessionFamily,
   sessionTree,
+  sessionTime,
+  visibleRoots,
 } = require('../renderer/sessions.mjs')
 
 test('host names only need service ports to distinguish identical SSH accounts', () => {
@@ -99,6 +101,89 @@ test('search retains ancestors, rolls up activity, handles orphans and separate 
   assert.equal(sessionTree(data, true, '')[0].session.id, 'ses_archived')
   data.session[0].parentID = 'ses_three'
   assert.equal(sessionTree(data, false, '').length, 2)
+})
+
+test('recent conversations never displace selected, opened or actionable branches', () => {
+  const data = {
+    session: [
+      ...Array.from({ length: 17 }, (_, i) => ({ id: 's' + i, time: { updated: 50 - i } })),
+      { id: 'draft', parentID: 's7' },
+      { id: 'unread', parentID: 'draft' },
+      { id: 'failed', parentID: 's8' },
+      { id: 'waiting', parentID: 's9', title: '需要确认' },
+      { id: 'archived', time: { archived: 1, updated: 200 } },
+    ],
+    permission: { waiting: [{}] },
+    question: { s10: [{}] },
+    awaitingStatus: new Map([['s11', true]]),
+    session_status: { s12: { type: 'retry' } },
+    drafted: new Set(['draft']),
+    failed: new Set(['failed']),
+    unread: new Set(['unread']),
+  }
+  const roots = sessionTree(data, false, '', { current: 's5' })
+  const visible = visibleRoots(roots, new Set(['s6']), 5)
+  assert.deepEqual(
+    visible.map((n) => n.session.id),
+    data.session.slice(0, 13).map((s) => s.id),
+  )
+  assert.ok(roots[7].childDrafted && roots[7].childUnread)
+  assert.ok(roots[8].childFailed)
+  assert.ok(roots[9].childWaiting)
+  assert.equal(visibleRoots(roots, new Set(['s6']), 5, 1).length, visible.length + 1)
+  assert.deepEqual(visibleRoots(roots, new Set(), 20), roots)
+  const filtered = sessionTree(data, false, '需要确认', { filter: 'waiting' })
+  assert.equal(filtered.length, 1)
+  assert.equal(filtered[0].session.id, 's9')
+  assert.equal(filtered[0].matches, false)
+  assert.equal(filtered[0].children[0].matches, true)
+  assert.deepEqual(sessionTree(data, false, '需要确认', { filter: 'running' }), [])
+  assert.deepEqual(
+    sessionTree(data, false, '', { filter: 'running' }).map((n) => n.session.id),
+    ['s11', 's12'],
+  )
+  data.session.push({ id: 'active', parentID: 's13' })
+  const selected = visibleRoots(sessionTree(data, false, '', { current: 'active' }), new Set(), 3)
+  assert.equal(selected.at(-1).session.id, 's13')
+  assert.ok(selected.at(-1).childSelected)
+})
+
+test('recent rows adapt to available space and never hide a single row behind a button', () => {
+  const data = {
+    session: Array.from({ length: 18 }, (_, i) => ({ id: 's' + i, time: { created: i + 1 } })),
+    permission: {},
+    question: {},
+    session_status: {},
+  }
+  data.session[0].time.updated = 20
+  const rows = sessionTree(data, false, '')
+  assert.deepEqual(
+    rows.slice(0, 2).map((n) => n.session.id),
+    ['s0', 's17'],
+  )
+  for (const limit of [3, 8, 13, 16]) {
+    assert.deepEqual(visibleRoots(rows, new Set(), limit), rows.slice(0, limit))
+  }
+  assert.deepEqual(visibleRoots(rows, new Set(), 17), rows)
+  assert.deepEqual(visibleRoots(rows, new Set(), 3, 30), rows)
+})
+
+test('last activity shows elapsed time even across midnight, with no absolute dates', () => {
+  const now = new Date(2026, 0, 1, 0, 1).getTime()
+  const ago = (minutes) => sessionTime(now - minutes * 60000, now)
+  assert.equal(ago(-2), '刚刚')
+  assert.equal(ago(0.99), '刚刚')
+  assert.equal(ago(1), '1分钟前')
+  assert.equal(ago(15), '15分钟前')
+  assert.equal(ago(59), '59分钟前')
+  assert.equal(ago(60), '1小时前')
+  assert.equal(ago(1439), '23小时前')
+  assert.equal(ago(1440), '1天前')
+  assert.equal(ago(1440 * 7), '1周前')
+  assert.equal(ago(1440 * 30), '1个月前')
+  assert.equal(ago(1440 * 740), '2年前')
+  for (const invalid of [undefined, null, 0, NaN, Infinity, 1e20, 'unknown'])
+    assert.equal(sessionTime(invalid, now), '')
 })
 
 test('a remote reader can follow the supplied URL and cursor to find an older text snippet', async (t) => {

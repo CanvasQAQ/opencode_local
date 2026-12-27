@@ -2,10 +2,8 @@
 
 async function setting(button, name) {
   await button('设置').click()
-  const option = button(name)
-  await option.click()
+  await button(name).click()
   if (['跟随系统', '浅色', '深色'].includes(name)) await button('关闭设置').click()
-  if (name === '插件管理') await option.waitFor({ state: 'hidden' })
 }
 
 async function disconnect(button) {

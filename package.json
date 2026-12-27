@@ -14,7 +14,7 @@
     "test:remote": "node test/remote-opencode.cjs",
     "start": "npm run build && electron .",
     "test": "node --test test/*.test.cjs",
-    "test:ui": "npm run build && node test/ui.cjs && node test/ui.cjs workbench && node test/restore-ui.cjs",
+    "test:ui": "npm run build && node test/run-ui.cjs",
     "dist:mac": "npm run build && node scripts/package.cjs mac",
     "dist:win": "npm run build && node scripts/package.cjs win",
     "dist": "npm run build && node scripts/package.cjs",

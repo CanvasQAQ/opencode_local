@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react'
 import {
   Archive,
   ArrowUp,
@@ -7,6 +7,8 @@ import {
   Ellipsis,
   SquareTerminal,
   Unplug,
+  Folder,
+  FolderOpen,
   FolderMinus,
   ChevronRight,
   FolderPlus,
@@ -23,20 +25,27 @@ import { projectLabels, projectKey, orderedProjects } from './projects.mjs'
 import Settings from './Settings'
 import { Icon } from './Messages'
 import { SessionList } from './SessionList'
-import { matchesSession, sessionQuery } from './sessions.mjs'
+import { sessionActivity, sessionQuery, sessionTree } from './sessions.mjs'
+import './sidebar.css'
 
 const filters = [
   ['waiting', '待处理', CircleAlert],
   ['running', '运行中', LoaderCircle],
   ['unread', '未读', Mail],
 ]
-function activity(d, id) {
-  if (d.permission[id]?.length || d.question[id]?.length) return 'waiting'
-  if (['busy', 'retry'].includes(d.session_status[id]?.type) || d.awaitingStatus.has(id))
-    return 'running'
-  if (d.unread.has(id) || d.failed.has(id)) return 'unread'
+function newSession(project) {
+  const { host, directory } = project
+  host.desk.select(host, directory, '')
+  requestAnimationFrame(() => document.querySelector('footer.page textarea')?.focus())
 }
 function Toggle({ name, open, change }) {
+  const Glyph = open ? FolderOpen : Folder
+  if (!change)
+    return (
+      <span className="treeToggle">
+        <Glyph size={17} aria-hidden="true" />
+      </span>
+    )
   return (
     <button
       className="treeToggle"
@@ -44,7 +53,8 @@ function Toggle({ name, open, change }) {
       aria-expanded={open}
       onClick={change}
     >
-      <ChevronRight size={14} />
+      <Glyph size={17} aria-hidden="true" />
+      <ChevronRight size={15} aria-hidden="true" />
     </button>
   )
 }
@@ -87,10 +97,7 @@ function ProjectMenu({ desk, target, close }) {
   )
   return (
     <ContextMenu label="项目操作" target={target} close={close}>
-      {item('新建会话', SquarePen, () => {
-        desk.select(host, directory, '')
-        requestAnimationFrame(() => document.querySelector('footer.page textarea')?.focus())
-      })}
+      {item('新建会话', SquarePen, () => newSession(project))}
       {item('在终端中打开', SquareTerminal, () => {
         desk.terminal = project
         desk.select(host, directory)
@@ -114,9 +121,44 @@ function ProjectMenu({ desk, target, close }) {
   )
 }
 
+function useSessionCapacity(view) {
+  const [capacity, setCapacity] = useState(1)
+  useLayoutEffect(() => {
+    const el = view.current
+    const style = getComputedStyle(el)
+    const step = parseFloat(style.getPropertyValue('--session-step'))
+    const measure = () => {
+      const height = el.clientHeight - parseFloat(style.paddingBottom)
+      // Reserve space for the project header and the history control.
+      setCapacity(Math.max(1, Math.floor(height / step) - 2))
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [view])
+  return capacity
+}
+
+// A single clock for every project, including after resuming the desktop.
+function useActivityClock() {
+  const [, refresh] = useReducer((tick) => tick + 1, 0)
+  useEffect(() => {
+    const timer = setInterval(refresh, 60000)
+    window.addEventListener('focus', refresh)
+    return () => {
+      clearInterval(timer)
+      window.removeEventListener('focus', refresh)
+    }
+  }, [])
+  return Date.now()
+}
+
 // Avoid rebuilding the project tree during high-frequency streaming renders.
 const Tree = memo(function Tree({ desk, archive, query, context, open }) {
   const view = useRef()
+  const capacity = useSessionCapacity(view)
+  const now = useActivityClock()
   const [focus, filter] = useState('')
   const { folded } = desk
   const active = desk.active
@@ -124,9 +166,12 @@ const Tree = memo(function Tree({ desk, archive, query, context, open }) {
   const counts = { waiting: 0, running: 0, unread: 0 }
   const groups = []
   const term = query.trim()
+  const filtering = !!(term || focus || archive)
   const [menu, showMenu] = useState(null)
   function options(e, project) {
     e.preventDefault()
+    if (e.type === 'click')
+      e.currentTarget.closest('.item').querySelector('.treeName').focus({ preventScroll: true })
     const box = e.currentTarget.getBoundingClientRect()
     const pointer = e.type === 'contextmenu' && e.clientX
     showMenu({
@@ -137,45 +182,55 @@ const Tree = memo(function Tree({ desk, archive, query, context, open }) {
   }
   for (const row of projectLabels(orderedProjects(desk))) {
     const p = row.project
-    const { d, host: h, directory: dir } = p
+    if (archive && p !== activeProject) continue
+    const { d, directory: dir } = p
     const catalog = d.ready || d.session.length ? d.session : d.cached
-    const missing = [...d.drafted].filter((id) => !catalog.some((s) => s.id === id))
-    const rows = missing.length
+    const missing = new Set(d.drafted)
+    if (missing.size) for (const s of catalog) missing.delete(s.id)
+    const rows = missing.size
       ? [
-          ...missing.map((id) => ({ id, title: '本地草稿 · ' + id.slice(-8), local: true })),
+          ...Array.from(missing, (id) => ({
+            id,
+            title: '本地草稿 · ' + id.slice(-8),
+            local: true,
+          })),
           ...catalog,
         ]
       : catalog
-    const sessions = []
     const items = []
     for (const s of rows) {
       if (!s.time?.archived) {
-        const state = activity(d, s.id)
+        const state = sessionActivity(d, s.id)
         if (state) {
           counts[state]++
           items.push(state)
         }
-        if (focus && state !== focus) continue
       }
-      if (!!s.time?.archived === !!archive) sessions.push(s)
     }
-    if (archive && p !== activeProject) continue
-    if (!archive && focus && !sessions.length) continue
     const search = sessionQuery(term, row.address, dir)
-    if (search && !sessions.some((s) => matchesSession(s, search))) continue
-    groups.push({ ...row, search, data: { ...d, session: sessions }, items })
+    const unfolded = filtering || !folded.has(projectKey(p))
+    const sessions = unfolded
+      ? sessionTree({ ...d, session: rows }, archive, search, {
+          filter: !archive && focus,
+          current: p === activeProject ? active.ctx.sessionID : undefined,
+        })
+      : []
+    if ((search || (!archive && focus)) && !sessions.length) continue
+    groups.push({ ...row, sessions, items, unfolded, search })
   }
-  const filtering = !!(term || focus || archive)
+  // A single open project can use the entire list. Leave room for its neighbours otherwise.
+  const recent =
+    groups.filter((group) => group.sessions.length).length > 1 ? Math.ceil(capacity / 2) : capacity
   useLayoutEffect(() => {
     const el = view.current
-    if (!filtering) el.scrollTop = desk.sidebarScroll || 0
+    el.scrollTop = filtering ? 0 : desk.sidebarScroll || 0
     return () => {
       if (!filtering) desk.sidebarScroll = el.scrollTop
     }
   }, [filtering, desk])
   useLayoutEffect(() => {
     if (!filtering) {
-      const selected = view.current.querySelector('[aria-current=page]')
+      const selected = view.current.querySelector('[aria-current=page], .activeProject:only-child')
       if (selected) selected.scrollIntoView({ block: 'nearest' })
     }
   }, [active, active.ctx.directory, active.ctx.sessionID, filtering])
@@ -203,10 +258,9 @@ const Tree = memo(function Tree({ desk, archive, query, context, open }) {
       )}
       <div className="projects" ref={view}>
         {groups.map((row) => {
-          const { project: p, name, detail, search, data, items } = row
+          const { project: p, name, detail, search, sessions, items, unfolded } = row
           const { host: h } = p
           const key = projectKey(p)
-          const unfolded = filtering || !folded.has(key)
           const selected = p === activeProject
           const label = name + (detail ? ' ' + detail : '')
           const connecting = ['connecting', 'reconnecting', 'starting', 'restarting'].includes(
@@ -225,9 +279,11 @@ const Tree = memo(function Tree({ desk, archive, query, context, open }) {
                 className={'row item ' + (selected ? 'activeProject' : '')}
                 onContextMenu={(e) => options(e, p)}
               >
-                {!filtering && (
-                  <Toggle name={label} open={unfolded} change={() => desk.toggle(key)} />
-                )}
+                <Toggle
+                  name={label}
+                  open={unfolded}
+                  change={filtering ? null : () => desk.toggle(key)}
+                />
                 <button
                   className="treeName"
                   aria-current={selected ? 'location' : undefined}
@@ -252,21 +308,32 @@ const Tree = memo(function Tree({ desk, archive, query, context, open }) {
                     <CircleAlert size={14} className="attention" aria-label="项目连接失败" />
                   )
                 )}
-                <Icon
-                  title="项目操作"
-                  icon={Ellipsis}
-                  aria-haspopup="dialog"
-                  onClick={(e) => options(e, p)}
-                />
+                <div className="projectActions">
+                  <Icon
+                    title="项目操作"
+                    icon={Ellipsis}
+                    aria-haspopup="dialog"
+                    onClick={(e) => options(e, p)}
+                  />
+                  {!filtering && (
+                    <Icon
+                      title="新建会话"
+                      aria-label={'在 ' + label + ' 中新建会话'}
+                      icon={SquarePen}
+                      onClick={() => newSession(p)}
+                    />
+                  )}
+                </div>
               </ProjectName>
               {unfolded &&
-                (data.ready ||
-                  data.session.length > 0 ||
-                  (selected && h.status.phase === 'online')) && (
+                (p.d.ready || sessions.length > 0 || (selected && h.status.phase === 'online')) && (
                   <SessionList
-                    data={data}
-                    archive={archive}
-                    query={search}
+                    project={p}
+                    sessions={sessions}
+                    recent={recent}
+                    now={now}
+                    filtering={filtering}
+                    expandMatches={!!(search || (!archive && focus))}
                     current={selected ? h.ctx.sessionID : null}
                     context={selected ? context : undefined}
                     prefetch={(id) => {
@@ -338,7 +405,7 @@ export default function Sidebar({ host, onTheme, controls, add, list, search }) 
       )}
       {!!desk.order.length && (
         <div className="search row">
-          <Search size={14} />
+          <Search size={16} />
           <input
             ref={search}
             aria-label="搜索会话"

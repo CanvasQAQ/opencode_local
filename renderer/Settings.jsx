@@ -1,18 +1,18 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import {
-  Bell,
+  Check,
   ChevronRight,
+  Command,
   Database,
   Monitor,
   Moon,
+  Plus,
   Puzzle,
+  Server,
   Settings as Gear,
   Sun,
-  Server,
+  Trash2,
   X,
-  Plus,
-  ArrowUpRight,
-  Check,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -20,6 +20,7 @@ import { Icon } from './Messages'
 import CacheDialog from './CacheDialog'
 import ServiceMenu, { states, serviceProgress } from './ServiceMenu'
 import { usePlugin } from './Plugins'
+import { PluginManager } from './PluginManager'
 import { hostLabel } from './sessions.mjs'
 import './settings.css'
 
@@ -31,19 +32,33 @@ const modes = [
 const panels = [
   ['general', '常规', Gear],
   ['hosts', '主机', Server],
-  ['notifications', '通知', Bell],
   ['history', '本地数据', Database],
   ['plugins', '插件管理', Puzzle],
 ]
+
+function navigate(event) {
+  const group = event.currentTarget
+  const keys = group.matches('nav') ? ['ArrowUp', 'ArrowDown'] : ['ArrowLeft', 'ArrowRight']
+  const items = [...group.querySelectorAll('button')]
+  const index = items.indexOf(event.target)
+  const next = {
+    [keys[0]]: (index - 1 + items.length) % items.length,
+    [keys[1]]: (index + 1) % items.length,
+    Home: 0,
+    End: items.length - 1,
+  }[event.key]
+  if (next === undefined) return
+  event.preventDefault()
+  items[next].focus()
+  items[next].click()
+}
+
 function Toggle({ name, detail, checked, change, disabled }) {
   return (
-    <label className="preference">
-      <span>
-        {name}
-        {detail && <small>{detail}</small>}
-      </span>
+    <label className="preference" title={detail}>
+      <span>{name}</span>
       <input
-        aria-label={name}
+        aria-description={detail}
         type="checkbox"
         role="switch"
         checked={checked}
@@ -54,15 +69,68 @@ function Toggle({ name, detail, checked, change, disabled }) {
   )
 }
 
-function Host({ host, expanded, toggle }) {
+function General({ desk, onTheme }) {
+  const toggle = (id, name, detail) => (
+    <Toggle
+      name={name}
+      detail={detail}
+      checked={desk.preferences[id]}
+      change={(v) => desk.preference(id, v)}
+    />
+  )
+  return (
+    <>
+      <div className="preference">
+        外观
+        <div className="appearance row" role="group" aria-label="外观" onKeyDown={navigate}>
+          {modes.map(([id, label, Glyph]) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={desk.theme === id}
+              tabIndex={desk.theme === id ? 0 : -1}
+              onClick={() => onTheme(id)}
+            >
+              <Glyph size={15} aria-hidden="true" />
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+      {toggle('restore', '启动时恢复连接', '恢复上次打开的项目和有待处理任务的主机')}
+      <section className="notificationSettings" aria-label="系统通知">
+        <h3>系统通知</h3>
+        {toggle('requests', '权限请求和提问')}
+        {toggle('completions', '任务完成和后台更新')}
+        {toggle('downloads', '下载结果')}
+      </section>
+    </>
+  )
+}
+
+function Host({ host, expanded, toggle, alias, edit }) {
   const { desk, profile, status, attached } = host
+  const row = useRef()
+  const fields = useId()
   const address = hostLabel(profile)
-  const [alias, setAlias] = useState(profile.alias || '')
+  const [saving, setSaving] = useState(false)
   const busy = !!(host.busy || serviceProgress[status.phase])
   const connecting = ['connecting', 'reconnecting'].includes(status.phase)
   const stopped = status.phase === 'stopped'
   const name = profile.alias || address
-  const title = address + ' · OpenCode ' + (profile.port || '自动')
+  const service = 'OpenCode ' + (profile.port || '自动')
+  const title = address + ' · ' + service
+  const dirty = alias !== (profile.alias || '')
+  async function save(event) {
+    event.preventDefault()
+    if (!dirty || saving) return
+    setSaving(true)
+    try {
+      if (await desk.preference('alias', alias, host.id)) edit(undefined)
+    } finally {
+      setSaving(false)
+    }
+  }
   function remove() {
     if (
       confirm(
@@ -73,23 +141,23 @@ function Host({ host, expanded, toggle }) {
     )
       void desk.forget(host.id)
   }
-  useLayoutEffect(() => {
+  // The parent dialog needs to be open before a deep-linked host can scroll.
+  useEffect(() => {
     if (expanded) row.current.scrollIntoView({ block: 'nearest' })
   }, [expanded])
-  const row = useRef()
   return (
     <section className="savedHost" ref={row} aria-label={title}>
       <button
         type="button"
         className="hostDetails"
         aria-expanded={expanded}
+        aria-controls={expanded ? fields : undefined}
         onClick={toggle}
         title={title}
       >
-        <ChevronRight size={14} />
         <span>
           <b>{name}</b>
-          <small>{profile.alias ? title : 'OpenCode ' + (profile.port || '自动')}</small>
+          <small>{profile.alias ? title : service}</small>
         </span>
         <small className="row">
           {(status.phase === 'online' || status.error) && (
@@ -97,15 +165,81 @@ function Host({ host, expanded, toggle }) {
           )}
           {status.error ? '连接失败' : states[status.phase]}
         </small>
+        <ChevronRight size={15} aria-hidden="true" />
       </button>
       {expanded && (
-        <div className="hostFields">
+        <div id={fields} className="hostFields">
           {(host.serviceError || status.error) && (
             <div role="alert" className="error">
               {host.serviceError || status.error}
             </div>
           )}
+          <form className="preference hostAlias" onSubmit={save}>
+            <label htmlFor={fields + '-alias'}>显示名称</label>
+            <div>
+              <Input
+                id={fields + '-alias'}
+                placeholder={address}
+                disabled={connecting || busy}
+                readOnly={saving}
+                maxLength={64}
+                value={alias}
+                onChange={(e) => edit(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape' && dirty && !e.nativeEvent.isComposing) {
+                    e.preventDefault()
+                    edit(undefined)
+                  }
+                }}
+              />
+              {dirty && (
+                <Icon
+                  type="submit"
+                  title="保存"
+                  icon={Check}
+                  disabled={connecting || busy || saving}
+                />
+              )}
+            </div>
+          </form>
+          <Toggle
+            name="允许启动时自动连接"
+            checked={profile.auto !== false}
+            disabled={connecting || busy}
+            change={(value) => desk.preference('auto', value, host.id)}
+          />
           <div className="row hostActions">
+            {!attached && !connecting && (
+              <button disabled={busy} className="removeHost" onClick={remove}>
+                <Trash2 size={14} aria-hidden="true" />
+                移除主机
+              </button>
+            )}
+            <div className="spacer" />
+            {!stopped && (
+              <ServiceMenu
+                profile={profile}
+                status={status}
+                disabled={busy}
+                onAction={(a) => desk.control(host, a)}
+                labeled
+              />
+            )}
+            {!attached && !connecting && (
+              <Button
+                variant="neutral"
+                size="sm"
+                disabled={busy}
+                onClick={() => desk.openForm(host.id)}
+              >
+                编辑连接
+              </Button>
+            )}
+            {attached && (
+              <Button size="sm" variant="neutral" disabled={busy} onClick={host.disconnect}>
+                {connecting ? '取消连接' : '断开连接'}
+              </Button>
+            )}
             {(!attached || status.phase === 'offline') && !stopped && !connecting && (
               <Button disabled={busy} size="sm" onClick={() => desk.ensure(host)}>
                 {status.error ? '重试' : '连接'}
@@ -116,94 +250,31 @@ function Host({ host, expanded, toggle }) {
                 启动服务
               </Button>
             )}
-            {attached && (
-              <Button size="sm" variant="neutral" disabled={busy} onClick={host.disconnect}>
-                {connecting ? '取消连接' : '断开连接'}
-              </Button>
-            )}
             {status.route && (
-              <button
+              <Button
+                size="sm"
+                disabled={busy}
                 onClick={() => {
                   desk.showSettings(null)
                   desk.pick(host)
                 }}
               >
                 添加项目
-              </button>
+              </Button>
             )}
-            {!attached && !connecting && (
-              <>
-                <button disabled={busy} onClick={() => desk.openForm(host.id)}>
-                  编辑连接
-                </button>
-                <button disabled={busy} className="error" onClick={remove}>
-                  移除主机
-                </button>
-              </>
-            )}
-            <div className="spacer" />
-            <ServiceMenu
-              profile={profile}
-              status={status}
-              disabled={busy}
-              onAction={(a) => desk.control(host, a)}
-            />
           </div>
-          <form
-            className="row hostAlias"
-            onSubmit={async (e) => {
-              e.preventDefault()
-              if (await desk.preference('alias', alias, host.id)) setAlias(alias.trim())
-            }}
-          >
-            <label>
-              显示名称
-              <Input
-                placeholder={address}
-                disabled={connecting || busy}
-                maxLength={64}
-                value={alias}
-                onChange={(e) => setAlias(e.target.value)}
-              />
-            </label>
-            {alias !== (profile.alias || '') && (
-              <button type="submit" disabled={connecting || busy}>
-                <Check size={14} />
-                保存
-              </button>
-            )}
-          </form>
-          <Toggle
-            name="允许启动时自动连接"
-            checked={profile.auto !== false}
-            disabled={connecting || busy}
-            change={(value) => desk.preference('auto', value, host.id)}
-          />
         </div>
       )}
     </section>
   )
 }
-function Hosts({ desk, close }) {
-  const [selected, select] = useState(desk.settings.hostID || desk.active?.id)
-  return (
-    <>
-      {[...desk.hosts.values()].map((host) => (
-        <Host
-          host={host}
-          key={host.id}
-          expanded={host.id === selected}
-          toggle={() => select(selected === host.id ? null : host.id)}
-        />
-      ))}
-      {!desk.hosts.size && <button onClick={close}>返回连接页面</button>}
-    </>
-  )
-}
 
 export function SettingsDialog({ desk, onTheme }) {
   const dialog = useRef()
-  const { open, warning } = usePlugin()
+  const title = useId()
+  const [selected, select] = useState(desk.settings.hostID || desk.active?.id)
+  const [aliases, setAliases] = useState({})
+  const { manager, bridge, warning } = usePlugin()
   const { key } = desk.settings
   const close = () => desk.showSettings(null)
   useLayoutEffect(() => {
@@ -212,14 +283,6 @@ export function SettingsDialog({ desk, onTheme }) {
     el.querySelector('[aria-current="page"]')?.focus()
     return () => el.close()
   }, [])
-  const toggle = (id, name, detail) => (
-    <Toggle
-      name={name}
-      detail={detail}
-      checked={desk.preferences[id]}
-      change={(v) => desk.preference(id, v)}
-    />
-  )
   return (
     <dialog
       ref={dialog}
@@ -228,88 +291,86 @@ export function SettingsDialog({ desk, onTheme }) {
       onCancel={close}
       onKeyDown={(e) => e.stopPropagation()}
     >
-      <nav aria-label="设置分类">
-        <b>设置</b>
+      <nav aria-label="设置分类" onKeyDown={navigate}>
+        <h1>设置</h1>
         {panels.map(([id, label, Glyph]) => (
           <button
             type="button"
             key={id}
             aria-current={id === key ? 'page' : undefined}
-            onClick={() => {
-              if (id === 'plugins') {
-                close()
-                open()
-              } else desk.showSettings(id)
-            }}
+            tabIndex={id === key ? 0 : -1}
+            onClick={() => desk.showSettings(id)}
           >
-            <Glyph size={16} />
+            <Glyph size={16} aria-hidden="true" />
             {label}
-            {id === 'plugins' && <ArrowUpRight size={13} />}
             {((id === 'history' && desk.cacheError) || (id === 'plugins' && warning)) && (
               <i className="dot" data-phase="offline" />
             )}
           </button>
         ))}
       </nav>
-      <section className="settingsPane">
+      <section className="settingsPane" aria-labelledby={title}>
         <header className="row">
-          <b>{panels.find(([id]) => id === key)?.[1]}</b>
+          <h2 id={title}>{panels.find(([id]) => id === key)?.[1]}</h2>
           <div className="spacer" />
           {key === 'hosts' && !!desk.active && (
             <button onClick={() => desk.openForm(true)}>
-              <Plus size={15} />
+              <Plus size={15} aria-hidden="true" />
               添加主机
+            </button>
+          )}
+          {key === 'plugins' && manager.project && (
+            <button
+              title={navigator.platform.startsWith('Mac') ? '⌘ ⇧ P' : 'Ctrl + Shift + P'}
+              onClick={() => {
+                close()
+                bridge.current?.palette()
+              }}
+            >
+              <Command size={15} aria-hidden="true" />
+              插件命令
             </button>
           )}
           <Icon title="关闭设置" icon={X} onClick={close} />
         </header>
+        {desk.error && (
+          <div className="error" role="alert">
+            {desk.error}
+          </div>
+        )}
         <div className="settingsBody" key={key}>
-          {desk.error && (
-            <div className="error" role="alert">
-              {desk.error}
-            </div>
+          {key === 'general' && <General desk={desk} onTheme={onTheme} />}
+          {key === 'hosts' && !desk.hosts.size && (
+            <button className="returnToConnect" onClick={close}>
+              返回连接页面
+            </button>
           )}
-          {key === 'general' && (
-            <>
-              <div className="preference">
-                外观
-                <div className="appearance row" role="group" aria-label="外观">
-                  {modes.map(([id, label, Glyph]) => (
-                    <button
-                      key={id}
-                      type="button"
-                      aria-pressed={desk.theme === id}
-                      onClick={() => onTheme(id)}
-                    >
-                      <Glyph size={14} />
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              {toggle(
-                'restore',
-                '启动时恢复连接',
-                '仅连接上次打开的项目和有任务或请求待处理的主机。',
-              )}
-            </>
-          )}
-          {key === 'hosts' && <Hosts desk={desk} close={close} />}
-          {key === 'notifications' && (
-            <>
-              {toggle('requests', '权限请求和提问')}
-              {toggle('completions', '任务完成和后台更新')}
-              {toggle('downloads', '下载结果')}
-              <small>这些开关只影响系统通知，侧栏仍会标记待处理和未读会话。</small>
-            </>
-          )}
+          {key === 'hosts' &&
+            Array.from(desk.hosts.values(), (host) => (
+              <Host
+                host={host}
+                key={host.id}
+                alias={aliases[host.id] ?? host.profile.alias ?? ''}
+                edit={(value) => setAliases((old) => ({ ...old, [host.id]: value }))}
+                expanded={host.id === selected}
+                toggle={() => select(selected === host.id ? null : host.id)}
+              />
+            ))}
           {key === 'history' && <CacheDialog desk={desk} close={close} />}
+          {key === 'plugins' && (
+            <PluginManager
+              {...manager}
+              openSettings={(plugin) => {
+                close()
+                bridge.current?.settings(plugin)
+              }}
+            />
+          )}
         </div>
       </section>
     </dialog>
   )
 }
-
 export default function Settings({ desk, compact = false }) {
   const { warning } = usePlugin()
   const problem = [warning && '插件异常', desk.cacheError].filter(Boolean).join(' · ')

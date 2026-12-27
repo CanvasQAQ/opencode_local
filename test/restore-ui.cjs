@@ -41,8 +41,8 @@ async function run() {
         id,
         directory,
         sessions: [
-          { id: 'ses_demo', title: '上次会话', updated: 20 },
-          { id: 'never', title: '未读过的会话', updated: 10 },
+          { id: 'ses_demo', title: '上次会话', updated: Date.now() },
+          { id: 'never', title: '未读过的会话', updated: Date.now() - 3600000 },
         ],
       })
       await cache.run({
@@ -201,17 +201,27 @@ async function run() {
     await tree('one.example').click()
     await visible('已有回复')
     const original = group('one.example').getByRole('button', { name: '示例会话', exact: true })
+    // Exercise foreground suppression without actually activating the native window.
+    await app.evaluate(({ app, BrowserWindow }) => {
+      app.lastNotification = null
+      BrowserWindow.getAllWindows()[0].isFocused = () => true
+    })
     await input.fill('请求审批')
     await input.press('Enter')
     await button('允许一次').waitFor()
     await page.waitForTimeout(920)
+    assert.equal(
+      await app.evaluate(({ app }) => !!app.lastNotification?.body.includes('权限')),
+      false,
+    )
     await tree('one.example', 'other').click()
     await button('待处理 1').waitFor()
     assert.ok(await original.isVisible())
     await input.fill('留在 other 的草稿')
-    await app.evaluate(async ({ app }) => {
+    await app.evaluate(async ({ app, BrowserWindow }) => {
       for (let i = 0; i < 80 && !app.lastNotification?.body.includes('权限'); i++)
         await new Promise((resolve) => setTimeout(resolve, 70))
+      delete BrowserWindow.getAllWindows()[0].isFocused
       app.lastNotification.emit('click')
     })
     await button('允许一次').click()
@@ -234,11 +244,24 @@ async function run() {
     await input.fill('重载后继续写')
     await tree('two.example').click({ button: 'right' })
     await button('管理连接').click()
+    const hostBounds = await page.locator('.hostActions').boundingBox()
+    const paneBounds = await page.locator('.settingsBody').boundingBox()
+    assert.ok(hostBounds.y + hostBounds.height <= paneBounds.y + paneBounds.height)
     await page.getByLabel('显示名称').fill('二号机')
     await button('保存').click()
     await page.getByRole('region', { name: 'demo 二号机' }).waitFor()
+    const firstHost = page.locator('.hostDetails').first()
+    assert.ok((await firstHost.locator('b').boundingBox()).y >= paneBounds.y)
     await page.screenshot({ path: path.join(output, 'host-alias.png'), scale: 'css' })
-    await button('通知').click()
+    await firstHost.click()
+    await page.getByLabel('显示名称').fill('尚未保存的名称')
+    await button('常规').click()
+    await button('主机').click()
+    assert.equal(await firstHost.getAttribute('aria-expanded'), 'true')
+    assert.equal(await page.getByLabel('显示名称').inputValue(), '尚未保存的名称')
+    await page.getByLabel('显示名称').press('Escape')
+    await button('常规').click()
+    await page.getByRole('region', { name: '系统通知' }).waitFor()
     for (const [name, key, kind] of [
       ['权限请求和提问', 'requests', 'question'],
       ['下载结果', 'downloads', 'saved'],

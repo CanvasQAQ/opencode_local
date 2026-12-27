@@ -10,7 +10,6 @@ import { createPortal } from 'react-dom'
 import { Button } from '@/components/ui/button'
 import Select from './Select'
 import { X, ChevronRight, Plus, ShieldCheck, Shield, ChevronDown } from 'lucide-react'
-import { PluginManager } from './PluginManager'
 import './plugins.css'
 
 const PluginContext = createContext(null)
@@ -129,7 +128,6 @@ export function Plugins({ children }) {
   const [extension, setExtension] = useState(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [visible, show] = useState(false)
   const [project, setProject] = useState(null)
   const bridge = useRef(null)
   const preview = useRef(null)
@@ -166,7 +164,6 @@ export function Plugins({ children }) {
   useEffect(() => {
     void manage({ action: 'status' })
   }, [])
-  const close = () => show(false)
   return (
     <PluginContext.Provider
       value={{
@@ -176,26 +173,12 @@ export function Plugins({ children }) {
         preview,
         setProject,
         reloads,
-        open: () => show(true),
+        manager: { plugins, busy, error, manage, project, serverDrafts: serverDrafts.current },
         warning: !!(plugins.some((p) => p.problem) || error),
       }}
     >
       {extension && <link rel="stylesheet" href={'/plugin/' + extension.digest + '.css'} />}
       {children}
-      {visible && (
-        <PluginManager
-          {...{ plugins, busy, error, manage, close, project }}
-          serverDrafts={serverDrafts.current}
-          openSettings={(p) => {
-            close()
-            bridge.current?.settings(p)
-          }}
-          openPalette={() => {
-            close()
-            bridge.current?.palette()
-          }}
-        />
-      )}
     </PluginContext.Provider>
   )
 }

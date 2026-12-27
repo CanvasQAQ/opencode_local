@@ -81,8 +81,7 @@ async function startFixture({ pauseDownload, chunkedDownload, skill, pauseHistor
     projects.set(directory, db)
     return db
   }
-  function session(directory, params = {}, demo = false) {
-    const now = Date.now()
+  function session(directory, params = {}, demo = false, now = Date.now()) {
     const info = {
       id: demo ? 'ses_demo' : id('ses'),
       slug: 'demo',
@@ -702,6 +701,9 @@ async function startFixture({ pauseDownload, chunkedDownload, skill, pauseHistor
   return {
     origin: 'http://127.0.0.1:' + server.address().port,
     requests,
+    addSession(directory, params, updated) {
+      return session(directory, params, false, updated).info.id
+    },
     askCommand(directory, sessionID, command) {
       const db = projects.get(directory)
       const ask = {

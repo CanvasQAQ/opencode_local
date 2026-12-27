@@ -182,9 +182,7 @@ export function PluginManager({
   busy: localBusy,
   error,
   manage,
-  close,
   openSettings,
-  openPalette,
   project,
   serverDrafts,
 }) {
@@ -217,7 +215,6 @@ export function PluginManager({
       if (!packages.some((p) => p.id === entry.id)) packages.push({ ...entry, remoteOnly: true })
     }
   }
-  const managingServer = server && packages.length > 0
   const tabs = useId()
   const [dragging, drag] = useState(false)
   const [dropError, warn] = useState('')
@@ -245,9 +242,8 @@ export function PluginManager({
     }
   }
   return (
-    <Modal
-      label="插件管理"
-      close={close}
+    <div
+      className="pluginManager"
       data-dragging={dragging}
       onDragOver={(e) => {
         e.preventDefault()
@@ -287,26 +283,22 @@ export function PluginManager({
           })}
         </div>
         <div className="spacer" />
-        {managingServer ? (
-          <button
-            type="button"
-            title="从文件安装到客户端"
-            disabled={busy}
-            onClick={() => action({ action: 'install' })}
-          >
-            <Plus size={14} aria-hidden="true" /> 添加插件包
-          </button>
-        ) : (
-          <button
-            type="button"
-            title={navigator.platform.startsWith('Mac') ? '⌘ ⇧ P' : 'Ctrl + Shift + P'}
-            disabled={!connected}
-            onClick={openPalette}
-          >
-            插件命令
-          </button>
-        )}
-        <Tool label="关闭插件管理" icon={X} onClick={close} />
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={busy}
+          onClick={() => action({ action: 'developer' })}
+        >
+          <FolderOpen size={15} /> 从目录加载
+        </Button>
+        <Button
+          size="sm"
+          disabled={busy}
+          title={server ? '导入本地插件包' : undefined}
+          onClick={() => action({ action: 'install' })}
+        >
+          <Plus size={15} /> 从文件安装
+        </Button>
       </header>
       <div
         role="tabpanel"
@@ -326,7 +318,6 @@ export function PluginManager({
         {!plugins.length && (
           <div className="pluginEmpty">
             <span>尚未安装插件</span>
-            <small>拖入 .chamber-plugin 文件</small>
           </div>
         )}
       </div>
@@ -344,23 +335,7 @@ export function PluginManager({
           {dropError || error}
         </div>
       )}
-      {!managingServer && (
-        <footer className="row">
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={busy}
-            onClick={() => action({ action: 'developer' })}
-          >
-            <FolderOpen size={15} /> 从目录加载
-          </Button>
-          <div className="spacer" />
-          <Button size="sm" disabled={busy} onClick={() => action({ action: 'install' })}>
-            <Plus size={15} /> 从文件安装
-          </Button>
-        </footer>
-      )}
-    </Modal>
+    </div>
   )
 }
 

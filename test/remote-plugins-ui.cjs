@@ -11,7 +11,7 @@ module.exports = async function checkRemotePlugins({ app, page, button, input, o
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] })
     dialog.showMessageBox = async () => ({ response: 1 })
   }, file)
-  const manager = page.getByRole('dialog', { name: '插件管理' })
+  const manager = page.getByRole('region', { name: '插件管理', exact: true })
   const tab = (name) => manager.getByRole('tab', { name })
   const row = manager.getByRole('group', { name, exact: true })
   const limit = (key) => row.getByRole('spinbutton', { name: key + ' 图片上限' })
@@ -30,7 +30,7 @@ module.exports = async function checkRemotePlugins({ app, page, button, input, o
     await button('重新检测').waitFor()
   }
   const close = async () => {
-    await button('关闭插件管理').click()
+    await button('关闭设置').click()
     await manager.waitFor({ state: 'hidden' })
   }
   const draft = '保留服务端配置前的草稿'
@@ -38,8 +38,10 @@ module.exports = async function checkRemotePlugins({ app, page, button, input, o
   await setting(button, '插件管理')
   await tab('服务端').click()
   await manager.getByText('暂无服务端插件').waitFor()
+  const installPosition = await button('从文件安装').boundingBox()
   await button('从文件安装').click()
   await row.getByText('未检测').waitFor()
+  assert.deepEqual(await button('从文件安装').boundingBox(), installPosition)
   await button('检测').click()
   await row.getByText('未安装').waitFor()
   const install = button('安装到服务端')

@@ -2,6 +2,8 @@
 
 开发阶段按改动范围运行单元测试和桌面 UI 测试。常规验证不构建安装包，用户要求打包或发布时再执行下方步骤。
 
+局部修改优先运行对应的后台测试，例如 `npm run test:ui -- settings`（设置）、`npm run test:ui -- sidebar`（侧栏）或 `npm run test:ui -- navigation`（两者共用一次启动）。其他范围见 [本地开发和测试](README.md#本地开发和测试)。跨模块回归用 `npm run test:ui`。常规验证保持窗口隐藏，查看 `.work/` 下的截图核对布局。
+
 # Windows 客户端打包
 
 在 Windows 上只构建 x64 客户端。用 x64 Node.js 22.12.0 或更高版本，在仓库根目录的 PowerShell 中逐条执行，失败时先处理报错。

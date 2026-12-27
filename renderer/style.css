@@ -148,21 +148,9 @@ strong {
   font-size: 13px;
   overflow: hidden;
 }
-.sidebar {
-  width: 252px;
-  min-width: 208px;
-  flex: 0 1 252px;
-  background: var(--panel);
-  border-right: 1px solid var(--border);
-  padding: 0 10px;
-  display: flex;
-  flex-direction: column;
-}
 .workspace svg.lucide {
   stroke-width: 1.75;
 }
-.item span,
-.sessions span,
 .waiting span,
 .sessionTitle,
 .crumb,
@@ -189,95 +177,10 @@ strong {
 .workspace[data-online='false'] .approval {
   display: none;
 }
-.sectionTitle {
-  padding: 0 2px 0 10px;
-  margin-top: 3px;
-  gap: 0;
-}
-.sectionTitle small {
-  font-weight: 550;
-}
-.projects {
-  min-height: 0;
-  flex: 1;
-  overflow: auto;
-  padding-bottom: 14px;
-  scrollbar-width: thin;
-}
-.item {
-  border-radius: 7px;
-  gap: 0;
-  margin: 2px 0;
-}
-.item > .treeName,
-.sessionLink {
-  width: 100%;
-  padding: 7px 10px;
-  justify-content: flex-start;
-  min-width: 0;
-  gap: 9px;
-  flex: 1;
-}
-.item svg {
-  color: var(--muted);
-}
-.item .icon {
-  opacity: 0;
-}
-.item:hover .icon,
-.item:focus-within .icon {
-  opacity: 1;
-}
-.sessions {
-  padding: 0 0 4px 14px;
-}
-.sessions ul {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.sessions ul ul {
-  margin: 1px 0 4px 12px;
-  padding-left: 4px;
-  border-left: 1px solid var(--border);
-}
-.sessions ul ul ul ul {
-  margin-left: 4px;
-}
-.sessionRow {
-  display: flex;
-  align-items: center;
-  border-radius: 7px;
-  margin-bottom: 1px;
-}
-.sessionRow:not(.selected):hover {
-  background: var(--hover);
-}
-.sessionRow .sessionLink {
-  gap: 6px;
-  text-align: left;
-}
-.sessionRow .sessionLink:not(:disabled):hover {
-  background: none;
-}
-.sessionLink span,
 .childRequest span {
   flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-.sessionLink svg,
-.branch {
-  color: var(--muted);
-}
-.branch {
-  padding: 5px 6px;
-  gap: 2px;
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
-.branch[aria-expanded='true'] svg {
-  transform: rotate(90deg);
 }
 .childRequest {
   max-width: 100%;
@@ -329,38 +232,8 @@ strong {
 .copied {
   pointer-events: none;
 }
-.sessions > small {
-  display: block;
-  padding: 12px;
-}
 .attention {
   color: var(--danger);
-}
-.search {
-  margin: 0 0 6px;
-  border-radius: 7px;
-  height: 32px;
-  flex-shrink: 0;
-  padding: 0 5px 0 10px;
-  color: var(--muted);
-}
-.search:focus-within {
-  background: var(--bg);
-  box-shadow: 0 0 0 1px var(--interactive-focus-ring);
-}
-.search input:focus {
-  outline: 0;
-}
-.search input:not([data-slot]) {
-  background: none;
-  border: 0;
-  width: 100%;
-  padding: 4px;
-  color: var(--text);
-}
-.foot {
-  margin-top: auto;
-  padding: 8px 0;
 }
 .chat {
   flex: 1 1 500px;
@@ -875,10 +748,6 @@ button.stop svg:not(.spin) {
   }
 }
 @media (max-width: 1020px) {
-  .sidebar {
-    flex-basis: 198px;
-    padding-inline: 7px;
-  }
   .top {
     padding: 0 4px;
     gap: 0;
@@ -1006,61 +875,6 @@ button.stop svg:not(.spin) {
   max-height: min(62vh, calc(85vh - 142px));
 }
 
-.foot {
-  flex-shrink: 0;
-}
-.item > .treeName {
-  justify-content: flex-start;
-  min-width: 0;
-  flex: 1;
-  padding: 5px 3px;
-  font-weight: 550;
-}
-.treeToggle {
-  color: var(--muted);
-  padding: 5px;
-}
-.treeToggle[aria-expanded='true'] svg {
-  transform: rotate(90deg);
-}
-.item .icon {
-  width: 24px;
-  height: 24px;
-}
-.item .icon svg {
-  width: 13px;
-}
-.activeProject .treeName {
-  font-weight: 650;
-}
-.dot.new {
-  background: var(--accent);
-}
-.summary {
-  gap: 4px;
-  font-size: 12px;
-  color: var(--muted);
-}
-.summary.waiting,
-.summary.unread {
-  color: var(--accent);
-}
-.activity {
-  margin-bottom: 6px;
-  gap: 2px;
-  flex-wrap: wrap;
-}
-.activity button,
-.moreSessions {
-  color: var(--muted);
-  padding: 4px 6px;
-  gap: 4px;
-  font-size: 12px;
-}
-.activity button[aria-pressed='true'] {
-  background: var(--select);
-  color: var(--text);
-}
 .olderMessage {
   display: flow-root;
 }
@@ -1136,65 +950,11 @@ button.stop svg:not(.spin) {
   display: block;
   margin-bottom: 4px;
 }
-.item:not(.activeProject) .treeName {
-  color: var(--muted);
-}
-.projects .sessions > small {
-  padding: 6px 10px;
-}
-.projects .item .attention {
-  color: var(--danger);
-}
-.newChat {
-  margin: 12px 0 2px;
-  height: 34px;
-  flex-shrink: 0;
-  justify-content: start;
-  gap: 10px;
-  font-weight: 520;
-}
-.sidebar kbd {
-  font:
-    12px -apple-system,
-    BlinkMacSystemFont,
-    'Segoe UI',
-    sans-serif;
-  color: var(--muted);
-}
-.search {
-  gap: 7px;
-  padding-right: 10px;
-  margin-bottom: 14px;
-}
-.search:has(input:focus) kbd {
-  display: none;
-}
-.search:hover:not(:focus-within),
-.item:hover {
-  background: var(--hover);
-}
-.search input::placeholder {
-  color: var(--muted);
-}
-.sectionTitle {
-  margin: 6px 0 2px;
-}
-.item > .treeName {
-  gap: 7px;
-}
-.item > .treeName:not(:disabled):hover {
-  background: none;
-}
-.item > .treeName small,
 .crumb :is(small, span) {
   font-weight: 400;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-}
-.item > .treeName small {
-  max-width: 58%;
-  font-size: 11.5px;
 }
 .crumb {
   max-width: 28%;
@@ -1205,9 +965,6 @@ button.stop svg:not(.spin) {
 }
 .connecting {
   white-space: nowrap;
-}
-.projectGroup + .projectGroup {
-  margin-top: 4px;
 }
 .projectDetails {
   position: fixed;

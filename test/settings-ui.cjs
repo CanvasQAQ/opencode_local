@@ -1,0 +1,141 @@
+'use strict'
+const assert = require('node:assert/strict')
+const path = require('node:path')
+const { waitForDesktop } = require('./navigation.cjs')
+
+module.exports = async function checkSettings({ app, page, input, button, output }) {
+  const settings = page.getByRole('dialog', { name: '设置', exact: true })
+  const field = (name) => settings.getByLabel(name, { exact: true })
+  const shot = (name) => page.screenshot({ path: path.join(output, name + '.png'), scale: 'css' })
+  const draft = '切换设置分类不会提交或丢弃对话草稿'
+  const win = await app.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows()[0]
+    return { visible: win.isVisible(), focused: win.isFocused(), size: win.getSize() }
+  })
+  if (process.env.CHAMBER_TEST_SHOW !== '1') {
+    assert.equal(win.visible, false)
+    assert.equal(win.focused, false)
+  }
+  const resize = (size) =>
+    app.evaluate(
+      ({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setSize(...size),
+      size,
+    )
+
+  async function checkLayout() {
+    const layout = await settings.evaluate((dialog) => {
+      const rect = (selector) => dialog.querySelector(selector).getBoundingClientRect()
+      const center = (selector) => rect(selector).top + rect(selector).height / 2
+      const rows = [...dialog.querySelectorAll('.preference')]
+      return {
+        offset: Math.abs(center('h1') - center('h2')),
+        firstRow: Math.abs(
+          center('nav button') - center('.appearance, .hostDetails, #cacheLimit, .pluginTabs'),
+        ),
+        left: rows.map((row) => row.getBoundingClientRect().left - rect('h2').left),
+        right: rows.map(
+          (row) =>
+            row.getBoundingClientRect().right - row.lastElementChild.getBoundingClientRect().right,
+        ),
+        clipped: [
+          ...dialog.querySelectorAll(
+            '.settingsPane, .settingsBody, .preference, .hostActions, .pluginManager',
+          ),
+        ]
+          .filter((el) => el.scrollWidth > el.clientWidth + 1)
+          .map((el) => el.className),
+      }
+    })
+    assert.ok(layout.offset < 1, JSON.stringify(layout))
+    assert.ok(layout.firstRow < 1, JSON.stringify(layout))
+    assert.ok(
+      [...layout.left, ...layout.right].every((delta) => Math.abs(delta) < 1),
+      JSON.stringify(layout),
+    )
+    assert.deepEqual(layout.clipped, [])
+    return settings.boundingBox()
+  }
+
+  await input.fill(draft)
+  await input.press('Control+Comma')
+  await settings.waitFor()
+  const box = await checkLayout()
+  assert.equal(await settings.getByRole('switch').count(), 4)
+  assert.equal(
+    await settings.getByRole('region', { name: '系统通知' }).getByRole('switch').count(),
+    3,
+  )
+  await shot('preferences')
+  const toggle = settings.getByRole('switch', { name: '下载结果' })
+  await toggle.press('Space')
+  await waitForDesktop(page, async () => !(await window.desktop.read()).preferences.downloads)
+  await toggle.check()
+  await waitForDesktop(page, async () => (await window.desktop.read()).preferences.downloads)
+  await button('常规').press('ArrowDown')
+  await field('显示名称').waitFor()
+  assert.deepEqual(await checkLayout(), box)
+  const alias = field('显示名称')
+  const width = (await alias.boundingBox()).width
+  await alias.fill('开发机')
+  assert.equal((await alias.boundingBox()).width, width)
+  await shot('preferences-hosts')
+  await button('本地数据').click()
+  assert.deepEqual(await checkLayout(), box)
+  await field('搜索本地记录').waitFor()
+  const record = settings.locator('.localLink').first()
+  await record.waitFor()
+  await shot('preferences-data')
+  await record.press('Enter')
+  await settings.getByRole('button', { name: '返回记录列表' }).waitFor()
+  await page.keyboard.press('Escape')
+  await record.waitFor()
+  assert.ok(await record.evaluate((node) => node === document.activeElement))
+  await button('插件管理').click()
+  await settings.getByRole('tab', { name: '客户端' }).waitFor()
+  assert.deepEqual(await checkLayout(), box)
+  assert.equal(await page.locator('dialog[open]').count(), 1)
+  await shot('preferences-plugins')
+  await button('主机').click()
+  assert.equal(await alias.inputValue(), '开发机')
+  await alias.press('Escape')
+  assert.equal(await alias.inputValue(), '')
+  await alias.fill('开发机')
+  await alias.press('Enter')
+  await waitForDesktop(
+    page,
+    async () => (await window.desktop.read()).profiles[0].alias === '开发机',
+  )
+  await alias.fill('')
+  await settings.getByRole('button', { name: '保存', exact: true }).click()
+  await waitForDesktop(page, async () => !(await window.desktop.read()).profiles[0].alias)
+  await settings.getByRole('button', { name: '管理服务' }).click()
+  await settings.getByRole('button', { name: '停止服务' }).waitFor()
+  await page.keyboard.press('Escape')
+  await settings.getByRole('button', { name: '停止服务' }).waitFor({ state: 'hidden' })
+  await settings.waitFor()
+  await button('主机').press('Home')
+  await page.keyboard.press('Tab')
+  assert.ok(await button('关闭设置').evaluate((node) => node === document.activeElement))
+  await page.keyboard.press('Tab')
+  assert.ok(await button('浅色').evaluate((node) => node === document.activeElement))
+  await page.keyboard.press('ArrowRight')
+  assert.ok(await button('深色').evaluate((node) => node === document.activeElement))
+  await page.waitForSelector('html[data-theme="dark"]')
+  await resize([880, 600])
+  await page.waitForFunction(() => innerWidth <= 880)
+  await checkLayout()
+  await shot('preferences-dark')
+  await button('主机').click()
+  await checkLayout()
+  await shot('preferences-hosts-dark')
+  await resize(win.size)
+  await button('常规').click()
+  await button('浅色').click()
+  await page.keyboard.press('Escape')
+  await settings.waitFor({ state: 'hidden' })
+  assert.equal(await input.inputValue(), draft)
+  await input.fill('')
+  console.log(
+    '✓ Settings alignment, dark and compact layouts, keyboard, notification preferences and host edits',
+  )
+}

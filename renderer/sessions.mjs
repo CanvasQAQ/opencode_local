@@ -87,13 +87,39 @@ export function mentionAt(text, caret) {
   return match && { start: match.index, end: caret, query: match[1] }
 }
 
-export function sessionTree(data, archive, query) {
+export function sessionActivity(data, id) {
+  if (data.permission[id]?.length || data.question[id]?.length) return 'waiting'
+  if (['busy', 'retry'].includes(data.session_status[id]?.type) || data.awaitingStatus?.has(id))
+    return 'running'
+  if (data.unread?.has(id) || data.failed?.has(id)) return 'unread'
+}
+
+const badges = [
+  ['waiting', 'childWaiting'],
+  ['running', 'childRunning'],
+  ['failed', 'childFailed'],
+  ['unread', 'childUnread'],
+  ['drafted', 'childDrafted'],
+  ['selected', 'childSelected'],
+]
+
+export function sessionTree(data, archive, query, { filter, current } = {}) {
   const nodes = new Map()
   for (const s of data.session) {
     if (!!s.time?.archived !== archive) continue
-    const waiting = !!(data.permission[s.id]?.length || data.question[s.id]?.length)
-    const running = ['busy', 'retry'].includes(data.session_status[s.id]?.type)
-    nodes.set(s.id, { session: s, children: [], waiting, running })
+    const state = sessionActivity(data, s.id)
+    nodes.set(s.id, {
+      session: s,
+      updated: s.time?.updated || s.time?.created || 0,
+      children: [],
+      matches: (!filter || state === filter) && (!query || matchesSession(s, query)),
+      selected: s.id === current,
+      waiting: state === 'waiting',
+      running: state === 'running',
+      failed: !!data.failed?.has(s.id),
+      unread: !!data.unread?.has(s.id),
+      drafted: !!data.drafted?.has(s.id),
+    })
   }
   const roots = []
   for (const node of nodes.values()) {
@@ -106,13 +132,40 @@ export function sessionTree(data, archive, query) {
     if (visited.has(node)) return false
     visited.add(node)
     node.children = node.children.filter(collect).sort(recent)
-    node.childWaiting = node.children.some((n) => n.waiting || n.childWaiting)
-    node.childRunning = node.children.some((n) => n.running || n.childRunning)
-    return node.children.length || matchesSession(node.session, query)
+    for (const [key, childKey] of badges) {
+      node[childKey] = node.children.some((n) => n[key] || n[childKey])
+      if (node[key] || node[childKey]) node.important = true
+    }
+    return node.children.length || node.matches
   }
-  const recent = (a, b) => (b.session.time?.updated || 0) - (a.session.time?.updated || 0)
+  const recent = (a, b) => b.updated - a.updated
   const visible = roots.filter(collect)
   // Keep malformed cycles reachable without recursing into them indefinitely.
   for (const node of nodes.values()) if (!visited.has(node) && collect(node)) visible.push(node)
   return visible.sort(recent)
+}
+
+export function visibleRoots(roots, expanded, recent, extra = 0) {
+  // Rows already exposed by an activity badge must not consume the next page.
+  const visible = roots.filter(({ session, important }, i) => {
+    if (i < recent || important || expanded.has(session.id)) return true
+    return extra-- > 0
+  })
+  // One last conversation takes the same space as the "more" button.
+  return visible.length + 1 === roots.length ? roots : visible
+}
+
+export function sessionTime(updated, now = Date.now()) {
+  if (!Number.isFinite(updated) || updated <= 0 || Number.isNaN(new Date(updated).getTime()))
+    return ''
+  const minutes = Math.floor((now - updated) / 60000)
+  if (minutes < 1) return '刚刚'
+  if (minutes < 60) return minutes + '分钟前'
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return hours + '小时前'
+  const days = Math.floor(hours / 24)
+  if (days < 7) return days + '天前'
+  if (days < 30) return Math.floor(days / 7) + '周前'
+  if (days < 365) return Math.floor(days / 30) + '个月前'
+  return Math.floor(days / 365) + '年前'
 }

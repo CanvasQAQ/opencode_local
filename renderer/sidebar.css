@@ -1,0 +1,302 @@
+.sidebar {
+  --folder-width: 36px;
+  --indent: 18px;
+  --gutter: 10px;
+  min-width: 208px;
+  flex: 0 1 268px;
+  background: var(--panel);
+  border-right: 1px solid var(--border);
+  padding: 0 var(--gutter);
+  display: flex;
+  flex-direction: column;
+}
+.sidebar :focus-visible {
+  outline-offset: -2px;
+}
+.newChat,
+.search {
+  justify-content: start;
+  flex: none;
+  height: 36px;
+  gap: 10px;
+  padding: 0 10px;
+}
+.newChat {
+  margin-top: 10px;
+  font-weight: 550;
+}
+.sidebar kbd {
+  font:
+    12px -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    sans-serif;
+  color: var(--muted);
+}
+.search {
+  border-radius: 7px;
+  color: var(--muted);
+}
+.search input:not([data-slot]) {
+  background: none;
+  border: 0;
+  min-width: 0;
+  flex: 1;
+  padding: 4px 0;
+  color: var(--text);
+  outline: none;
+}
+.search input::placeholder {
+  color: var(--muted);
+}
+.search:hover:not(:focus-within),
+.sessionRow:not(.selected):hover {
+  background: var(--hover);
+}
+.search:focus-within {
+  background: var(--bg);
+  box-shadow: 0 0 0 1px var(--interactive-focus-ring);
+}
+.search:focus-within kbd {
+  display: none;
+}
+.search .icon {
+  margin-right: -6px;
+}
+.sectionTitle {
+  padding: 0 2px 0 10px;
+  margin: 18px 0 2px;
+  flex: none;
+  gap: 0;
+}
+.sectionTitle small {
+  font-weight: 550;
+}
+.activity {
+  margin: 2px 0 8px;
+  gap: 2px;
+  flex-wrap: wrap;
+}
+.activity button,
+.sessionPages button,
+.summary {
+  color: var(--muted);
+  gap: 4px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.activity button {
+  padding: 5px 7px;
+}
+.activity button[aria-pressed='true'] {
+  background: var(--select);
+  color: var(--text);
+}
+.projects {
+  --session-step: 33px;
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  margin-right: calc(-1 * var(--gutter));
+  padding-right: var(--gutter);
+  padding-bottom: 14px;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+  scroll-padding-top: 36px;
+}
+.projects > small {
+  display: block;
+  padding: 8px 10px;
+}
+.projectGroup + .projectGroup {
+  margin-top: 10px;
+}
+.projectGroup:has(.treeToggle[aria-expanded='false']) + .projectGroup {
+  margin-top: 2px;
+}
+.projectGroup .item {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  gap: 0;
+  min-height: 36px;
+  background: var(--panel);
+  border-radius: 8px;
+}
+.item:hover,
+.item:focus-within {
+  background: color-mix(in srgb, var(--text) 5%, var(--panel));
+}
+.item .treeToggle {
+  width: var(--folder-width);
+  height: 32px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  padding: 0;
+  color: var(--muted);
+}
+.treeToggle .lucide-chevron-right,
+button.treeToggle:is(:hover, :focus-visible) > svg:first-child {
+  display: none;
+}
+button.treeToggle:is(:hover, :focus-visible) .lucide-chevron-right {
+  display: block;
+}
+.treeToggle[aria-expanded='true'] .lucide-chevron-right,
+.branch[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+.item .treeName {
+  flex: 1;
+  min-width: 0;
+  justify-content: flex-start;
+  height: 34px;
+  padding: 0 6px 0 0;
+  gap: 8px;
+  font-weight: 600;
+}
+.item .treeName:not(:disabled):hover,
+.sessionRow .sessionLink:not(:disabled):hover {
+  background: none;
+}
+.treeName span,
+.treeName small,
+.sessionLink span {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.treeName small {
+  font-weight: 400;
+  max-width: 60%;
+}
+.activeProject :is(.treeName, .treeToggle) {
+  color: var(--text);
+}
+.projectGroup:not(:has(.sessionRow.selected)) .activeProject {
+  background: var(--select);
+}
+.item > :is(.summary, .spin, .attention) {
+  margin-right: 8px;
+}
+.summary.waiting {
+  color: var(--danger);
+}
+.summary.unread {
+  color: var(--accent);
+}
+.projectActions,
+.sessionMenu {
+  display: none;
+}
+.item:is(:hover, :focus-within) .projectActions,
+.sessionRow:is(:hover, :focus-within) .sessionMenu {
+  display: flex;
+}
+.projectActions .icon,
+.sessionMenu {
+  color: var(--muted);
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  flex: none;
+}
+.sessions {
+  margin-left: calc(var(--folder-width) / 2);
+  padding-left: var(--indent);
+  border-left: 1px solid var(--border);
+}
+.sessions > small {
+  display: block;
+  padding: 6px 10px;
+}
+.sessions ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.sessions ul ul {
+  padding-left: var(--indent);
+  border-left: 1px solid var(--border);
+}
+.sessions ul ul ul ul {
+  margin-left: 0;
+  padding-left: 0;
+  border: none;
+}
+.sessionRow {
+  position: relative;
+  display: flex;
+  align-items: center;
+  border-radius: 7px;
+  min-height: calc(var(--session-step) - 1px);
+  margin-top: 1px;
+}
+.sessionLink {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  height: calc(var(--session-step) - 1px);
+  padding: 0 10px;
+  gap: 6px;
+}
+.sessionLink span {
+  flex: 1;
+}
+.sessionLink :is(svg:not(.attention), time),
+.branch,
+.sessionLink[data-ancestor] span {
+  color: var(--muted);
+}
+.sessionLink time {
+  font-size: 12px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  flex: none;
+  white-space: nowrap;
+}
+.selected .sessionLink,
+.sessionLink:has(.new) {
+  font-weight: 520;
+}
+.dot.new {
+  background: var(--accent);
+}
+.sessionRow:is(:hover, :focus-within):has(.sessionMenu) time {
+  display: none;
+}
+.sessionMenu {
+  margin-right: 4px;
+}
+.branch {
+  position: absolute;
+  right: calc(100% + var(--indent) - 12px);
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  background: var(--panel);
+}
+.sessionPages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+.sessionPages button {
+  padding: 6px 10px;
+}
+.foot {
+  margin-top: auto;
+  padding: 8px 0;
+  flex-shrink: 0;
+}
+@media (max-width: 1020px) {
+  .sidebar {
+    flex-basis: 224px;
+    --gutter: 7px;
+  }
+  .sessionLink {
+    padding-inline: 8px;
+  }
+}

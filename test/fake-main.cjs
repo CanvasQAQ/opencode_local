@@ -1,6 +1,28 @@
 'use strict'
 // Test-only Electron entry point. Replace SSH before loading the production main.
 const { app, dialog, Notification, shell } = require('electron')
+
+// The real window starts hidden. Keep it that way even on a notification click.
+// Playwright still drives Chromium's focus, animation frames and screenshots.
+if (process.env.CHAMBER_TEST_SHOW !== '1') {
+  if (process.platform === 'darwin') app.setActivationPolicy('accessory')
+  app.on('browser-window-created', (_, win) => {
+    win.setSkipTaskbar(true)
+    win.setFocusable(false)
+    win.webContents.setBackgroundThrottling(false)
+    win.show = win.showInactive = win.focus = () => {}
+    win.on('show', () => {
+      throw Error('Unexpected visible test window')
+    })
+  })
+  // A missing fixture should fail the test instead of asking someone at the desktop.
+  for (const method of ['showMessageBox', 'showOpenDialog', 'showSaveDialog']) {
+    dialog[method] = async () => {
+      throw Error('Missing test dialog fixture: ' + method)
+    }
+  }
+  dialog.showErrorBox = (title, message) => console.error(title, message)
+}
 shell.showItemInFolder = (target) => {
   app.revealedFile = target
 }

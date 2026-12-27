@@ -88,7 +88,8 @@ export default function Workspace({ host, collapsed, collapse, onTheme }) {
         return
       event.preventDefault()
       collapse(false)
-      requestAnimationFrame(() => search.current?.focus())
+      if (search.current) search.current.focus()
+      else requestAnimationFrame(() => search.current?.focus())
     }
     addEventListener('keydown', hot)
     return () => removeEventListener('keydown', hot)
@@ -259,13 +260,13 @@ function Project({
     if (!session) return
     e.preventDefault()
     const rect = e.currentTarget.getBoundingClientRect()
-    const top = e.type === 'click'
+    const anchored = e.type === 'click'
     setContext({
       id: session.id,
-      top,
+      top: anchored && !e.currentTarget.closest('.sidebar'),
       rename,
-      x: top ? rect.left : e.clientX || rect.left + 10,
-      y: top ? rect.bottom + 4 : e.clientY || rect.bottom,
+      x: anchored ? rect.left : e.clientX || rect.left + 10,
+      y: anchored ? rect.bottom + 4 : e.clientY || rect.bottom,
     })
   }, [])
   async function copyID(value) {

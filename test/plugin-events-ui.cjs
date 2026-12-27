@@ -73,7 +73,7 @@ module.exports = async function checkPluginEvents({ app, page, button, data, sen
   await setting(button, '插件管理')
   await button('从目录加载').click()
   await page.getByRole('group', { name: '事件测试' }).waitFor()
-  await button('关闭插件管理').click()
+  await button('关闭设置').click()
   await button('打开任务概览').click()
   await page.getByRole('dialog', { name: '任务概览' }).getByText('当前项目').waitFor()
   await page.keyboard.press('Escape')
@@ -122,7 +122,7 @@ module.exports = async function checkPluginEvents({ app, page, button, data, sen
   await button('卸载插件').click()
   await button('确认卸载').click()
   await page.getByText('尚未安装插件', { exact: true }).waitFor()
-  await button('关闭插件管理').click()
+  await button('关闭设置').click()
   console.log(
     '✓ Worker events, sidebar, approval menu, page actions and confirmation before a manual reply',
   )

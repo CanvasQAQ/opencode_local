@@ -1,4 +1,5 @@
 import {
+  ChevronDown,
   Ellipsis,
   FolderSync,
   Play,
@@ -34,6 +35,7 @@ export default function ServiceMenu({
   onRefresh,
   disabled = false,
   canReload = false,
+  labeled = false,
 }) {
   const { phase, version } = status
   const busy = disabled || !!serviceProgress[phase] || phase === 'connecting'
@@ -47,14 +49,25 @@ export default function ServiceMenu({
     .join(' · ')
   return (
     <PopupButton
-      className="serviceTrigger icon"
+      className={labeled ? 'serviceTrigger' : 'serviceTrigger icon'}
       label="OpenCode 服务"
       popupClass="servicePopup"
       aria-label="管理服务"
       aria-description={detail}
       title="管理服务"
       disabled={busy && !onDisconnect}
-      trigger={onDisconnect ? <Ellipsis size={17} /> : <Server size={15} />}
+      trigger={
+        labeled ? (
+          <>
+            管理服务
+            <ChevronDown size={14} aria-hidden="true" />
+          </>
+        ) : onDisconnect ? (
+          <Ellipsis size={17} />
+        ) : (
+          <Server size={15} />
+        )
+      }
     >
       {(close) => {
         function choose(action) {

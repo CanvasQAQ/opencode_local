@@ -10,6 +10,26 @@ const { productName } = require('../package.json')
 const { setting, disconnect, waitForDesktop } = require('./navigation.cjs')
 
 const output = path.resolve(__dirname, '../.work')
+const scope = process.argv[2] || 'main'
+const checks = {
+  settings: ['settings'],
+  sidebar: ['sidebar'],
+  navigation: ['settings', 'sidebar'],
+  connect: ['connect'],
+  service: ['service'],
+  session: ['session'],
+  composer: ['composer'],
+  workbench: ['workbench'],
+  todos: ['todos'],
+  consultation: ['consultation'],
+  inspector: ['inspector'],
+  reminders: ['reminders'],
+  terminal: ['terminal'],
+  tools: ['consultation', 'terminal', 'todos', 'connect'],
+  'plugin-manager': ['plugin-manager', 'remote-plugins', 'plugin-safety', 'plugin-events'],
+  'chat-files': ['chat-files'],
+  'message-copy': ['message-copy'],
+}
 const profile = {
   id: 'mock',
   auto: true,
@@ -19,13 +39,17 @@ const profile = {
   user: '',
   port: 4096,
   workspace: {
-    projects: ['/work/demo-link'],
+    projects: scope === 'service' ? ['/work/demo-link', '/work/other'] : ['/work/demo-link'],
     directory: '/work/demo-link',
     sessionID: 'ses_demo',
   },
 }
 
 async function run() {
+  if (!Object.hasOwn(checks, scope) && !['main', 'core', 'plugin'].includes(scope))
+    throw Error(
+      'Unknown UI test. Choose main, core, restore, plugin or ' + Object.keys(checks).join(', '),
+    )
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'chamber-ui-'))
   let app,
     page,
@@ -100,32 +124,46 @@ async function run() {
     assert.deepEqual(await unexpectedResources(), [])
     assert.equal(await button('发送').getAttribute('data-slot'), 'button')
     assert.equal(await button('发送').evaluate((el) => getComputedStyle(el).borderWidth), '1px')
-    await page.screenshot({ path: path.join(output, 'workspace.png'), scale: 'css' })
+    if (!checks[scope])
+      await page.screenshot({ path: path.join(output, 'workspace.png'), scale: 'css' })
     await page.waitForFunction(
       () =>
         document.querySelector('button[aria-label="Agent"]')?.value === 'build' &&
         document.querySelector('button[aria-label="模型与思考强度"]')?.value === 'demo/code',
     )
     const picker = button('模型与思考强度')
-    if (process.argv[2] === 'connect') {
-      await disconnect(button)
-      await require('./connect-ui.cjs')({ app, page, button, output })
-      assert.deepEqual(errors, [])
-      return
+    async function renameDemo() {
+      await button('会话操作').click()
+      await button('重命名').click()
+      await page.getByLabel('会话名称', exact).fill('更名测试')
+      await button('保存').click()
+      await button('更名测试').waitFor()
     }
-    if (process.argv[2] === 'workbench') {
-      await require('./workbench-ui.cjs')({ app, page, button, input, send, visible, output, data })
-      assert.deepEqual(errors, [])
-      return
+    async function forkDemo() {
+      await button('会话操作').click()
+      await button('分叉会话').click()
+      await button('分支会话').waitFor()
     }
-    if (process.argv[2] === 'todos') {
-      await require('./todos-ui.cjs')({ app, page, button, input, send })
-      assert.deepEqual(errors, [])
-      return
+    const fixture = { app, page, button, option, input, send, visible, output, data }
+    async function runChecks(names) {
+      for (const name of names) {
+        if (name === 'connect') {
+          await disconnect(button)
+          await visible('连接')
+        }
+        await require('./' + name + '-ui.cjs')(fixture)
+      }
     }
-    if (process.argv[2] === 'consultation') {
-      await require('./consultation-ui.cjs')({ app, page, button, input, send, visible, output })
+    if (checks[scope]) {
+      if (scope === 'session' || scope === 'composer') {
+        await renameDemo()
+        await forkDemo()
+        await button('分支会话').click()
+      }
+      await runChecks(checks[scope])
       assert.deepEqual(errors, [])
+      assert.equal(hits, 0)
+      assert.deepEqual(await unexpectedResources(), [])
       return
     }
     const trigger = button('上下文与费用')
@@ -407,7 +445,7 @@ async function run() {
     await visible('收到：once')
     await button('停止生成').waitFor({ state: 'hidden' })
     assert.equal(await button('自动批准设置').count(), 0)
-    if (process.argv[2] === 'plugin') {
+    if (scope === 'plugin') {
       const pluginVersion = require('../modules/auto-approval/manifest.json').version
       await app.evaluate(
         ({ dialog }, file) => {
@@ -434,7 +472,7 @@ async function run() {
       fs.writeFileSync(installedFile, JSON.stringify(modified))
       assert.ok(plugins.createPlugins(data).status()[0].problem)
       fs.writeFileSync(installedFile, originalBytes)
-      await button('关闭插件管理').click()
+      await button('关闭设置').click()
       const shield = button('自动批准设置')
       const menu = page.getByRole('dialog', { name: '自动批准', exact: true })
       const approvalSwitch = menu.getByRole('switch', { name: '自动批准' })
@@ -673,7 +711,7 @@ async function run() {
       await page
         .getByRole('button', { name: '固定到工具栏 自动批准设置', pressed: false })
         .waitFor()
-      await button('关闭插件管理').click()
+      await button('关闭设置').click()
       // Even unpinned, an active approval plugin must always offer its switch.
       await shield.click()
       await approvalSwitch.click()
@@ -695,15 +733,11 @@ async function run() {
       await button('卸载插件').click()
       await button('确认卸载').click()
       await visible('尚未安装插件')
-      await button('关闭插件管理').click()
+      await button('关闭设置').click()
       await button('自动批准设置').waitFor({ state: 'detached' })
       assert.equal(await input.inputValue(), '保留安装前的草稿')
       await input.fill('')
-      const pluginTest = { app, page, button, input, output, data, send }
-      await require('./plugin-manager-ui.cjs')(pluginTest)
-      await require('./remote-plugins-ui.cjs')(pluginTest)
-      await require('./plugin-safety-ui.cjs')(pluginTest)
-      await require('./plugin-events-ui.cjs')(pluginTest)
+      await runChecks(checks['plugin-manager'])
     }
     await send('查询命令')
     await button('允许一次').waitFor()
@@ -735,11 +769,7 @@ async function run() {
     await visible('收到：检查引用')
     await button('停止生成').waitFor({ state: 'hidden' })
     console.log('✓ Attached a project file and selected the configured model and variant')
-    await button('会话操作').click()
-    await button('重命名').click()
-    await page.getByLabel('会话名称', exact).fill('更名测试')
-    await button('保存').click()
-    await button('更名测试').waitFor()
+    await renameDemo()
     await button('添加项目').click()
     await page.getByLabel('项目路径', exact).fill('/work/demo-link')
     await button('打开此目录').click()
@@ -834,9 +864,7 @@ async function run() {
       assert.equal(await active.getAttribute('title'), title)
       console.log('✓ Cancelled then confirmed project removal without changing the active session')
     }
-    await button('会话操作').click()
-    await button('分叉会话').click()
-    await button('分支会话').waitFor()
+    await forkDemo()
     await button('会话操作').click()
     await button('归档会话').click()
     await button('分支会话').waitFor({ state: 'hidden' })
@@ -863,27 +891,8 @@ async function run() {
     await require('./chat-files-ui.cjs')({ page, app, data, input, button, output, send })
     assert.equal(hits, 0)
     await require('./session-ui.cjs')({ page, input, button, output })
-    await require('./consultation-ui.cjs')({ app, page, button, input, send, visible, output })
-    await button('终端').click()
-    const connection = page.waitForEvent('websocket')
-    await button('新建终端').click()
-    const ws = await connection
-    assert.ok(ws.url().includes('/api/pty/'))
-    assert.equal(new URL(ws.url()).searchParams.get('ticket'), 'test-ticket')
-    await page.waitForFunction(() =>
-      document.querySelector('.xterm-rows')?.textContent.includes('Fixture terminal'),
-    )
-    await button('切换终端').click()
-    await option('选择终端').waitFor()
-    await page.keyboard.press('Escape')
-    await button('结束终端').click()
-    await button('结束').click()
-    await button('关闭面板').click()
-    console.log('✓ Opened and closed the fixture terminal through the authenticated WebSocket')
-    await require('./todos-ui.cjs')({ app, page, button, input, send })
-    await disconnect(button)
-    await visible('连接')
-    await require('./connect-ui.cjs')({ app, page, button, output })
+    // The parallel runner schedules these independent checks in its second profile.
+    if (scope !== 'core') await runChecks(checks.tools)
     assert.deepEqual(await unexpectedResources(), [])
     assert.equal(hits, 0)
     console.log(
@@ -893,7 +902,7 @@ async function run() {
   } catch (error) {
     console.error(error)
     if (page && !page.isClosed()) {
-      await page.screenshot({ path: path.join(output, 'ui-failure.png') }).catch(() => {})
+      await page.screenshot({ path: path.join(output, scope + '-failure.png') }).catch(() => {})
       console.error(
         (
           await page

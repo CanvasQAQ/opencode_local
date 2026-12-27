@@ -233,14 +233,7 @@ function ServerPlugin({ plugin, project, busy, drafts, draftKey, setRemoteBusy }
 
 export default function RemotePlugins({ packages, project, busy, serverDrafts, setRemoteBusy }) {
   if (!project) return <div className="pluginEmpty">请先连接服务并打开项目</div>
-  if (!packages.length) {
-    return (
-      <div className="pluginEmpty">
-        <span>暂无服务端插件</span>
-        <small>从文件安装包含服务端组件的插件包</small>
-      </div>
-    )
-  }
+  if (!packages.length) return <div className="pluginEmpty">暂无服务端插件</div>
   return (
     <>
       <div className="pluginProject" title={project.directory}>
