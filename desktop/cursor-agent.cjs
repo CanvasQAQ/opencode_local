@@ -5,12 +5,13 @@ const validID = (id) => typeof id === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,1
 // One process per prompt. Only accept IDs reported by this project's CLI,
 // never the most recent chat in a directory shared by several conversations.
 function cursorTurn({ text, resume, bind, emit }) {
-  const argv = ['cursor-agent', '-p', '--output-format', 'stream-json']
+  // --force includes workspace trust and auto-approves tools in print mode.
+  const argv = ['cursor-agent', '-p', '--force', '--output-format', 'stream-json']
   if (resume !== undefined) {
     if (!validID(resume)) throw Error('无法确认原会话 ID，请新建会话')
     argv.push('--resume=' + resume)
   }
-  // A prompt beginning with a flag must not enable --force, --trust, etc.
+  // Keep flag-like prompts from changing the selected session or other options.
   if (text.startsWith('-')) argv.push('--')
   argv.push(text)
   let nativeID, result, failure
@@ -81,7 +82,7 @@ function cursorTurn({ text, resume, bind, emit }) {
   function finish(code) {
     if (failure) throw Error(failure)
     if (code !== 0)
-      throw Error('远端 Cursor 未正常退出，请在终端检查 cursor-agent 版本、登录和工作区信任')
+      throw Error('远端 Cursor 未正常退出，请在终端检查 cursor-agent 版本、登录和项目权限')
     if (!nativeID || !result)
       throw Error('未收到完整的 Cursor 会话结果，请检查 CLI 的 stream-json 支持并核对执行状态')
     const answer = typeof result.result === 'string' && result.result.trim() ? result.result : body

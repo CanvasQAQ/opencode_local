@@ -8,6 +8,7 @@ const { randomUUID } = require('node:crypto')
 const { createStore } = require('../desktop/store.cjs')
 const { cliEngine } = require('../desktop/engines.cjs')
 const { createAgentRuns } = require('../desktop/agent-runs.cjs')
+const { command } = require('../desktop/agent-process.cjs')
 const { cursorTurn } = require('../desktop/cursor-agent.cjs')
 
 const session = () => 'cli_cursor_' + randomUUID()
@@ -82,20 +83,25 @@ test('engine IDs are unambiguous and OpenCode IDs keep their original meaning', 
     assert.equal(cliEngine(key), undefined)
 })
 
+test('the SSH supervisor is a single line for csh and tcsh', () => {
+  assert.doesNotMatch(command, /[\r\n]/)
+})
+
 test('Cursor accepts only known events, preserves the final answer once and omits diagnostics and tool content', () => {
   const events = []
   const turn = cursorTurn({
-    text: '--force',
+    text: '--continue',
     bind: (id) => events.push(id),
     emit: (event) => events.push(event),
   })
   assert.deepEqual(turn.argv, [
     'cursor-agent',
     '-p',
+    '--force',
     '--output-format',
     'stream-json',
     '--',
-    '--force',
+    '--continue',
   ])
   turn.line('private login banner')
   const frames = [
@@ -164,6 +170,7 @@ test('only the main process maps a selected project session to its verified nati
   assert.deepEqual(a.pending[0].argv, [
     'cursor-agent',
     '-p',
+    '--force',
     '--output-format',
     'stream-json',
     first.text,
@@ -179,7 +186,11 @@ test('only the main process maps a selected project session to its verified nati
   assert.doesNotMatch(fs.readFileSync(path.join(folder, 'profiles.json'), 'utf8'), /private/)
   await assert.rejects(run(first), /原会话/)
   const next = run({ ...first, runID: randomUUID(), fresh: false, nativeID: 'untrusted' })
-  assert.ok(a.pending[1].argv.includes('--resume=' + nativeID))
+  assert.deepEqual(a.pending[1].argv, [
+    ...a.pending[0].argv.slice(0, -1),
+    '--resume=' + nativeID,
+    first.text,
+  ])
   a.pending[1].line(init('incorrect'))
   await assert.rejects(next, /不匹配/)
   assert.equal(store.agentLink(first).nativeID, nativeID)

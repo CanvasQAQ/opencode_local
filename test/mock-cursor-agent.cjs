@@ -23,7 +23,9 @@ async function main() {
     !/^[a-f0-9-]{36}$/.test(id) ||
     !args.includes('-p') ||
     args[args.indexOf('--output-format') + 1] !== 'stream-json' ||
-    args.some((x) => ['--trust', '--force', '-f', '--continue'].includes(x))
+    args.filter((x) => x === '--force').length !== 1 ||
+    (text.startsWith('-') && args.at(-1) !== '--') ||
+    args.some((x) => ['--trust', '--yolo', '-f', '--continue'].includes(x))
   )
     process.exit(2)
   if (text === '模拟未登录') {

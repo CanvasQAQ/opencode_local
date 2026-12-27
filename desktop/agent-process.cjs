@@ -59,7 +59,10 @@ finally:
         except ProcessLookupError:
             pass
 `
-const command = "exec python3 -I -c '" + program + "'"
+// csh/tcsh reject literal newlines in quoted commands. Encode only the fixed
+// supervisor so stdin remains available for the JSON request and EOF on stop.
+const encoded = Buffer.from(program).toString('base64')
+const command = `exec python3 -I -c 'import base64;exec(base64.b64decode("${encoded}"))'`
 
 async function runAgentProcess(start, request, onLine, signal) {
   signal.throwIfAborted()

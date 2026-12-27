@@ -51,6 +51,7 @@ async function test() {
   const allowedPorts = new Set([remote])
   const autoPort = path.join(dir, 'auto.port')
   let syntheticLinux = false
+  let agentShell = '/bin/sh'
   const connections = new Set()
   const shells = new Set()
   const servicePids = new Set()
@@ -102,15 +103,18 @@ async function test() {
         const agent = info.command === agentCommand
         if (!agent && !plugin && info.command !== 'sh -s') return rejectExec()
         const stream = acceptExec()
+        const shell = agent ? agentShell : '/bin/sh'
+        // Skip csh/tcsh startup files so the fixture never loads user aliases.
+        const shellArgs = shell === '/bin/sh' ? ['-c'] : ['-f', '-c']
         const child = spawn(
-          plugin ? 'python3' : '/bin/sh',
-          plugin ? ['-I', '-'] : agent ? ['-c', agentCommand] : ['-s'],
+          plugin ? 'python3' : shell,
+          plugin ? ['-I', '-'] : agent ? [...shellArgs, info.command] : ['-s'],
           {
             cwd: dir,
             env: {
               ...process.env,
               ...(agent && { PATH: dir + ':' + process.env.PATH, MOCK_CURSOR_DIR: dir }),
-              SHELL: syntheticLinux ? path.join(dir, 'login-shell') : '/bin/sh',
+              SHELL: syntheticLinux ? path.join(dir, 'login-shell') : shell,
             },
             stdio: ['pipe', 'pipe', 'pipe'],
           },
@@ -228,18 +232,28 @@ async function test() {
         ' "$@"\n',
       { mode: 0o700 },
     )
-    assert.equal(await cli(prompt), '第1轮 · ' + prompt)
-    assert.ok(fs.existsSync(marker))
-    fs.chmodSync(customAgent, 0o600)
-    assert.equal(await cli('第一条是什么'), '第2轮 · ' + prompt)
-    const stop = new AbortController()
-    const pidFile = path.join(dir, native + '.pid')
-    await assert.rejects(
-      cli('模拟等待', stop, () => stop.abort()),
-      { name: 'AbortError' },
-    )
-    const agentPid = Number(fs.readFileSync(pidFile))
-    await until(() => !alive(agentPid), 'CLI process remained after stop')
+    for (const shell of ['/bin/sh', '/bin/csh', '/bin/tcsh']) {
+      if (shell !== '/bin/sh' && !fs.existsSync(shell)) continue
+      agentShell = shell
+      native = undefined
+      fs.writeFileSync(marker, '')
+      fs.chmodSync(customAgent, 0o700)
+      assert.equal(await cli(prompt), '第1轮 · ' + prompt)
+      assert.equal(fs.readFileSync(marker, 'utf8'), 'selected\n')
+      fs.chmodSync(customAgent, 0o600)
+      assert.equal(await cli('第一条是什么'), '第2轮 · ' + prompt)
+      const stop = new AbortController()
+      await assert.rejects(
+        cli('模拟等待', stop, () => stop.abort()),
+        { name: 'AbortError' },
+      )
+      const agentPid = Number(fs.readFileSync(path.join(dir, native + '.pid')))
+      await until(() => !alive(agentPid), 'CLI process remained after stop')
+      console.log(
+        '✓ Cursor over SSH via %s: --force, multiline input, PATH fallback, resume and cancellation',
+        shell,
+      )
+    }
     const alias = path.join(project, 'agent-link')
     fs.symlinkSync(cwd, alias)
     const signal = new AbortController().signal
@@ -252,9 +266,6 @@ async function test() {
       /远端未找到/,
     )
     assert.equal((await fetch(origin + '/global/health')).status, 200)
-    console.log(
-      '✓ Cursor CLI over SSH: multiline data, long JSON, native resume, isolated cancellation',
-    )
     const request = { directory: project, id: 'images' }
     const header = '// ' + '测试'.repeat(5000)
     const source = header + '\n' + 'x'.repeat(256 * 1024)
@@ -285,7 +296,7 @@ async function test() {
       /取消|中断/,
     )
     await until(() => started, 'CLI did not start before disconnect')
-    const activePid = Number(fs.readFileSync(pidFile))
+    const activePid = Number(fs.readFileSync(path.join(dir, native + '.pid')))
     assert.ok(alive(activePid))
     await ssh.disconnect()
     await interrupted
