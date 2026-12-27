@@ -4,6 +4,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const os = require('node:os')
 const test = require('node:test')
+const { randomUUID } = require('node:crypto')
 const { DatabaseSync } = require('node:sqlite')
 const { createStore } = require('../desktop/store.cjs')
 const { createLocalCache } = require('../desktop/local-cache.cjs')
@@ -81,6 +82,24 @@ test('scoped by host, project, session, and valid connection on write', async (t
   assert.equal((await run('search', { term: 'renamed' })).length, 1)
   await run('retain', { ...a, sessions: [] })
   assert.equal((await run('stats')).count, 0)
+})
+
+test('OpenCode catalog retention cannot prune or rename CLI transcripts, but local clear and forget can', async (t) => {
+  const { run, save, a } = fixture(t)
+  const cursor = { ...a, sessionID: 'cli_cursor_' + randomUUID() }
+  await save(a, [row(1)])
+  await save(cursor, [row(2)], 'CLI')
+  await run('retain', { ...a, sessions: [{ id: cursor.sessionID, title: 'wrong' }] })
+  const catalog = await run('list', a)
+  assert.equal(catalog.length, 1)
+  assert.equal(catalog[0].title, 'CLI')
+  await run('retain', { ...a, sessions: [] })
+  assert.equal((await run('read', cursor)).rows[0].text, '消息 2')
+  await run('forget', cursor)
+  assert.deepEqual(await run('list', a), [])
+  await save(cursor, [row(3)])
+  await run('clear')
+  assert.equal((await run('read', cursor)).rows.length, 0)
 })
 
 test('batch writes cap history, preserve page order and clear queued records', async (t) => {

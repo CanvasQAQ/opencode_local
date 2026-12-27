@@ -42,8 +42,9 @@ export function Icon({ icon: Glyph, title, active, ...rest }) {
     </Button>
   )
 }
-function DeferredDetails({ className, summary, children }) {
+function DeferredDetails({ className, summary, children, summaryOnly }) {
   const [opened, setOpened] = useState(false)
+  if (summaryOnly) return <div className={className + ' summaryOnly'}>{summary}</div>
   return (
     <details className={className}>
       <summary onClick={() => setOpened(true)}>
@@ -64,7 +65,13 @@ const ToolBlock = memo(function ToolBlock({ label, value, json }) {
     </div>
   )
 })
-const toolStatus = { completed: '已完成', running: '运行中', error: '失败', pending: '等待中' }
+const toolStatus = {
+  completed: '已完成',
+  running: '运行中',
+  error: '失败',
+  pending: '等待中',
+  ended: '已结束',
+}
 function Part({ part, user, navigate, turn, complete, last }) {
   if (part.type === 'text' && part.text)
     return <ChatText text={part.text} user={user} turn={turn} preview={!user && complete} />
@@ -107,6 +114,7 @@ function Part({ part, user, navigate, turn, complete, last }) {
       <>
         <DeferredDetails
           className="tool"
+          summaryOnly={part.summaryOnly}
           summary={
             <>
               {s.status === 'running' ? (
@@ -205,20 +213,24 @@ function Message({
       )}
       <footer className="row messageActions">
         {!user && copy}
-        {user && !record && (
+        {user && !record && edit && (
           <>
             <Icon title="编辑并重新发送" icon={Pencil} onClick={() => edit(text, parts)} />
             <Icon title="重试此消息" icon={RotateCcw} onClick={() => edit(text, parts, true)} />
           </>
         )}
-        <Icon title="从此处分叉" icon={GitFork} onClick={() => action('fork', m.id)} />
-        {user && <Icon title="撤销至此消息" icon={Undo2} onClick={() => action('revert', m.id)} />}
+        {action && <Icon title="从此处分叉" icon={GitFork} onClick={() => action('fork', m.id)} />}
+        {user && action && (
+          <Icon title="撤销至此消息" icon={Undo2} onClick={() => action('revert', m.id)} />
+        )}
         {messageButton?.(m)}
-        <Icon
-          title="管理消息"
-          icon={Ellipsis}
-          onClick={() => manage({ action: '修改消息片段', messageID: m.id, parts })}
-        />
+        {manage && (
+          <Icon
+            title="管理消息"
+            icon={Ellipsis}
+            onClick={() => manage({ action: '修改消息片段', messageID: m.id, parts })}
+          />
+        )}
         {user && copy}
         <span>
           {!user && author}
@@ -274,6 +286,8 @@ export function Transcript({
   openFile,
   directory,
   online,
+  emptyLabel,
+  localHistory,
   onMention,
   history,
   disk,
@@ -293,7 +307,8 @@ export function Transcript({
     sticky = useRef(saved?.sticky ?? true),
     anchor = useRef()
   const [limit, setLimit] = useState(saved?.limit || initialHistorySize)
-  const expandable = rows.length > limit || (online && page && !page.complete) || preview?.more
+  const canPage = online || localHistory
+  const expandable = rows.length > limit || (canPage && page && !page.complete) || preview?.more
   const lastTop = useRef(0)
   const max = useRef(limit)
   max.current = limit
@@ -337,7 +352,7 @@ export function Transcript({
     }
     if (preview?.more) await disk.read(id, true)
     else if (rows.length > limit) setLimit((n) => n + 100)
-    else if (online) {
+    else if (canPage) {
       setLimit((n) => n + 100)
       await history.older(id)
     }
@@ -388,7 +403,11 @@ export function Transcript({
           ) : (
             !rows.length && (
               <div className="empty">
-                {id && !page ? (online ? '正在读取会话…' : '尚无本地记录') : '新会话'}
+                {id && !page
+                  ? canPage
+                    ? '正在读取会话…'
+                    : '尚无本地记录'
+                  : emptyLabel || '新会话'}
               </div>
             )
           )}

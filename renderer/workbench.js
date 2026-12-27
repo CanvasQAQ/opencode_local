@@ -3,6 +3,7 @@ import { createProject } from './project'
 import { hostEvents } from './host-events.mjs'
 import { signal } from './signal.mjs'
 import { hasUnsentWork } from './outbox.mjs'
+import { cliEngine } from '../desktop/engines.cjs'
 
 export function canonicalPath(info) {
   const value = info?.directory
@@ -85,12 +86,12 @@ function createHost(desk, profile) {
     selections.set(directory, id)
     patch(host.ctx.directory === directory ? { sessionID: id } : {})
   }
-  function add(path) {
+  function add(path, sessionID = host.selected(path)) {
     const project = ensure(path)
     const paths = [...new Set([...host.ctx.projects, path])]
-    patch({ projects: paths, directory: path, sessionID: host.selected(path) }, true)
+    patch({ projects: paths, directory: path, sessionID }, true)
     project.connect(host.status.route)
-    desk.select(host, path)
+    desk.select(host, path, sessionID)
   }
   function pending(path, exiting = false) {
     for (const [key, draft] of Object.entries(host.drafts)) {
@@ -113,7 +114,9 @@ function createHost(desk, profile) {
     return false
   }
   function remove(path) {
-    const extra = pending(path) ? '此项目的未发送内容将被丢弃。' : ''
+    const extra =
+      (projects.get(path)?.cli.runs.size ? '正在运行的命令行会话将中断。' : '') +
+      (pending(path) ? '此项目的未发送内容将被丢弃。' : '')
     if (!confirm(extra + '从列表移除 ' + path + '？将清除本地记录和草稿，远程文件和会话将保留。'))
       return
     const remaining = host.ctx.projects.filter((x) => x !== path)
@@ -241,6 +244,11 @@ function createHost(desk, profile) {
   async function disconnect() {
     const items = Object.values(host.drafts)
     if (
+      [...projects.values()].some((p) => p.cli.runs.size) &&
+      !confirm('断开连接会中断正在运行的命令行会话，仍要断开？')
+    )
+      return
+    if (
       items.some((item) => item.sending || item.consultation?.controller) &&
       !confirm('正在发送或协作中，仍要断开连接？草稿将保留，队列将暂停。')
     )
@@ -304,14 +312,20 @@ export function createWorkbench(desktop) {
       desk.error = ''
       desk.changed()
     },
-    pick(host) {
-      if (!desk.picker || !host) desk.pickerPaths = new Map()
+    pick(host, draft) {
+      // Keep the selected engine through directory browsing and SSH setup.
+      // undefined reopens the last session, '' starts a new OpenCode chat.
+      if (!desk.picker || !host) {
+        desk.pickerPaths = new Map()
+        desk.pickerDraft = draft
+      }
       desk.picker = host?.id
       desk.changed()
       if (host) void ensure(host)
     },
-    openForm(value) {
+    openForm(value, draft) {
       desk.adding = value
+      if (!desk.picker) desk.pickerDraft = draft
       desk.error = ''
       desk.changed()
     },
@@ -353,6 +367,8 @@ export function createWorkbench(desktop) {
       const { d } = p
       if (
         p.current() === sid ||
+        p.cli.runs.has(sid) ||
+        (cliEngine(sid) && (!desk.cacheLimit || desk.cacheError)) ||
         d.awaitingStatus.has(sid) ||
         d.permission[sid]?.length ||
         d.question[sid]?.length ||
@@ -361,7 +377,8 @@ export function createWorkbench(desktop) {
       )
         continue
       p.disk.flush()
-      p.evict(sid)
+      if (cliEngine(sid)) p.cli.evict(sid)
+      else p.evict(sid)
       recent.delete(entry)
       if (recent.size <= 20) break
     }
@@ -412,7 +429,8 @@ export function createWorkbench(desktop) {
       p.d.failed.delete(id)
       if (id) {
         touch(p, id)
-        void p.disk.read(id)
+        if (cliEngine(id)) p.cli.select(id)
+        else void p.disk.read(id)
       }
       if (!p.online) void host.verify(directory)
       p.ensureConfig()
@@ -476,7 +494,7 @@ export function createWorkbench(desktop) {
     if (!desk.active) desk.active = host
     desk.adding = false
     if (desk.settings) desk.settings = { key: 'hosts', hostID: id }
-    else desk.pick(host)
+    else desk.pick(host, desk.pickerDraft)
     desk.changed()
   }
   function status(state) {
@@ -605,6 +623,8 @@ export function createWorkbench(desktop) {
           Number(b.id === (data.lastHost || ids[0])) - Number(a.id === (data.lastHost || ids[0])),
       )
       for (const p of profiles) if (!hosts.has(p.id)) attach(p)
+      for (const link of data.agentSessions || [])
+        hosts.get(link.id)?.projects.get(link.directory)?.cli.restore(link)
       layout()
       desk.active =
         [...hosts.values()].find((h) => h.ctx.directory) || hosts.values().next().value || null
@@ -614,7 +634,8 @@ export function createWorkbench(desktop) {
       const first = active?.projects.get(active.ctx.directory)
       if (first) {
         first.restoring = first.disk.list()
-        void first.disk.read(active.ctx.sessionID)
+        if (cliEngine(active.ctx.sessionID)) first.cli.select(active.ctx.sessionID)
+        else void first.disk.read(active.ctx.sessionID)
       }
       for (const host of hosts.values())
         for (const project of host.projects.values())
@@ -636,7 +657,10 @@ export function createWorkbench(desktop) {
     })
     function beforeClose(event) {
       for (const host of hosts.values()) {
-        for (const p of host.projects.values()) p.disk.flush()
+        for (const p of host.projects.values()) {
+          p.disk.flush()
+          if (p.cli.runs.size) event.preventDefault()
+        }
         if (host.pending(null, true)) event.preventDefault()
       }
     }

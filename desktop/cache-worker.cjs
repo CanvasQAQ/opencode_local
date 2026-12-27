@@ -4,6 +4,7 @@
 // text lives here. The cache is never consulted for prompts or permission state.
 const { parentPort, workerData } = require('node:worker_threads')
 const { DatabaseSync } = require('node:sqlite')
+const { cliEngine } = require('./engines.cjs')
 let db
 let limit
 const id = (value) => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,200}$/.test(value)
@@ -129,7 +130,10 @@ function execute(data) {
     return { saved: true }
   }
   if (action === 'retain') {
-    const keep = new Map(data.sessions.filter((s) => id(s.id)).map((s) => [s.id, s]))
+    // OpenCode's /session snapshot has no authority over CLI conversations.
+    const keep = new Map(
+      data.sessions.filter((s) => id(s.id) && !cliEngine(s.id)).map((s) => [s.id, s]),
+    )
     const remove = db.prepare('DELETE FROM sessions WHERE host=? AND dir=? AND sid=?')
     const rename = db.prepare(
       'UPDATE sessions SET title=?, updated=? WHERE host=? AND dir=? AND sid=?',
@@ -162,6 +166,7 @@ function execute(data) {
       for (const row of db
         .prepare('SELECT sid,title,updated FROM sessions WHERE host=? AND dir=?')
         .all(host, dir)) {
+        if (cliEngine(row.sid)) continue
         const s = keep.get(row.sid)
         if (!s || s.reverted) remove.run(host, dir, row.sid)
         else if (s.title !== row.title || s.updated !== row.updated)

@@ -56,6 +56,7 @@ export default function Composer({
   compact,
   permissionControl,
   consultation,
+  engine,
 }) {
   const input = useRef(),
     picker = useRef(),
@@ -68,12 +69,12 @@ export default function Composer({
 
   const { text, files, model, variant, agent, queue } = draft
   const hasContent = !!text.trim() || files.length > 0
-  const locked = !online || sending || stopping
+  const locked = !online || sending || stopping || (engine && busy)
   const starting =
     sending &&
-    d.awaitingStatus.has(sessionID) &&
+    d.awaitingStatus?.has(sessionID) &&
     !['busy', 'retry'].includes(d.session_status[sessionID]?.type)
-  const sendLabel = busy ? '追加指示' : '发送'
+  const sendLabel = busy && !engine ? '追加指示' : '发送'
   const hasDefaults =
     !sessionID || d.coverage.has(sessionID) || d.message[sessionID]?.some((m) => m.role === 'user')
   useEffect(() => {
@@ -88,7 +89,7 @@ export default function Composer({
     }
     if (changed) update()
   }, [d.configReady, hasDefaults, d.agent, d.models, d.defaults, sessionID, draft])
-  const selected = d.models.find((m) => m.key === model)
+  const selected = d.models?.find((m) => m.key === model)
   const set = (delta) => {
     Object.assign(draft, delta)
     if ('text' in delta) saveDraft(sessionID, draft.text)
@@ -96,15 +97,17 @@ export default function Composer({
   }
   const at = !dismissed && mentionAt(text, caret)
   const term = at ? at.query : null
-  const slash = !dismissed && text.match(/^\/([^\s]*)$/)
-  const sessions = at
-    ? d.session
-        .filter((s) => s.id !== sessionID && !s.time?.archived && matchesSession(s, term))
-        .sort(
-          (a, b) => Number(!!a.parentID) - Number(!!b.parentID) || b.time.updated - a.time.updated,
-        )
-        .slice(0, 8)
-    : []
+  const slash = !engine && !dismissed && text.match(/^\/([^\s]*)$/)
+  const sessions =
+    at && !engine
+      ? d.session
+          .filter((s) => s.id !== sessionID && !s.time?.archived && matchesSession(s, term))
+          .sort(
+            (a, b) =>
+              Number(!!a.parentID) - Number(!!b.parentID) || b.time.updated - a.time.updated,
+          )
+          .slice(0, 8)
+      : []
   const result = lookup?.term === term && lookup?.limit === fileLimit ? lookup : null
   const menu = at
     ? [...sessions, ...(result?.rows || [])]
@@ -143,6 +146,8 @@ export default function Composer({
       set({
         text: cleanText + '\n' + path + '\n```\n' + selection + '\n```\n',
       })
+    } else if (engine) {
+      replace(path + ' ', at || undefined)
     } else {
       const url = toServerFileUrl(
         path.startsWith('/') ? path : (directory === '/' ? '' : directory) + '/' + path,
@@ -247,6 +252,7 @@ export default function Composer({
       else setCursor((active + (e.key === 'ArrowDown' ? 1 : -1) + menu.length) % menu.length)
     } else if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault()
+      if (engine && enqueue) return report(engine.label + ' 暂不支持队列，可按 Enter 发送')
       if (at && !result && online) return
       if (!locked && !e.repeat) submit({ enqueue })
     } else if (e.key === 'ArrowUp' && !text && sessionID) {
@@ -310,7 +316,7 @@ export default function Composer({
           ref={suggestions}
           id="composer-suggestions"
           role="group"
-          aria-label={at ? '引用会话或文件' : '命令'}
+          aria-label={at ? (engine ? '引用文件' : '引用会话或文件') : '命令'}
         >
           {menu.map((row, i) => {
             const Glyph = !at ? null : row.id ? (row.parentID ? Bot : MessageSquare) : File
@@ -346,7 +352,7 @@ export default function Composer({
                 ? '连接后可查找文件'
                 : !result
                   ? '正在查找…'
-                  : result.error || '无匹配会话或文件'}
+                  : result.error || (engine ? '无匹配文件' : '无匹配会话或文件')}
             </small>
           )}
         </div>
@@ -387,29 +393,38 @@ export default function Composer({
         }}
         onKeyDown={key}
         placeholder={
-          api.route ? '输入消息，@ 引用会话或文件，/ 查看命令' : '可以先写草稿，连接后再发送'
+          !api.route
+            ? '可以先写草稿，连接后再发送'
+            : engine
+              ? '输入消息，@ 引用文件路径'
+              : '输入消息，@ 引用会话或文件，/ 查看命令'
         }
         onPaste={(e) => {
           const items = [...e.clipboardData.files]
           if (items.length) {
             e.preventDefault()
+            if (engine) return report(engine.label + ' 暂不支持附件')
             attach(items)
           }
         }}
       />
       <div className="row toolbar">
-        <input
-          type="file"
-          multiple
-          hidden
-          ref={picker}
-          onChange={(e) => {
-            attach([...e.target.files])
-            e.target.value = ''
-          }}
-        />
+        {!engine && (
+          <input
+            type="file"
+            multiple
+            hidden
+            ref={picker}
+            onChange={(e) => {
+              attach([...e.target.files])
+              e.target.value = ''
+            }}
+          />
+        )}
         <div className="row toolbarChoices">
-          <Icon title="添加附件" icon={Paperclip} onClick={() => picker.current.click()} />
+          {!engine && (
+            <Icon title="添加附件" icon={Paperclip} onClick={() => picker.current.click()} />
+          )}
           {consultation && (
             <ConsultationPicker
               key={sessionID + ':' + consultation.enabled}
@@ -417,7 +432,7 @@ export default function Composer({
               focus={() => input.current?.focus()}
             />
           )}
-          {(d.configReady || api.route) && (
+          {!engine && (d.configReady || api.route) && (
             <>
               <Select
                 label="Agent"
@@ -442,12 +457,14 @@ export default function Composer({
         </div>
         <div className="row toolbarActions">
           {permissionControl}
-          <Usage
-            key={sessionID}
-            {...{ d, sessionID, selected, compact }}
-            disabled={!online || busy || sending || !sessionID}
-          />
-          {(busy || queue.length > 0) && hasContent && !stopping && (
+          {!engine && (
+            <Usage
+              key={sessionID}
+              {...{ d, sessionID, selected, compact }}
+              disabled={!online || busy || sending || !sessionID}
+            />
+          )}
+          {!engine && (busy || queue.length > 0) && hasContent && !stopping && (
             <Icon
               icon={Clock3}
               title="加入队列 · Alt+Enter"
@@ -460,7 +477,7 @@ export default function Composer({
               }}
             />
           )}
-          {(!busy || (hasContent && !stopping)) && (
+          {(!busy || (!engine && hasContent && !stopping)) && (
             <Button
               size="icon"
               className="send"

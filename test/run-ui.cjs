@@ -23,7 +23,7 @@ async function main() {
   if (names.length) return run(names[0])
   const start = performance.now()
   // Each process owns its temporary profile. Limit concurrent launches to two.
-  const workspace = ['workbench', 'navigation', 'restore']
+  const workspace = ['workbench', 'navigation', 'restore', 'agents']
   async function sequence(names) {
     for (const name of names) await run(name)
   }

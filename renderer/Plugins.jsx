@@ -7,6 +7,7 @@ import React, {
   useSyncExternalStore,
 } from 'react'
 import { createPortal } from 'react-dom'
+import { cliEngine } from '../desktop/engines.cjs'
 import { Button } from '@/components/ui/button'
 import Select from './Select'
 import { X, ChevronRight, Plus, ShieldCheck, Shield, ChevronDown } from 'lucide-react'
@@ -106,7 +107,9 @@ export function ProjectApprovals({ desk }) {
   const items = []
   for (const host of desk.hosts.values()) {
     for (const project of host.projects.values()) {
-      const id = project.current()
+      const current = project.current()
+      const id = cliEngine(current) ? null : current
+      const selected = host.selected(project.directory)
       // Each verified project connection gets a fresh API object. Never reuse
       // an authorization across reconnects, removals or different SSH hosts.
       const slot = extension.slot(project.api, id !== null)
@@ -115,7 +118,7 @@ export function ProjectApprovals({ desk }) {
         <ProjectApproval
           key={slot.key}
           {...{ project, slot, extension, pinned, id }}
-          selectedID={host.selected(project.directory)}
+          selectedID={cliEngine(selected) ? '' : selected}
         />,
       )
     }

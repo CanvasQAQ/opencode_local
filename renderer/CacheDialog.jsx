@@ -5,6 +5,8 @@ import { Input } from '@/components/ui/input'
 import { Icon } from './Messages'
 import { LocalRows } from './LocalRows'
 import { address } from './projects.mjs'
+import { cliEngine } from '../desktop/engines.cjs'
+import { EngineMark } from './EngineIcon'
 
 function cacheSize(bytes) {
   if (bytes < 1024) return bytes + ' B'
@@ -87,7 +89,9 @@ export default function CacheDialog({ desk, close }) {
   async function change(action, limit) {
     if (
       ((!limit && cacheLimit) || action === 'clear') &&
-      !confirm('清空这台电脑上的会话目录、聊天记录和已保存的草稿？远端会话不会受影响。')
+      !confirm(
+        '清空本机缓存的会话标题、聊天记录和已保存的草稿？远端会话和用于续聊的会话 ID 会保留。',
+      )
     )
       return
     setBusy(true)
@@ -101,11 +105,14 @@ export default function CacheDialog({ desk, close }) {
   const host = desk.hosts.get(detail?.id)
   const target = host?.projects.get(detail.directory)
   const available =
-    target && (!target.d.ready || target.d.session.some((s) => s.id === detail.sessionID))
+    target &&
+    (!target.d.ready ||
+      target.cli.sessions.has(detail.sessionID) ||
+      target.d.session.some((s) => s.id === detail.sessionID))
   const locationOf = (row) => {
     const profile = desk.profiles.find((p) => p.id === row.id)
     const name = profile ? address(profile) : ''
-    return name + ' · ' + row.directory
+    return [name, row.directory].filter(Boolean).join(' · ')
   }
   return (
     <div
@@ -121,7 +128,10 @@ export default function CacheDialog({ desk, close }) {
         <header className="row recordHeader">
           <Icon autoFocus icon={ArrowLeft} title="返回记录列表" onClick={back} />
           <div>
-            <b title={detail.title}>{detail.title || '本地记录'}</b>
+            <b title={detail.title}>
+              <EngineMark engine={cliEngine(detail.sessionID)} />
+              {detail.title || '本地记录'}
+            </b>
             <small title={locationOf(detail)}>{locationOf(detail)}</small>
           </div>
           {available && (
@@ -218,7 +228,10 @@ export default function CacheDialog({ desk, close }) {
                       open(row)
                     }}
                   >
-                    <span title={row.title || row.sessionID}>{row.title || row.sessionID}</span>
+                    <span title={row.title || row.sessionID}>
+                      <EngineMark engine={cliEngine(row.sessionID)} />
+                      {row.title || row.sessionID}
+                    </span>
                     <small title={locationOf(row)}>{locationOf(row)}</small>
                   </button>
                 ))}

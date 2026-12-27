@@ -64,6 +64,19 @@
 .ui-select-list [aria-selected='true'] {
   font-weight: 600;
 }
+.ui-select-list [role='option'] > span {
+  flex: 1;
+}
+.ui-select-list [role='option'] > svg {
+  flex: none;
+}
+.ui-select-list [role='option'] small {
+  display: block;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+  margin-top: 2px;
+}
 .ui-select-list [aria-disabled='true'] {
   cursor: default;
   color: var(--muted);

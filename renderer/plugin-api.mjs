@@ -166,10 +166,12 @@ export function request(plugin, host, method, args, consume) {
     }
     case 'composer.get':
       requirePermission('composer.read')
+      if (!draft) throw Error('当前没有可用的 OpenCode 草稿')
       return draft.text
     case 'composer.insert':
       requirePermission('composer.write')
       consume()
+      if (!draft || !composer) throw Error('当前没有可用的 OpenCode 草稿')
       if (draft.sending || draft.stopping || !composer.current.insertText)
         throw Error('当前无法插入草稿')
       return composer.current.insertText(text(args[0], 64000))

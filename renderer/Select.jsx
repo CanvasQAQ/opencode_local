@@ -8,7 +8,10 @@ function Choices({ id, label, value, options, searchable, done }) {
   const [cursor, highlight] = useState(value)
   const terms = query.trim().toLowerCase().split(/\s+/)
   const rows = query
-    ? options.filter((item) => terms.every((term) => item.label.toLowerCase().includes(term)))
+    ? options.filter((item) => {
+        const text = (item.label + ' ' + (item.detail || '')).toLowerCase()
+        return terms.every((term) => text.includes(term))
+      })
     : options
   const enabled = rows.filter((item) => !item.disabled)
   const active = enabled.find((item) => item.value === cursor) || enabled[0]
@@ -87,6 +90,8 @@ function Choices({ id, label, value, options, searchable, done }) {
             key={item.value}
             id={id + '-' + index}
             role="option"
+            aria-label={item.detail ? item.label : undefined}
+            aria-description={item.detail}
             aria-selected={item.value === value}
             aria-disabled={item.disabled || undefined}
             data-active={active === item || undefined}
@@ -94,7 +99,11 @@ function Choices({ id, label, value, options, searchable, done }) {
             onPointerMove={() => !item.disabled && highlight(item.value)}
             onClick={() => !item.disabled && done(item)}
           >
-            <span>{item.label}</span>
+            {item.icon}
+            <span>
+              {item.label}
+              {item.detail && <small>{item.detail}</small>}
+            </span>
             {item.value === value && <Check size={15} aria-hidden="true" />}
           </div>
         ))}
@@ -112,6 +121,7 @@ export default function Select({
   disabled,
   placeholder,
   className = '',
+  icon,
   searchable = false,
 }) {
   const id = useId()
@@ -121,7 +131,9 @@ export default function Select({
   const items = options.map((item) =>
     typeof item === 'string' ? { value: item, label: item } : item,
   )
-  const text = items.find((item) => item.value === value)?.label ?? placeholder ?? label
+  const selected = items.find((item) => item.value === value)
+  const text = selected?.label ?? placeholder ?? label
+  const description = selected?.detail ? text + '\n' + selected.detail : text
   function done(item) {
     popup.current.hidePopover()
     trigger.current.focus({ preventScroll: true })
@@ -136,11 +148,11 @@ export default function Select({
         value={value}
         disabled={disabled || !items.some((item) => !item.disabled)}
         aria-label={label}
-        aria-description={text}
+        aria-description={description}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={open ? id + '-list' : undefined}
-        title={text}
+        title={description}
         popoverTarget={id}
         onKeyDown={(e) => {
           if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
@@ -148,6 +160,7 @@ export default function Select({
           if (!open) e.currentTarget.click()
         }}
       >
+        {selected?.icon ?? icon}
         <span>{text}</span>
         <ChevronDown size={13} aria-hidden="true" />
       </button>

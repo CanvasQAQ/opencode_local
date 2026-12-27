@@ -160,11 +160,15 @@ export function useProjectPlugins(ctx) {
   const { id, current, d, online, report, setTab, tab, collapse } = ctx
   const slot = extension?.slot(ctx.api)
   const pluginRef = slot?.pluginRef
-  const connected = online && d.ready
-  const active = useMemo(
-    () => (connected ? plugins.filter((p) => p.enabled && p.digest && !p.problem) : []),
-    [connected, plugins],
+  // A different chat engine hides OpenCode commands, but does not end the
+  // project's worker subscriptions or reset their in-memory event state.
+  const ready = online && d.ready
+  const connected = ready && !ctx.background
+  const enabled = useMemo(
+    () => (ready ? plugins.filter((p) => p.enabled && p.digest && !p.problem) : []),
+    [ready, plugins],
   )
+  const active = connected ? enabled : []
   const [palette, openPalette] = useState(false)
   const [settings, edit] = useState(null)
   const [menu, setMenu] = useState(null)
@@ -180,7 +184,7 @@ export function useProjectPlugins(ctx) {
   }
   const host = useRef(null)
   host.current = { ...ctx, preview, show, notify: (p, data) => notify({ ...data, plugin: p }) }
-  const workers = useWorkers(host, active, reloads)
+  const workers = useWorkers(host, enabled, reloads)
   useEffect(() => {
     if (!notice) return
     const timer = setTimeout(() => notify(null), 4500)

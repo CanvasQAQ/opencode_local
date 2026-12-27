@@ -175,6 +175,17 @@ module.exports = async function checkConnect({ app, page, button: find, output }
   assert.match(await page.locator('.picker option:checked').innerText(), /first\.example/)
   await page.keyboard.press('Escape')
   await page.getByText('打开远程项目').waitFor()
+  const picker = page.getByRole('dialog', { name: '添加项目' })
+  await button('新建会话').click()
+  await picker.waitFor()
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Control+n')
+  await picker.waitFor()
+  await picker.getByLabel('项目路径', { exact: true }).fill('/work/first')
+  await button('打开此目录').click()
+  await button('会话引擎').waitFor()
+  assert.equal(await button('会话主机').innerText(), 'first.example')
+  assert.equal(await button('会话项目').getAttribute('value'), '/work/first')
   console.log(
     '✓ Host-only connection, automatic port recovery, manual settings and history isolation',
   )

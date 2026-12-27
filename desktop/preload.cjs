@@ -2,6 +2,19 @@ const { contextBridge, ipcRenderer } = require('electron')
 const invoke = (action, data) => ipcRenderer.invoke('local', action, data)
 let transfer = 0
 const subscribers = new Set()
+const turns = new Map()
+ipcRenderer.on('agent-event', (_, { runID, id, route, directory, sessionID }, event) => {
+  const turn = turns.get(runID)
+  const source = turn?.data
+  if (
+    source &&
+    source.id === id &&
+    source.route === route &&
+    source.directory === directory &&
+    source.sessionID === sessionID
+  )
+    turn.receive(event)
+})
 ipcRenderer.on('reminder-click', (_, id, reply) => {
   for (const fn of subscribers) fn(id, reply)
 })
@@ -10,6 +23,16 @@ contextBridge.exposeInMainWorld('desktop', {
   connect: (data) => invoke('connect', data),
   disconnect: (id) => invoke('disconnect', id),
   cache: (data) => invoke('cache', data),
+  agent: async (data, receive) => {
+    if (!receive) return invoke('agent', data)
+    if (turns.has(data.runID)) return { error: '请勿重复发送' }
+    turns.set(data.runID, { data, receive })
+    try {
+      return await invoke('agent', data)
+    } finally {
+      turns.delete(data.runID)
+    }
+  },
   watch: (data) => invoke('watch', data),
   events: (fn) => {
     const listener = (_, packet) => fn(packet)

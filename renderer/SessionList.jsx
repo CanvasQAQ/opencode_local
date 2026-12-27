@@ -20,6 +20,8 @@ import {
 } from 'lucide-react'
 import ContextMenu from './ContextMenu'
 import { sessionTime, visibleRoots } from './sessions.mjs'
+import { cliEngine, defaultEngine } from '../desktop/engines.cjs'
+import { EngineMark } from './EngineIcon'
 
 const pageSize = 30
 
@@ -93,6 +95,7 @@ export function SessionList({
   }, [limit])
   function row(node) {
     const { session: s, children } = node
+    const engine = cliEngine(s.id) || defaultEngine
     const title = s.title || '未命名会话'
     const show = expandMatches || expanded.has(s.id)
     const waiting = node.waiting || (!show && node.childWaiting)
@@ -110,7 +113,7 @@ export function SessionList({
             ? '未读'
             : ''
     const time = sessionTime(node.updated, now)
-    const description = [s.parentID && '子会话', drafted && '有草稿', state, time]
+    const description = [engine.label, s.parentID && '子会话', drafted && '有草稿', state, time]
       .filter(Boolean)
       .join('，')
     const canManage = context && !s.local && data.ready
@@ -125,6 +128,7 @@ export function SessionList({
           <button
             className="sessionLink"
             data-session-id={s.id}
+            data-engine={engine.value}
             data-ancestor={!node.matches || undefined}
             title={title + '\n' + s.id}
             aria-label={title}
@@ -142,7 +146,11 @@ export function SessionList({
               open(s.id)
             }}
           >
-            {s.parentID && <Bot size={14} aria-label="子会话" />}
+            {s.parentID ? (
+              <Bot size={14} aria-label="子会话" />
+            ) : (
+              <EngineMark engine={engine} decorative />
+            )}
             <span>{title}</span>
             {drafted && <Pencil size={12} aria-label="有草稿" />}
             {waiting ? (
@@ -229,6 +237,7 @@ export function SessionContext({
   actions,
 }) {
   const { id, title, time } = session
+  const cli = cliEngine(id)
   const [renaming, rename] = useState(target.rename)
   const [saving, save] = useState(false)
   if (renaming)
@@ -282,13 +291,18 @@ export function SessionContext({
       )}
       {actions}
       <hr />
-      {[
-        [Pencil, '重命名', 'rename'],
-        [GitFork, '分叉会话', 'fork'],
-        [Settings2, '压缩上下文', 'summarize'],
-        time?.archived ? [ArchiveRestore, '恢复会话', 'archive'] : [Archive, '归档会话', 'archive'],
-        [Trash2, '删除会话', 'delete'],
-      ].map(([Glyph, label, name]) => (
+      {(cli
+        ? [[Trash2, '移除本地会话', 'delete']]
+        : [
+            [Pencil, '重命名', 'rename'],
+            [GitFork, '分叉会话', 'fork'],
+            [Settings2, '压缩上下文', 'summarize'],
+            time?.archived
+              ? [ArchiveRestore, '恢复会话', 'archive']
+              : [Archive, '归档会话', 'archive'],
+            [Trash2, '删除会话', 'delete'],
+          ]
+      ).map(([Glyph, label, name]) => (
         <button
           key={name}
           className={name === 'delete' ? 'error' : undefined}

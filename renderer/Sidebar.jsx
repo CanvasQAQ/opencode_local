@@ -26,6 +26,7 @@ import Settings from './Settings'
 import { Icon } from './Messages'
 import { SessionList } from './SessionList'
 import { sessionActivity, sessionQuery, sessionTree } from './sessions.mjs'
+import { cliEngine } from '../desktop/engines.cjs'
 import './sidebar.css'
 
 const filters = [
@@ -183,15 +184,26 @@ const Tree = memo(function Tree({ desk, archive, query, context, open }) {
   for (const row of projectLabels(orderedProjects(desk))) {
     const p = row.project
     if (archive && p !== activeProject) continue
-    const { d, directory: dir } = p
-    const catalog = d.ready || d.session.length ? d.session : d.cached
+    const { d, cli, directory: dir } = p
+    const openCode = d.ready || d.session.length ? d.session : d.cached
+    // A combined view only. Keep the OpenCode reducer, cache reconciliation,
+    // session references and plugin APIs scoped to their native sessions.
+    const catalog = cli.sessions.size ? [...openCode, ...cli.sessions.values()] : openCode
+    const activity = cli.sessions.size
+      ? {
+          ...d,
+          session_status: { ...d.session_status, ...cli.d.session_status },
+          unread: new Set([...d.unread, ...cli.d.unread]),
+          failed: new Set([...d.failed, ...cli.d.failed]),
+        }
+      : d
     const missing = new Set(d.drafted)
     if (missing.size) for (const s of catalog) missing.delete(s.id)
     const rows = missing.size
       ? [
           ...Array.from(missing, (id) => ({
             id,
-            title: '本地草稿 · ' + id.slice(-8),
+            title: cliEngine(id)?.draft === id ? '新会话草稿' : '本地草稿 · ' + id.slice(-8),
             local: true,
           })),
           ...catalog,
@@ -200,7 +212,7 @@ const Tree = memo(function Tree({ desk, archive, query, context, open }) {
     const items = []
     for (const s of rows) {
       if (!s.time?.archived) {
-        const state = sessionActivity(d, s.id)
+        const state = sessionActivity(activity, s.id)
         if (state) {
           counts[state]++
           items.push(state)
@@ -210,7 +222,7 @@ const Tree = memo(function Tree({ desk, archive, query, context, open }) {
     const search = sessionQuery(term, row.address, dir)
     const unfolded = filtering || !folded.has(projectKey(p))
     const sessions = unfolded
-      ? sessionTree({ ...d, session: rows }, archive, search, {
+      ? sessionTree({ ...activity, session: rows }, archive, search, {
           filter: !archive && focus,
           current: p === activeProject ? active.ctx.sessionID : undefined,
         })
@@ -337,7 +349,7 @@ const Tree = memo(function Tree({ desk, archive, query, context, open }) {
                     current={selected ? h.ctx.sessionID : null}
                     context={selected ? context : undefined}
                     prefetch={(id) => {
-                      if (p.online && p.d.ready && !p.d.coverage.has(id))
+                      if (!cliEngine(id) && p.online && p.d.ready && !p.d.coverage.has(id))
                         void p.history.load(id, { prefetch: true })
                     }}
                     open={(id) => {
@@ -389,20 +401,18 @@ export default function Sidebar({ host, onTheme, controls, add, list, search }) 
   }
   return (
     <aside className="sidebar" ref={sidebar} onKeyDown={navigate}>
-      {list && (
-        <button
-          type="button"
-          className="newChat"
-          onClick={list.create}
-          aria-label="新建会话"
-          aria-keyshortcuts="Meta+N Control+N"
-        >
-          <SquarePen size={16} />
-          新建会话
-          <div className="spacer" />
-          <kbd>{shortcut}N</kbd>
-        </button>
-      )}
+      <button
+        type="button"
+        className="newChat"
+        onClick={list?.create || (() => desk.pick(host, ''))}
+        aria-label="新建会话"
+        aria-keyshortcuts="Meta+N Control+N"
+      >
+        <SquarePen size={16} />
+        新建会话
+        <div className="spacer" />
+        <kbd>{shortcut}N</kbd>
+      </button>
       {!!desk.order.length && (
         <div className="search row">
           <Search size={16} />

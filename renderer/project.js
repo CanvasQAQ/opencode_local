@@ -10,6 +10,7 @@ import { createOutbox } from './outbox.mjs'
 import { sessionReminders } from './session-reminders.mjs'
 import { keyOf } from './permission-lock.cjs'
 import { createLocalHistory } from './local-history.mjs'
+import { createCliSessions } from './cli-sessions.mjs'
 
 const initial = () => ({
   session: [],
@@ -97,6 +98,7 @@ export function createProject(host, directory) {
     },
   }
   const disk = (project.disk = createLocalHistory(project))
+  project.cli = createCliSessions(project)
   const outbox = (project.outbox = createOutbox(project))
   const seq = (project.seq = { list: 0, config: 0, todo: 0 })
   let snapshot,
@@ -214,6 +216,7 @@ export function createProject(host, directory) {
     host.track(directory, active)
   }
   function disconnect(temporary = false) {
+    project.cli.disconnect()
     if (temporary) rememberRunning()
     else d.interrupted.clear()
     snapshot = null

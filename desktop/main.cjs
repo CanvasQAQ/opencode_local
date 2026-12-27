@@ -17,6 +17,7 @@ if (process.platform === 'win32') app.setAppUserModelId('local.chamber.desktop')
 const { existsSync } = require('node:fs')
 const path = require('node:path')
 const { createConnections } = require('./connections.cjs')
+const { createAgentRuns } = require('./agent-runs.cjs')
 const { pluginData } = require('./plugin-data.cjs')
 const { createPlugins } = require('./plugins.cjs')
 const { createLocalCache } = require('./local-cache.cjs')
@@ -74,14 +75,17 @@ async function start() {
   const plugins = createPlugins(app.getPath('userData'))
   connections = createConnections({
     store,
+    binaries: require('../build/remote-binaries.json'),
     plugins,
     status: (state) => {
+      agents.invalidate(state.id, state.route)
       if (!win?.isDestroyed()) win?.webContents.send('status', state)
     },
     confirm: (options) => dialog.showMessageBox(win, options),
     prune: () => cache?.prune(),
   })
   cache = createLocalCache({ dir: app.getPath('userData'), store, connections })
+  const agents = createAgentRuns({ store, connections, cache })
   local = await startServer(
     (route) => connections.byRoute(route)?.gateway,
     plugins.asset,
@@ -201,11 +205,17 @@ async function start() {
     note.show()
   }
   wc.setWindowOpenHandler(() => ({ action: 'deny' }))
+  // A CLI turn has one renderer subscriber. Never orphan it on a reload/crash.
+  wc.on('render-process-gone', agents.cancelAll)
+  wc.on('did-navigate', agents.cancelAll)
+  wc.on('destroyed', agents.cancelAll)
   wc.on('will-prevent-unload', (event) => {
     const choice = dialog.showMessageBoxSync(win, {
       type: 'warning',
-      message: '还有未发送的内容',
-      detail: '退出后将丢失尚未保存的草稿、附件、队列和未提交的回答。',
+      message: agents.busy ? '还有正在运行的命令行会话' : '还有未发送的内容',
+      detail:
+        (agents.busy ? '退出会中断命令行会话。' : '') +
+        '退出后将丢失尚未保存的草稿、附件、队列和未提交的回答。',
       buttons: ['继续编辑', '放弃并退出'],
       cancelId: 0,
       defaultId: 0,
@@ -259,7 +269,19 @@ async function start() {
       switch (action) {
         case 'read': {
           const states = connections.states()
-          return { ...store.read(), states, state: states[0] || { phase: 'idle' } }
+          return {
+            ...store.read(),
+            agentSessions: store.agentSessions(),
+            states,
+            state: states[0] || { phase: 'idle' },
+          }
+        }
+        case 'agent': {
+          const { runID, id, route, directory, sessionID } = data
+          return await agents.handle(data, (event) => {
+            if (!wc.isDestroyed())
+              wc.send('agent-event', { runID, id, route, directory, sessionID }, event)
+          })
         }
         case 'cache':
           return await cache.run(data)
@@ -299,7 +321,10 @@ async function start() {
           )
             throw Error('请先连接该主机')
           store.workspace(data.id, data)
-          if (previous.some((p) => !data.projects.includes(p))) await cache.prune()
+          if (previous.some((p) => !data.projects.includes(p))) {
+            agents.invalidate(data.id, connections.get(data.id)?.state.route, data.projects)
+            await cache.prune()
+          }
           return
         }
         case 'remind':
@@ -385,6 +410,7 @@ async function start() {
     } catch (error) {
       if (!error.code && /^[\u4e00-\u9fff]/.test(error.message)) return { error: error.message }
       if (action === 'cache') return { error: '本地缓存暂不可用，请检查磁盘空间或清理缓存' }
+      if (action === 'agent') return { error: '会话执行失败，请检查连接和远端程序' }
       if (action === 'service')
         return {
           error: /^SSH [\u4e00-\u9fff]/.test(error.message)

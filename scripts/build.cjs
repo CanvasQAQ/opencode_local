@@ -3,6 +3,7 @@ const path = require('node:path')
 const esbuild = require('esbuild')
 const { hashes } = require('../vendor/manifest.json')
 const { styles, themes } = require('./openchamber.cjs')
+const { remoteBinaries } = require('./remote-binaries.cjs')
 const ui = path.resolve('vendor/openchamber/packages/ui/src')
 const offline = path.resolve('renderer/offline.js')
 // Only package method/path templates, never the SDK's HTTP client.
@@ -12,6 +13,7 @@ const routes = [...sdk.matchAll(/\.(get|post|put|delete|patch)\(\{\s*url: "([^"]
 )
 if (routes.length !== sdk.match(/url: "/g).length) throw Error('Check SDK route templates')
 async function build() {
+  const binaries = remoteBinaries(path.resolve(__dirname, '..'))
   const result = await esbuild.build({
     plugins: [
       {
@@ -52,6 +54,7 @@ async function build() {
   )
     throw Error('Blocked upstream feature')
   fs.mkdirSync('build', { recursive: true })
+  fs.writeFileSync('build/remote-binaries.json', JSON.stringify(binaries, null, 2) + '\n')
   for (const output of result.outputFiles) fs.writeFileSync(output.path, output.contents)
   fs.copyFileSync('renderer/index.html', 'build/index.html')
   fs.writeFileSync(

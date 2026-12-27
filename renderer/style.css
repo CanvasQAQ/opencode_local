@@ -256,6 +256,56 @@ strong {
 .sessionTitle {
   margin-left: 5px;
 }
+.engineIcon {
+  flex: none;
+  color: var(--muted);
+}
+.engineMark {
+  display: inline-flex;
+  flex: none;
+  vertical-align: -2px;
+}
+.top .engineMark {
+  margin-left: 5px;
+}
+:is(.recordHeader, .localLink) .engineMark {
+  margin-right: 6px;
+}
+.composing > footer.page {
+  margin-block: auto;
+}
+.newSessionTargets {
+  gap: 2px;
+  margin: 0 2px 6px;
+}
+.newSessionTargets .ui-select {
+  padding: 6px 7px;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 13px;
+  border: 0;
+  background: transparent;
+}
+.newSessionTargets .ui-select:is(:hover, [aria-expanded='true']) {
+  color: var(--text);
+  background: var(--hover);
+}
+.newSessionTargets .enginePicker {
+  flex: none;
+  margin-left: auto;
+}
+@container (max-width: 430px) {
+  .newSessionTargets .enginePicker > span {
+    display: none;
+  }
+  .newSessionTargets .ui-select {
+    gap: 3px;
+    padding-inline: 4px;
+  }
+}
+.composing .suggestions {
+  max-height: min(240px, 24vh);
+}
 .suggestions {
   position: absolute;
   z-index: 5;
@@ -488,7 +538,8 @@ article details {
 summary {
   cursor: pointer;
 }
-article summary {
+article summary,
+article .summaryOnly {
   color: var(--muted);
   font-size: 13px;
   list-style: none;
@@ -498,7 +549,8 @@ article summary {
 article summary:is(:hover, :focus-visible) {
   color: var(--text);
 }
-article :is(.reasoning, .tool) > summary {
+article :is(.reasoning, .tool) > summary,
+article .summaryOnly {
   display: flex;
   gap: 7px;
   align-items: center;
@@ -516,7 +568,8 @@ details[open] > summary > .disclosureArrow,
   font-size: 13px;
   color: var(--muted);
 }
-.tool summary small {
+.tool summary small,
+.tool.summaryOnly small {
   flex-shrink: 0;
 }
 .tool pre {

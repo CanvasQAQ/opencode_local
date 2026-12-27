@@ -51,6 +51,7 @@
       "desktop/*.cjs",
       "build/app.js",
       "build/app.css",
+      "build/remote-binaries.json",
       "build/app.*.LEGAL.txt",
       "build/index.html",
       "build/OpenChamber-LICENSE.txt",

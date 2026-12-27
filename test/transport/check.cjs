@@ -13,6 +13,9 @@ const { startFixture } = require('../fixture.cjs')
 const { createConnections } = require('../../desktop/connections.cjs')
 const { createStore } = require('../../desktop/store.cjs')
 const { SshConnection } = require('../../desktop/ssh.cjs')
+const { command: agentCommand } = require('../../desktop/agent-process.cjs')
+const { cursorTurn } = require('../../desktop/cursor-agent.cjs')
+const { remoteBinaries } = require('../../scripts/remote-binaries.cjs')
 const quote = (s) => "'" + s.replaceAll("'", "'\\''") + "'"
 const alive = (pid) => {
   try {
@@ -96,16 +99,22 @@ async function test() {
       const session = accept()
       session.on('exec', (acceptExec, rejectExec, info) => {
         const plugin = info.command === 'python3 -I -'
-        if (!plugin && info.command !== 'sh -s') return rejectExec()
+        const agent = info.command === agentCommand
+        if (!agent && !plugin && info.command !== 'sh -s') return rejectExec()
         const stream = acceptExec()
-        const child = spawn(plugin ? 'python3' : '/bin/sh', plugin ? ['-I', '-'] : ['-s'], {
-          cwd: dir,
-          env: {
-            ...process.env,
-            SHELL: syntheticLinux ? path.join(dir, 'login-shell') : '/bin/sh',
+        const child = spawn(
+          plugin ? 'python3' : '/bin/sh',
+          plugin ? ['-I', '-'] : agent ? ['-c', agentCommand] : ['-s'],
+          {
+            cwd: dir,
+            env: {
+              ...process.env,
+              ...(agent && { PATH: dir + ':' + process.env.PATH, MOCK_CURSOR_DIR: dir }),
+              SHELL: syntheticLinux ? path.join(dir, 'login-shell') : '/bin/sh',
+            },
+            stdio: ['pipe', 'pipe', 'pipe'],
           },
-          stdio: ['pipe', 'pipe', 'pipe'],
-        })
+        )
         shells.add(child)
         child.stdin.on('error', () => {})
         stream.on('error', () => child.stdin.end())
@@ -133,8 +142,19 @@ async function test() {
     conn.on('error', () => conn.end())
   })
   const config = path.join(dir, 'config')
+  const preferred = path.join(fs.realpathSync(dir), "工具 ' ${HOME} bin")
+  fs.mkdirSync(preferred)
+  const noExec = path.join(dir, 'not-executable')
+  fs.writeFileSync(noExec, 'not a program', { mode: 0o600 })
+  const list = path.join(dir, 'missing') + ':' + noExec + ':' + preferred
+  fs.writeFileSync(
+    path.join(dir, 'build.env'),
+    'REMOTE_OPENCODE_BIN="' + list + '"\nREMOTE_CURSOR_AGENT_BIN="' + list + '/cursor-agent"\n',
+  )
+  const binaries = remoteBinaries(dir, {})
   const createSSH = () =>
     new SshConnection({
+      binaries,
       spawn: (file, args, options) => {
         const child = spawn(file, ['-F', config, ...args], options)
         if (args.includes('-N')) {
@@ -173,6 +193,68 @@ async function test() {
     const response = await fetch(origin + '/session?directory=/work/demo')
     assert.equal((await response.json())[0].id, 'ses_demo')
     const project = fs.realpathSync(dir)
+    fs.writeFileSync(
+      path.join(dir, 'cursor-agent'),
+      '#!/bin/sh\nexec ' +
+        [process.execPath, path.join(__dirname, '../mock-cursor-agent.cjs')].map(quote).join(' ') +
+        ' "$@"\n',
+      { mode: 0o700 },
+    )
+    let native
+    const cwd = path.join(project, "项目 ' with spaces ${HOME}")
+    fs.mkdirSync(cwd)
+    async function cli(text, controller = new AbortController(), emit = () => {}) {
+      const turn = cursorTurn({ text, resume: native, bind: (id) => (native = id), emit })
+      const code = await ssh.runAgent(
+        { directory: cwd, argv: turn.argv },
+        (line) => {
+          const frame = JSON.parse(line)
+          if (frame.subtype === 'init') assert.equal(frame.cwd, cwd)
+          turn.line(line)
+        },
+        controller.signal,
+      )
+      return turn.finish(code)
+    }
+    const prompt = '--force\n\' " ; $(echo not-shell) ' + '中文'.repeat(8000)
+    const customAgent = path.join(preferred, 'cursor-agent')
+    const marker = path.join(dir, 'candidate-used')
+    fs.writeFileSync(
+      customAgent,
+      '#!/bin/sh\necho selected > ' +
+        quote(marker) +
+        '\nexec ' +
+        quote(path.join(dir, 'cursor-agent')) +
+        ' "$@"\n',
+      { mode: 0o700 },
+    )
+    assert.equal(await cli(prompt), '第1轮 · ' + prompt)
+    assert.ok(fs.existsSync(marker))
+    fs.chmodSync(customAgent, 0o600)
+    assert.equal(await cli('第一条是什么'), '第2轮 · ' + prompt)
+    const stop = new AbortController()
+    const pidFile = path.join(dir, native + '.pid')
+    await assert.rejects(
+      cli('模拟等待', stop, () => stop.abort()),
+      { name: 'AbortError' },
+    )
+    const agentPid = Number(fs.readFileSync(pidFile))
+    await until(() => !alive(agentPid), 'CLI process remained after stop')
+    const alias = path.join(project, 'agent-link')
+    fs.symlinkSync(cwd, alias)
+    const signal = new AbortController().signal
+    await assert.rejects(
+      ssh.runAgent({ directory: alias, argv: ['cursor-agent'] }, () => {}, signal),
+      /远端目录/,
+    )
+    await assert.rejects(
+      ssh.runAgent({ directory: cwd, argv: ['missing-cli-' + native] }, () => {}, signal),
+      /远端未找到/,
+    )
+    assert.equal((await fetch(origin + '/global/health')).status, 200)
+    console.log(
+      '✓ Cursor CLI over SSH: multiline data, long JSON, native resume, isolated cancellation',
+    )
     const request = { directory: project, id: 'images' }
     const header = '// ' + '测试'.repeat(5000)
     const source = header + '\n' + 'x'.repeat(256 * 1024)
@@ -195,7 +277,19 @@ async function test() {
       first,
     )
     console.log('✓ SSH plugin check, install, long header, conflict and removal')
+    let started = false
+    const interrupted = assert.rejects(
+      cli('模拟等待', new AbortController(), () => {
+        started = true
+      }),
+      /取消|中断/,
+    )
+    await until(() => started, 'CLI did not start before disconnect')
+    const activePid = Number(fs.readFileSync(pidFile))
+    assert.ok(alive(activePid))
     await ssh.disconnect()
+    await interrupted
+    await until(() => !alive(activePid), 'CLI process remained after SSH disconnect')
     await until(() => connections.size === 0, 'SSH connection remained after fixture disconnect')
     console.log('✓ System OpenSSH -> authenticated loopback tunnel -> fixture session')
 
@@ -273,22 +367,36 @@ async function test() {
       '✓ Automatic conflict recovery, direct opencode launch and host-only managed service reuse',
     )
 
-    for (const mode of ['foreground', 'exit102']) {
+    const customOpenCode = path.join(preferred, 'opencode')
+    for (const mode of ['configured', 'foreground', 'exit102']) {
       const remotePort = await freePort()
       allowedPorts.add(remotePort)
       const pidFile = path.join(dir, mode + '.pid')
       const launchFile = path.join(dir, mode + '.launches')
-      const launcher = path.join(dir, mode + '-launcher')
+      const launcher = mode === 'configured' ? customOpenCode : path.join(dir, mode + '-launcher')
+      const profile = {
+        host: 'local-test',
+        port: remotePort,
+        prefix: mode === 'configured' ? '' : launcher,
+      }
+      // Removing execute permission must also restore the original wrapper
+      // contract without changing the compiled candidates or restarting SSH.
+      if (mode === 'exit102') fs.chmodSync(customOpenCode, 0o600)
+      const firstArg =
+        mode === 'configured' ? 'serve' : mode === 'exit102' ? 'opencode' : customOpenCode
       const service =
         [process.execPath, path.join(__dirname, 'service.cjs'), pidFile].map(quote).join(' ') +
         ' "$@"'
       fs.writeFileSync(
         launcher,
         '#!/bin/sh\n' +
+          '[ "$1" = ' +
+          quote(firstArg) +
+          ' ] || exit 1\n' +
           'printf "launch\\n" >> ' +
           quote(launchFile) +
           '\n' +
-          (mode === 'foreground'
+          (mode !== 'exit102'
             ? 'exec ' + service + '\n'
             : service + ' </dev/null >/dev/null 2>&1 &\nexit 102\n'),
         { mode: 0o700 },
@@ -310,7 +418,7 @@ async function test() {
         }
       }
       try {
-        const first = await ssh.connect({ host: 'local-test', port: remotePort, prefix: launcher })
+        const first = await ssh.connect(profile)
         assert.equal(first.version, '1.19.6')
         assert.deepEqual(first.headers, {})
         const pid = readPid()
@@ -319,7 +427,7 @@ async function test() {
         await until(() => connections.size === 0, mode + ' SSH connection remained open')
         assert.ok(alive(pid), mode + ' service stopped on disconnect')
         assert.equal(await directHealth(), true, mode + ' service failed after disconnect')
-        const second = await ssh.connect({ host: 'local-test', port: remotePort, prefix: launcher })
+        const second = await ssh.connect(profile)
         assert.equal(second.version, first.version)
         assert.equal(
           fs.readFileSync(launchFile, 'utf8'),
@@ -333,9 +441,8 @@ async function test() {
         await until(() => connections.size === 0, mode + ' broken SSH connection remained')
         assert.ok(alive(pid), mode + ' service stopped when tunnel was killed')
         assert.equal(await directHealth(), true)
-        const profile = { host: 'local-test', port: remotePort, prefix: launcher }
         await assert.rejects(
-          ssh.stopService({ ...profile, prefix: launcher + '-missing' }, true),
+          ssh.stopService({ ...profile, prefix: path.join(dir, 'launcher-missing') }, true),
           /启动入口/,
         )
         // The fixture mimics HTTP health but is not an opencode executable.

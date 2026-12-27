@@ -1,6 +1,7 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const { randomUUID } = require('node:crypto')
+const { cliEngine } = require('./engines.cjs')
 const cacheLimits = [0, 64, 256, 512]
 const defaults = { restore: true, requests: true, completions: true, downloads: true }
 const emptyWorkspace = () => ({ projects: [], directory: '', sessionID: '' })
@@ -226,11 +227,58 @@ function createStore(dir, safe) {
     }
     if (profile.pending)
       profile.pending = profile.pending.filter(([dir]) => ctx.projects.includes(dir))
+    if (profile.agentLinks)
+      profile.agentLinks = profile.agentLinks.filter((link) =>
+        ctx.projects.includes(link.directory),
+      )
     syncProjects()
     save()
   }
+  // These are bookmarks, not transcripts. Only the main process can bind a
+  // native ID observed on a live stream. No inferred title or prompt goes here.
+  function agentLink({ id, directory, sessionID }, change) {
+    const engine = cliEngine(sessionID)
+    if (!engine || sessionID === engine.draft) throw Error('会话引擎无效')
+    const profile = db.profiles.find((p) => p.id === id)
+    if (!profile?.workspace?.projects.includes(directory)) throw Error('项目已变化')
+    const links = profile.agentLinks || []
+    const current = links.find((s) => s.directory === directory && s.sessionID === sessionID)
+    if (!change) return current
+    const next = links.filter((s) => s !== current)
+    if (change.nativeID) {
+      if (current && current.nativeID !== change.nativeID) throw Error('会话已变化')
+      if (
+        next.some(
+          (s) =>
+            s.directory === directory &&
+            cliEngine(s.sessionID) === engine &&
+            s.nativeID === change.nativeID,
+        )
+      )
+        throw Error('远端会话已关联，请打开原会话')
+      next.push({ directory, sessionID, nativeID: change.nativeID, updated: Date.now() })
+    } else if (!change.remove) throw Error('缺少会话 ID')
+    profile.agentLinks = next
+    try {
+      save()
+    } catch (error) {
+      profile.agentLinks = links
+      throw error
+    }
+  }
   return {
     read,
+    agentLink,
+    agentSessions() {
+      return db.profiles.flatMap((p) =>
+        (p.agentLinks || []).map(({ directory, sessionID, updated }) => ({
+          id: p.id,
+          directory,
+          sessionID,
+          updated,
+        })),
+      )
+    },
     prepare,
     remember,
     service(profile, stopped) {

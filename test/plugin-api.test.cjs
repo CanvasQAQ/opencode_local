@@ -134,6 +134,16 @@ test('workers may read a declared setting but cannot list or write settings thro
   ])
 })
 
+test('a background OpenCode worker cannot access a CLI composer even with both grants', async () => {
+  const { request } = await api
+  const worker = plugin('composer.read', 'composer.write')
+  assert.throws(() => request(worker, {}, 'composer.get', []), /没有可用的 OpenCode 草稿/)
+  assert.throws(
+    () => request(worker, {}, 'composer.insert', ['note'], () => {}),
+    /没有可用的 OpenCode 草稿/,
+  )
+})
+
 test('sensitive operations require their grants before consuming a user gesture', async (t) => {
   const { request } = await api
   const deny = t.mock.fn(() => {

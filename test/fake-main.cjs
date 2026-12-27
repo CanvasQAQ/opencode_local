@@ -36,6 +36,9 @@ Notification.prototype.close = function () {
 }
 dialog.showMessageBoxSync = () => 1
 const { EventEmitter } = require('node:events')
+const { spawn } = require('node:child_process')
+const path = require('node:path')
+const { createInterface } = require('node:readline')
 const { startFixture } = require('./fixture.cjs')
 
 app.setPath('userData', process.env.CHAMBER_TEST_DATA)
@@ -52,6 +55,35 @@ if (process.env.CHAMBER_TEST_RESTORE === '1') {
   })
 }
 class SshConnection extends EventEmitter {
+  runAgent({ directory, argv }, onLine, signal) {
+    if (argv[0] !== 'cursor-agent') throw Error('Unexpected CLI')
+    signal.throwIfAborted()
+    app.agentCalls ??= []
+    app.agentCalls.push({ host: this.host, directory, argv })
+    return new Promise((resolve, reject) => {
+      const cwd = app.getPath('userData')
+      const child = spawn(
+        process.env.CHAMBER_TEST_NODE,
+        [path.join(__dirname, 'mock-cursor-agent.cjs'), ...argv.slice(1)],
+        {
+          cwd,
+          env: { ...process.env, MOCK_CURSOR_DIR: cwd },
+          stdio: ['ignore', 'pipe', 'ignore'],
+          windowsHide: true,
+        },
+      )
+      const stop = () => child.kill()
+      signal.addEventListener('abort', stop, { once: true })
+      app.once('will-quit', stop)
+      createInterface({ input: child.stdout }).on('line', onLine)
+      child.once('error', reject)
+      child.once('close', (code) => {
+        signal.removeEventListener('abort', stop)
+        app.removeListener('will-quit', stop)
+        resolve(code)
+      })
+    })
+  }
   async stopService(connection, restart) {
     app.stopCalls ??= []
     app.stopCalls.push({ ...connection, restart })
@@ -64,6 +96,7 @@ class SshConnection extends EventEmitter {
     return this.fixture.pluginFile(request)
   }
   async connect(connection) {
+    this.host = connection.host
     app.lastConnection = { ...connection }
     if (app.connectGate) await app.connectGate
     if (connection.host === 'unavailable.example') throw Error('测试主机不可用')

@@ -94,6 +94,14 @@ module.exports = async function checkPluginEvents({ app, page, button, data, sen
   try {
     await send('查询命令')
     await page.getByText('等待人工选择', { exact: false }).first().waitFor()
+    const sessionID = await page
+      .locator('.sessionLink[aria-current="page"]')
+      .getAttribute('data-session-id')
+    await page.locator('button.newChat').click()
+    await button('会话引擎').click()
+    await page.getByRole('option', { name: 'Cursor', exact: true }).click()
+    assert.equal(await button('查看任务状态').count(), 0)
+    await page.locator('.sessionLink[data-session-id="' + sessionID + '"]').click()
     await button('审批插件').click()
     await button('核对请求').click()
     const details = page.getByRole('dialog', { name: '审批详情' })

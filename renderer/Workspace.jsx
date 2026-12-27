@@ -1,4 +1,7 @@
 import { Button } from '@/components/ui/button'
+import { cliEngine } from '../desktop/engines.cjs'
+import { EngineMark } from './EngineIcon'
+import NewSession from './NewSession'
 import { SessionContext } from './SessionList'
 import { sessionFamily } from './sessions.mjs'
 import ServerActions from './ServerActions'
@@ -79,13 +82,15 @@ export default function Workspace({ host, collapsed, collapse, onTheme }) {
   }
   useEffect(() => {
     function hot(event) {
-      if (
-        !(event.metaKey || event.ctrlKey) ||
-        event.key.toLowerCase() !== 'k' ||
-        document.querySelector('dialog[open]') ||
-        picker
-      )
+      if (!(event.metaKey || event.ctrlKey) || document.querySelector('dialog[open]') || picker)
         return
+      const key = event.key.toLowerCase()
+      if (!project && key === 'n') {
+        event.preventDefault()
+        desk.pick(host, '')
+        return
+      }
+      if (key !== 'k') return
       event.preventDefault()
       collapse(false)
       if (search.current) search.current.focus()
@@ -93,7 +98,7 @@ export default function Workspace({ host, collapsed, collapse, onTheme }) {
     }
     addEventListener('keydown', hot)
     return () => removeEventListener('keydown', hot)
-  }, [collapse, picker])
+  }, [collapse, picker, project, host, desk])
   const side = (list) => {
     const controls = (
       <ServiceMenu
@@ -246,8 +251,14 @@ function Project({
   attempts,
 }) {
   const prefix = directory + '\0'
-  const { api, d, refresh, reconcile, update, reloadConfig } = useDirectory(project, id)
-  const host = project.host
+  const engine = cliEngine(id)
+  const isNew = !id || id === engine?.draft
+  const { api, d, refresh, reconcile, update, reloadConfig } = useDirectory(
+    project,
+    engine ? null : id,
+  )
+  const { host, cli } = project
+  const chat = engine ? cli.d : d
   const [handoff, transfer] = useState(null)
   const [context, setContext] = useState(null)
   const [copied, setCopied] = useState('')
@@ -264,7 +275,7 @@ function Project({
     setContext({
       id: session.id,
       top: anchored && !e.currentTarget.closest('.sidebar'),
-      rename,
+      rename: rename && !cliEngine(session.id),
       x: anchored ? rect.left : e.clientX || rect.left + 10,
       y: anchored ? rect.bottom + 4 : e.clientY || rect.bottom,
     })
@@ -318,26 +329,30 @@ function Project({
   sid.current = id
   const draft = draftOf(drafts, prefix + id)
   const { sending, stopping } = draft
-  const canSubmit = project.canSend(id)
-  const current =
-    d.session.find((s) => s.id === id) ||
-    (!d.ready && d.cached.find((s) => s.id === id)) ||
-    undefined
-  const missing = id && d.ready && !d.loadingDrafts && !current && !sending
+  const canSubmit = engine ? cli.canSend(id) : project.canSend(id)
+  const current = engine
+    ? cli.sessions.get(id)
+    : d.session.find((s) => s.id === id) ||
+      (!d.ready && d.cached.find((s) => s.id === id)) ||
+      undefined
+  const missing = !isNew && d.ready && !d.loadingDrafts && !current && !sending
   const orphan = missing && hasUnsentWork(draft)
   function recoverDraft() {
-    const target = draftOf(drafts, prefix)
+    const newID = engine?.draft || ''
+    const target = draftOf(drafts, prefix + newID)
     if (target.sending || draft.queue.length || draft.consultation?.controller) return
     target.text = [target.text, draft.text].filter(Boolean).join('\n\n')
     target.files = [...target.files, ...draft.files]
     draft.text = ''
     draft.files = []
-    project.disk.draft('', target.text)
+    project.disk.draft(newID, target.text)
     project.disk.draft(id, '')
-    go()
+    go(newID)
     composer.current.focus?.()
   }
-  const target = context && d.session.find((s) => s.id === context.id)
+  const target =
+    context && (cli.sessions.get(context.id) || d.session.find((s) => s.id === context.id))
+  const nativeMenu = !engine && !cliEngine(target?.id)
   function closeContext() {
     setContext((open) => (open === context ? null : open))
   }
@@ -348,7 +363,7 @@ function Project({
     id,
     directory,
     profileID,
-    online: canSubmit,
+    online: !engine && canSubmit,
     reloadVersion,
     submit,
     report,
@@ -357,24 +372,26 @@ function Project({
   const plugins = useProjectPlugins({
     d,
     reloadConfig,
-    current,
-    id,
+    current: engine ? undefined : current,
+    id: engine ? '' : id,
     api,
     online,
+    background: !!engine,
     directory,
     profileID,
     attempts,
     reconcile,
     update,
     report,
-    draft,
-    composer,
+    draft: engine ? undefined : draft,
+    composer: engine ? undefined : composer,
     setTab,
     tab,
     collapse,
   })
-  const status = d.session_status[id]?.type
+  const status = chat.session_status[id]?.type
   function running(key) {
+    if (cliEngine(key)) return cli.runs.has(key)
     return (
       drafts[prefix + key]?.stopping ||
       d.awaitingStatus.has(key) ||
@@ -391,11 +408,13 @@ function Project({
       d.question[key]?.length
     )
   }
-  const busy = online && !!id && running(id)
-  const todos = d.todo[id]
+  const busy = engine ? cli.runs.has(id) : online && !!id && running(id)
+  const todos = engine ? undefined : d.todo[id]
   const progress = useMemo(() => todoProgress(todos), [todos])
-  const requests = d.statusReady ? [...(d.permission[id] || []), ...(d.question[id] || [])] : []
+  const requests =
+    !engine && d.statusReady ? [...(d.permission[id] || []), ...(d.question[id] || [])] : []
   const childRequest =
+    !engine &&
     id &&
     d.session.find(
       (s) => s.parentID === id && (d.permission[s.id]?.length || d.question[s.id]?.length),
@@ -416,6 +435,12 @@ function Project({
     filter('')
   }
   useEffect(() => {
+    if (engine) {
+      // Project removal can activate another project's saved selection
+      // without a sidebar click.
+      if (!isNew) cli.select(id)
+      return
+    }
     const seen = () => d.reminders?.seen(id)
     if (document.hasFocus()) seen()
     window.addEventListener('focus', seen)
@@ -431,7 +456,7 @@ function Project({
     [],
   )
   useEffect(() => {
-    if (missing && !orphan) go('')
+    if (missing && !orphan) go(engine?.draft || '')
   }, [id, missing, orphan])
   useEffect(() => {
     function hot(e) {
@@ -452,6 +477,14 @@ function Project({
   })
   async function action(name, value, menuID) {
     const key = menuID ?? id
+    if (cliEngine(key)) {
+      const item = cli.sessions.get(key)
+      if (!item || name !== 'delete' || !online || cli.runs.has(key)) return
+      const other = drafts[prefix + key]
+      if (other && hasUnsentWork(other)) return report('移除会话前请先处理未发送的草稿')
+      if (!confirm('从本机移除「' + item.title + '」及其聊天记录？远端会话会保留。')) return
+      return cli.remove(key)
+    }
     const session = d.session.find((s) => s.id === key)
     if (!session || !online || !d.ready || !alive.current) return
     if (menuID && name !== 'rename' && locked(key)) return
@@ -534,7 +567,7 @@ function Project({
     }
   }
   function submit(options) {
-    return project.outbox.submit(id, options)
+    return engine ? cli.submit(id) : project.outbox.submit(id, options)
   }
   function edit(text, parts, retry) {
     const files = parts
@@ -598,20 +631,22 @@ function Project({
           target={context}
           session={target}
           actions={
-            <>
-              {host.desk.hosts.size > 1 && target.id === id && d.ready && (
-                <button
-                  onClick={() => {
-                    closeContext()
-                    transfer({ session: target, text: handoffText(d, target) })
-                  }}
-                >
-                  <Forward size={15} />
-                  交接到其他主机
-                </button>
-              )}
-              {!context.top && plugins.sessionMenu(target, closeContext)}
-            </>
+            nativeMenu && (
+              <>
+                {host.desk.hosts.size > 1 && target.id === id && d.ready && (
+                  <button
+                    onClick={() => {
+                      closeContext()
+                      transfer({ session: target, text: handoffText(d, target) })
+                    }}
+                  >
+                    <Forward size={15} />
+                    交接到其他主机
+                  </button>
+                )}
+                {!context.top && plugins.sessionMenu(target, closeContext)}
+              </>
+            )
           }
           online={online}
           busy={locked(target.id)}
@@ -619,6 +654,7 @@ function Project({
           close={closeContext}
           copy={copyID}
           insert={
+            nativeMenu &&
             target.id !== id &&
             ((key) =>
               requestAnimationFrame(() => {
@@ -632,14 +668,14 @@ function Project({
           已复制会话 ID
         </Notice>
       )}
-      <main className="chat">
+      <main className={isNew ? 'chat composing' : 'chat'}>
         <div className="top row">
           <Icon title="切换侧栏" icon={PanelLeft} onClick={() => collapse(!collapsed)} />
           {collapsed && side(list)}
           {current?.parentID && (
             <Icon title="返回父会话" icon={ArrowLeft} onClick={() => go(current.parentID)} />
           )}
-          {row && (
+          {!isNew && row && (
             <ProjectName
               row={row}
               className="crumb row"
@@ -650,14 +686,19 @@ function Project({
               {row.detail && <small>{row.detail}</small>}
             </ProjectName>
           )}
-          <span className="dim">/</span>
+          {!isNew && (
+            <>
+              <span className="dim">/</span>
+              <EngineMark engine={engine} />
+            </>
+          )}
           <b
             className="sessionTitle"
             title={current?.id}
             onContextMenu={(e) => showContext(e, current)}
-            onDoubleClick={(e) => online && showContext(e, current, true)}
+            onDoubleClick={(e) => !engine && online && showContext(e, current, true)}
           >
-            {current?.title || (orphan ? '本地草稿' : id ? '会话' : '新会话')}
+            {current?.title || (orphan ? '本地草稿' : isNew ? '新会话' : '会话')}
           </b>
           {current && online && d.ready && (
             <Icon
@@ -702,33 +743,44 @@ function Project({
             />
           ))}
         </div>
-        <Transcript
-          key={id}
-          history={project.history}
-          disk={project.disk}
-          route={api.route}
-          messageButton={plugins.messageButton}
-          messageContext={plugins.messageContext}
-          {...{
-            d,
-            session: current || (id ? { id } : undefined),
-            action,
-            edit,
-            navigate,
-            manage,
-            directory,
-            online: online && d.ready,
-            openFile,
-          }}
-          onMention={(path) => composer.current.mention(path)}
-        />
+        {!isNew && (
+          <Transcript
+            key={id}
+            history={engine ? cli.history : project.history}
+            disk={project.disk}
+            route={api.route}
+            emptyLabel={engine && current?.linked ? '本机没有这段会话的聊天记录' : undefined}
+            localHistory={!!engine}
+            {...(!engine && {
+              action,
+              edit,
+              navigate,
+              manage,
+              messageButton: plugins.messageButton,
+              messageContext: plugins.messageContext,
+            })}
+            {...{
+              d: chat,
+              session: current || { id },
+              directory,
+              online: online && d.ready,
+              openFile,
+            }}
+            onMention={(path) => composer.current.mention(path)}
+          />
+        )}
         {operation && online && (
           <ServerActions
-            {...{ seed: operation, api, d, draft, directory, sessionID: id, changed }}
+            {...{ seed: operation, api, d, directory, changed }}
+            draft={engine ? { text: '', files: [] } : draft}
+            sessionID={engine ? '' : id}
             close={() => manage(null)}
           />
         )}
         <footer className="page">
+          {isNew && (
+            <NewSession project={project} engine={engine} onEngine={(next) => go(next.draft)} />
+          )}
           {orphan && (
             <div className="row orphanDraft" role="status">
               远端会话不可用，草稿仍在本机
@@ -739,7 +791,7 @@ function Project({
                 disabled={
                   draft.queue.length > 0 ||
                   !!draft.consultation?.controller ||
-                  drafts[prefix]?.sending
+                  drafts[prefix + (engine?.draft || '')]?.sending
                 }
                 onClick={recoverDraft}
               >
@@ -775,16 +827,17 @@ function Project({
             </div>
           )}
           <Composer
+            engine={engine}
             saveDraft={project.disk.draft}
             flushDrafts={project.disk.flushDrafts}
             {...{
               api,
-              consultation,
-              d,
+              consultation: engine ? null : consultation,
+              d: chat,
               sessionID: id,
               draft,
               directory,
-              online: canSubmit,
+              online: canSubmit || (!!engine && busy),
               submit,
               busy,
               sending,
@@ -792,9 +845,9 @@ function Project({
               report,
               update,
             }}
-            permissionControl={plugins.controls}
+            permissionControl={!engine && plugins.controls}
             handle={composer}
-            stop={() => action('abort')}
+            stop={() => (engine ? cli.stop(id) : action('abort'))}
             compact={() => action('summarize')}
           />
         </footer>
@@ -804,7 +857,16 @@ function Project({
           pluginPanel={plugins.panel}
           pluginActions={plugins.inspector}
           {...{ inspectorWidth, resizeInspector, collapsed }}
-          {...{ api, directory, sessionID: id, tab, online, linkedFile, manage, panelVersion }}
+          {...{
+            api,
+            directory,
+            sessionID: engine ? '' : id,
+            tab,
+            online,
+            linkedFile,
+            manage,
+            panelVersion,
+          }}
           onTab={setTab}
           onClose={() => {
             setTab('')

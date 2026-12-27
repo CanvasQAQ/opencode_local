@@ -245,6 +245,9 @@ button.treeToggle:is(:hover, :focus-visible) .lucide-chevron-right {
 .sessionLink span {
   flex: 1;
 }
+.sessionLink .engineIcon {
+  opacity: 0.78;
+}
 .sessionLink :is(svg:not(.attention), time),
 .branch,
 .sessionLink[data-ancestor] span {

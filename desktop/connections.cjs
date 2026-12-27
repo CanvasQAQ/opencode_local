@@ -240,6 +240,7 @@ function createHost(request, { ssh, store, plugins, confirm, changed, protectedI
       return serviceBusy || state.phase === 'connecting'
     },
     manage,
+    runAgent: (request, onLine, signal) => ssh.runAgent(request, onLine, signal),
     disconnect,
     async connect() {
       if (disposed || this.busy) throw Error('正在处理连接，请稍后重试')
@@ -266,7 +267,8 @@ function createConnections({
   confirm,
   status,
   prune,
-  createSSH = () => new SshConnection(),
+  binaries,
+  createSSH = () => new SshConnection({ binaries }),
 }) {
   const hosts = new Set()
   let closing = false

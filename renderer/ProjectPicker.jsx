@@ -55,8 +55,9 @@ export default function ProjectPicker({ desk, host }) {
           close={close}
           add={(path) => {
             if (desk.picker !== host.id || host.status.route !== route) return
+            const draft = desk.pickerDraft
             close()
-            host.add(path)
+            host.add(path, draft)
           }}
         />
       ) : (

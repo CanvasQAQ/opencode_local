@@ -9,6 +9,7 @@ const { setTimeout: pause } = require('node:timers/promises')
 const { isDeepStrictEqual } = require('node:util')
 const { maxReply, pluginInput, pluginResult } = require('./remote-files.cjs')
 const { discoverScript, stopScript, stopResult } = require('./serve-process.cjs')
+const { runAgentProcess } = require('./agent-process.cjs')
 
 const SSH =
   process.platform === 'win32'
@@ -171,8 +172,27 @@ bin=$(command -v "$launcher" 2>/dev/null) || exit 101
 case "$bin" in /*) test -f "$bin" && test -x "$bin" || exit 101 ;; *) exit 101 ;; esac
 command -v nohup >/dev/null 2>&1 || exit 101
 `
-function launcher(prefix) {
-  return "launcher='" + (prefix || 'opencode') + "'\n"
+function launcher({ profile, binaries }, port) {
+  let source = "launcher='" + (profile.prefix || 'opencode') + "'\n"
+  if (port) source += 'port=' + port + '\n'
+  const files = binaries?.opencode
+  source += 'opencode_bin=opencode\n'
+  if (!files?.length) return source
+  // Always quote literal paths, including spaces and single quotes. The
+  // optional startup wrapper receives the resolved executable as one argument.
+  const paths = files.map((file) => "'" + file.replaceAll("'", "'\\''") + "'").join(' ')
+  return (
+    source +
+    `for candidate in ${paths}; do
+  if [ -d "$candidate" ]; then candidate="$candidate/opencode"; fi
+  if [ -f "$candidate" ] && [ -x "$candidate" ]; then
+    opencode_bin=$candidate
+    break
+  fi
+done
+if [ "$launcher" = opencode ]; then launcher=$opencode_bin; fi
+`
+  )
 }
 const START = `{
 set -eu
@@ -182,7 +202,7 @@ if command -v setsid >/dev/null 2>&1; then
 else
   set -- nohup "$bin"
 fi
-if [ "$launcher" != opencode ]; then set -- "$@" opencode; fi
+if [ "$launcher" != "$opencode_bin" ]; then set -- "$@" "$opencode_bin"; fi
 export OPENCODE_LOCAL_MANAGED_PORT="$port"
 "$@" serve --hostname 127.0.0.1 --port "$port" --no-mdns </dev/null >/dev/null 2>&1 &
 pid=$!
@@ -301,7 +321,7 @@ async function checkForwards(session) {
 }
 
 async function discover(session) {
-  const { port: saved, startService, prefix, resume } = session.profile
+  const { port: saved, startService, resume } = session.profile
   const ports = []
   const command = ssh(session, ['-o', 'ClearAllForwardings=yes'], 'python3 -I -', {
     outputLimit: 16384,
@@ -311,7 +331,7 @@ async function discover(session) {
     },
   })
   command.child.stdin.end(
-    discoverScript(saved, startService ? launcher(prefix) + START : '', resume),
+    discoverScript(saved, startService ? launcher(session) + START : '', resume),
   )
   const { code, diagnostic } = await within(session, command.closed, 55000)
   session.signal.throwIfAborted()
@@ -368,7 +388,7 @@ async function tunnel(session, remote) {
 
 async function open(session) {
   await checkForwards(session)
-  const { prefix, startService, autoPort } = session.profile
+  const { startService, autoPort } = session.profile
   const { port, started } = autoPort ? await discover(session) : session.profile
   const local = (await tunnel(session, port)) || (await tunnel(session, port))
   if (!local) throw fail('本机 SSH 转发端口被占用，请重试。')
@@ -397,7 +417,7 @@ async function open(session) {
         if (diagnostic || (code !== 0 && code !== 102))
           session.fail(diagnostic || missingLauncher())
       })
-      command.child.stdin.write(launcher(prefix) + 'port=' + port + '\n' + START)
+      command.child.stdin.write(launcher(session, port) + START)
       const deadline = Date.now() + 35000
       while (!version && Date.now() < deadline) {
         await pause(400, null, { signal: session.signal })
@@ -453,7 +473,11 @@ class SshConnection extends EventEmitter {
   #io
   constructor(io = {}) {
     super()
-    this.#io = { spawn: io.spawn || spawn, freePort: io.freePort || freePort }
+    this.#io = {
+      spawn: io.spawn || spawn,
+      freePort: io.freePort || freePort,
+      binaries: io.binaries,
+    }
   }
   #begin(profile) {
     const controller = new AbortController()
@@ -513,7 +537,7 @@ class SshConnection extends EventEmitter {
       let preflight = ''
       if (restart) {
         await checkForwards(session)
-        preflight = launcher(profile.prefix) + findLauncher
+        preflight = launcher(session) + findLauncher
       }
       const control = ssh(session, ['-o', 'ClearAllForwardings=yes'], 'sh -s')
       control.child.stdin.end(
@@ -533,6 +557,16 @@ class SshConnection extends EventEmitter {
       if (this.#session === session) this.#session = undefined
       await dispose(session)
     }
+  }
+  runAgent(request, onLine, signal) {
+    const session = this.#session
+    if (!session?.online || session.signal.aborted) throw fail('请先连接远端服务')
+    return runAgentProcess(
+      (command, options) => ssh(session, ['-o', 'ClearAllForwardings=yes'], command, options),
+      { ...request, candidates: session.binaries?.[request.argv[0]] },
+      onLine,
+      AbortSignal.any([session.signal, signal]),
+    )
   }
   async pluginFile(request) {
     const session = this.#session

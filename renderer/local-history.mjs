@@ -1,4 +1,5 @@
 import { draftOf } from './outbox.mjs'
+import { cliEngine } from '../desktop/engines.cjs'
 
 // Transcripts are read-only previews, never part of the live message store.
 // Only selected, human-visible text crosses IPC. No files, tool state,
@@ -81,14 +82,17 @@ export function createLocalHistory(project) {
         saved.set(id, text)
       }
     }
+    if (Array.isArray(rows)) project.cli?.list(rows)
     if (!d.ready && Array.isArray(rows)) {
-      d.cached = rows.map(({ id, title, updated, parentID }) => ({
-        id,
-        directory,
-        title,
-        parentID,
-        time: { updated },
-      }))
+      d.cached = rows
+        .filter((s) => !cliEngine(s.id))
+        .map(({ id, title, updated, parentID }) => ({
+          id,
+          directory,
+          title,
+          parentID,
+          time: { updated },
+        }))
     }
     project.update()
     desk.changed()
@@ -230,5 +234,18 @@ export function createLocalHistory(project) {
       true,
     )
   }
-  return { list, read, clear, forget, mark, flush, retain, snapshot, draft, flushDrafts, isSaved }
+  return {
+    call,
+    list,
+    read,
+    clear,
+    forget,
+    mark,
+    flush,
+    retain,
+    snapshot,
+    draft,
+    flushDrafts,
+    isSaved,
+  }
 }
