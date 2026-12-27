@@ -283,7 +283,7 @@ function createPlugins(dir) {
           : {
               title: '安装本地插件',
               properties: ['openFile'],
-              filters: [{ name: 'OpenCode Local 插件', extensions: ['chamber-plugin'] }],
+              filters: [{ name: 'Align 插件', extensions: ['chamber-plugin'] }],
             },
       )
       if (choice.canceled) return

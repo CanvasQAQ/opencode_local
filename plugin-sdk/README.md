@@ -1,4 +1,4 @@
-# OpenCode Local 插件开发 · API 2
+# Align 插件开发 · API 2
 
 普通插件用一个 `manifest.json` 和一个 `index.js` 就能运行。开发和安装都不需要客户端源码或 npm 依赖。目录示例可直接加载。
 

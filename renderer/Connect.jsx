@@ -106,7 +106,7 @@ export default function Connect({
         <header className="con-mast">
           <div className="con-brand">
             <img src={mark} width="28" height="28" alt="" draggable="false" />
-            OpenCode Local
+            Align
           </div>
           <Settings desk={desk} onTheme={onTheme} compact />
         </header>

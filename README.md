@@ -1,10 +1,10 @@
-# OpenCode Local
+# Align
 
-OpenChamber 的本地桌面版本，面向 OpenCode 1.x。支持 Windows x64 和 macOS Apple Silicon，通过 SSH 连接 Linux 上的 OpenCode Server，在桌面管理项目、会话和文件。同一项目可以同时打开 OpenCode 和 Cursor 会话。
+Align 是跨主机管理编程 Agent 的桌面工作区，支持 Windows x64 和 macOS Apple Silicon。通过 SSH 连接多台 Linux 主机，按项目查看会话、处理审批和浏览文件。同一项目可同时使用 OpenCode 和 Cursor（实验性）。当前需要先连接远端 OpenCode 1.x 服务。
 
 ## 使用
 
-1. Windows 运行 `OpenCode-Local-<版本>-win-x64-setup.exe`，按当前用户安装，可自选安装目录。macOS 解压 ZIP 后打开 `OpenCode Local.app`。
+1. Windows 运行 `Align-<版本>-win-x64-setup.exe`，按当前用户安装，可自选安装目录。macOS 解压 `Align-<版本>-mac-arm64.zip` 后打开 `Align.app`。
 2. 准备可通过密钥或 SSH agent 登录的主机，确认主机指纹。客户端使用系统 OpenSSH，不处理 SSH 密码及交互式 MFA。SSH 别名应仅包含登录设置，避免附带端口转发。
 3. 填写 **SSH 主机**（主机名、IP 地址或 SSH 别名），按 Enter 连接。初次连接成功后会直接打开目录选择器。
 4. 连接后添加 Linux 上的已有项目目录（支持符号链接，应用自动使用 Server 返回的规范路径），点击“打开此目录”即可开始对话。可设置启动时自动连接，恢复最近使用的项目和会话。
@@ -210,7 +210,9 @@ env CI=1 example-tool check --file a.js &&
 
 界面资源随应用打包，SSH 转发与本地接口仅监听回环地址。客户端不主动上传数据、发起云同步、遥测或自动更新，不打开外部链接。模型请求由所连接的 OpenCode Server 或远端 Cursor CLI 处理。服务端操作可能影响远端文件、网络和数据可见范围，特别是分享会话、升级服务或更改配置。仅在确认后执行这些操作。配置和接口结果可能包含敏感信息，请留意屏幕共享范围。
 
-连接参数、插件设置和数据（含快速批准规则）、项目路径、最近会话和偏好保存在应用用户目录的 `profiles.json`。升级后，若新目录尚无配置文件和插件，应用会继续使用旧版已有的配置和插件目录。启动前缀以普通文本保存，旧版本保存的前缀会自动迁移。删除连接记录可移除对应的本地设置。获准读取消息并保存数据的插件可能保留消息内容。退出后附件、待发送队列和未提交的回答不会恢复。
+连接参数、插件设置和数据（含快速批准规则）、项目路径、最近会话和偏好保存在应用用户目录的 `profiles.json`。从旧版升级时，如果 Align 尚无配置或插件，客户端会依次查找 `OpenCode Local` 和 `Chamber Local`，直接沿用找到的第一个已有配置或插件的目录。请保留该目录，历史记录和草稿仍在其中。
+
+启动前缀以普通文本保存，旧版本保存的前缀会自动迁移。删除连接记录可移除对应的本地设置。获准读取消息并保存数据的插件可能保留消息内容。退出后附件、待发送队列和未提交的回答不会恢复。
 
 **本地记录默认开启，使用明文存储。** 数据库位于应用用户目录的 `history-cache/history.sqlite`。客户端保存已同步的未归档会话目录、打开过的会话中已加载的用户与助手文字，以及未发送的文字草稿。即使从没打开过某个会话，已同步的标题也可离线搜索。只有缓存过的正文能离线阅读。文字可能含代码或敏感信息，数据库不保存附件、工具结果、思考过程、隐藏提示或未完成的回复。离线副本可能不完整或已过时，授权和发送以远端实时状态为准。
 
@@ -219,6 +221,12 @@ env CI=1 example-tool check --file a.js &&
 ## 构建
 
 需要 Node.js 22.12.0 或更高版本。首次构建可能需要访问 npm 和 GitHub 下载依赖、Electron 和打包工具。
+
+### 应用图标
+
+当前使用 K5 鸢尾彩底白标。[配色源稿](assets/k5-colors.svg) 保留了 5 种配色和 3 种底色，供后续换色，不随客户端分发。
+
+换色时，从 `Align-K5.zip` 解压后的 `k5-kit/<配色>/<底色>/` 选一组文件，当前为 `iris/color`。将 `app.svg` 和 `app-1024.png` 分别存为 `assets/mark.svg` 和 `assets/icon.png`，再用同组的 `icon.ico` 和 `icon.icns` 覆盖 `assets/` 下的同名文件。运行 `npm run test:ui -- connect` 后查看 `.work/first-start.png`。
 
 ### 远端程序搜索路径
 
@@ -248,7 +256,7 @@ npm.cmd run dist:win
 
 以后只需运行 **`npm.cmd run dist:win`**。它会构建界面、检查 ASAR 内容，生成 Windows x64 的 NSIS 安装包和 SHA-256 校验文件。在 Windows 上直接运行 `npm.cmd run dist` 也只打包 Windows 版。
 
-成功后一起交付 `dist/client/OpenCode-Local-<版本>-win-x64-setup.exe` 和 `dist/client/OpenCode-Local-<版本>-win-x64-setup.exe.sha256`。本机试运行也可直接打开 `dist/client/win-unpacked/OpenCode Local.exe`。
+成功后一起交付 `dist/client/Align-<版本>-win-x64-setup.exe` 和 `dist/client/Align-<版本>-win-x64-setup.exe.sha256`。本机试运行也可直接打开 `dist/client/win-unpacked/Align.exe`。
 
 如果已有对应版本的 Electron ZIP，可跳过 `install.js`，在同一个 PowerShell 窗口中设置缓存目录后打包。保留 ZIP 原名，脚本会核对 SHA-256。
 
@@ -291,7 +299,7 @@ npm run test:transport
 
 ### macOS 客户端和双平台打包
 
-在 macOS 上安装依赖并准备好对应的 Electron ZIP 后，可单独打包并验证 Apple Silicon 客户端。
+在 macOS 上安装依赖并准备好对应的 Electron ZIP 后，可单独打包并验证 Apple Silicon 客户端。产物为 `dist/client/Align-<版本>-mac-arm64.zip` 和对应的 `.zip.sha256` 校验文件。
 
 ```sh
 npm run dist:mac

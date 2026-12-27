@@ -14,7 +14,7 @@ const { randomUUID } = require('node:crypto')
 const { stat } = require('node:fs/promises')
 const reminders = require('./reminders.cjs')
 if (process.platform === 'win32') app.setAppUserModelId('local.chamber.desktop')
-const { existsSync } = require('node:fs')
+const { useExistingUserData } = require('./user-data.cjs')
 const path = require('node:path')
 const { createConnections } = require('./connections.cjs')
 const { createAgentRuns } = require('./agent-runs.cjs')
@@ -25,27 +25,8 @@ const { createStore } = require('./store.cjs')
 const { startServer } = require('./server.cjs')
 const { checkImage, saveImage } = require('./chat-image.cjs')
 
-// Keep existing profiles, plugins and the single-instance lock together on upgrades.
-const previousName = 'Chamber Local'
-const previousDir = path.join(app.getPath('appData'), previousName)
-const userDir = app.getPath('userData')
-const hasSettings = (dir) =>
-  existsSync(path.join(dir, 'profiles.json')) ||
-  existsSync(path.join(dir, 'permission.chamber-plugin')) ||
-  existsSync(path.join(dir, 'plugins', 'index.json'))
-if (
-  userDir === path.join(app.getPath('appData'), app.name) &&
-  !hasSettings(userDir) &&
-  hasSettings(previousDir)
-) {
-  app.setPath('userData', previousDir)
-  if (process.platform === 'darwin') {
-    // Electron chooses the Keychain service for legacy encrypted prefixes before ready.
-    const displayName = app.name
-    app.setName(previousName)
-    app.once('will-finish-launching', () => app.setName(displayName))
-  }
-}
+// Select one directory for the single-instance lock, profiles, plugins and history.
+useExistingUserData(app)
 
 for (const flag of [
   'disable-background-networking',

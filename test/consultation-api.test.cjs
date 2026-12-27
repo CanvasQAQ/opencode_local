@@ -36,6 +36,17 @@ function fixture() {
   return { calls, session, api }
 }
 
+test('new consultations use Align and temporary sessions from OpenCode Local stay hidden', async () => {
+  const { api, session } = fixture()
+  await requestTurn({ ...options, api })
+  assert.match(session.title, /^Align · 临时询问 · [0-9a-f-]{36}$/)
+  assert.ok(isTemporary(session))
+  const legacy = { ...session, title: session.title.replace(/^Align/, 'OpenCode Local') }
+  assert.ok(isTemporary(legacy))
+  assert.ok(!isTemporary({ title: 'Align · 临时询问 · 项目文档' }))
+  assert.ok(!isTemporary({ title: legacy.title + ' 副本' }))
+})
+
 test('a wrong create response never grants write, abort or delete access to an existing session', async () => {
   for (const bad of [
     source,

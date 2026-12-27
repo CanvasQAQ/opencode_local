@@ -1,0 +1,653 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1400" height="980" viewBox="0 0 1400 980">
+  <defs>
+    <linearGradient id="k5-blue-onpaper" x1="0.15" y1="1" x2="0.85" y2="0">
+      <stop offset="0" stop-color="#1134B6"/>
+      <stop offset="0.5" stop-color="#245DF3"/>
+      <stop offset="1" stop-color="#279BFF"/>
+    </linearGradient>
+    <linearGradient id="k5-blue-onblack" x1="0.15" y1="1" x2="0.85" y2="0">
+      <stop offset="0" stop-color="#3B65FF"/>
+      <stop offset="0.5" stop-color="#4A94FF"/>
+      <stop offset="1" stop-color="#85E4FF"/>
+    </linearGradient>
+    <linearGradient id="k5-blue-oncolor" x1="0.25" y1="1" x2="0.5" y2="0.03">
+      <stop offset="0" stop-color="#DEE9FF"/>
+      <stop offset="0.5" stop-color="#F9FCFF"/>
+      <stop offset="1" stop-color="#FFFFFF"/>
+    </linearGradient>
+    <linearGradient id="k5-blue-surface" x1="0.85" y1="1.05" x2="0.1" y2="-0.05">
+      <stop offset="0" stop-color="#1532BC"/>
+      <stop offset="0.5" stop-color="#2366ED"/>
+      <stop offset="1" stop-color="#56B3FF"/>
+    </linearGradient>
+    <linearGradient id="k5-blue-night" x1="0.6" y1="1" x2="0.38" y2="0">
+      <stop offset="0" stop-color="#101115"/>
+      <stop offset="0.5" stop-color="#1B1D23"/>
+      <stop offset="1" stop-color="#32353E"/>
+    </linearGradient>
+    <linearGradient id="k5-blue-day" x1="0.65" y1="1" x2="0.4" y2="0">
+      <stop offset="0" stop-color="#EAECF1"/>
+      <stop offset="0.5" stop-color="#FBFBFC"/>
+      <stop offset="1" stop-color="#FFFFFF"/>
+    </linearGradient>
+    <linearGradient id="k5-blue-edge" x1="0.5" y1="1" x2="0.5" y2="0">
+      <stop offset="0" stop-color="#14151B"/>
+      <stop offset="0.5" stop-color="#3C414B"/>
+      <stop offset="1" stop-color="#727883"/>
+    </linearGradient>
+    <linearGradient id="k5-blue-thin" x1="0.5" y1="1" x2="0.5" y2="0">
+      <stop offset="0" stop-color="#BEC3CD"/>
+      <stop offset="0.5" stop-color="#DFE1E7"/>
+      <stop offset="1" stop-color="#DFE1E7"/>
+    </linearGradient>
+    <linearGradient id="k5-blue-shine" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#000000"/>
+      <stop offset="0.5" stop-color="#858894"/>
+      <stop offset="1" stop-color="#FFFFFF"/>
+    </linearGradient>
+    <g id="k5-blue-ink">
+      <g transform="matrix(1 0 -.32 1 12.8 0)">
+        <path fill="url(#k5-blue-onpaper)" d="M14 66V38Q14 27 25 27H28V66ZM33 66V25Q33 14 44 14H47V55Q47 66 36 66ZM52 53V14H66V42Q66 53 55 53Z"/>
+      </g>
+    </g>
+    <g id="k5-blue-glow">
+      <g transform="matrix(1 0 -.32 1 12.8 0)">
+        <path fill="url(#k5-blue-onblack)" d="M14 66V38Q14 27 25 27H28V66ZM33 66V25Q33 14 44 14H47V55Q47 66 36 66ZM52 53V14H66V42Q66 53 55 53Z"/>
+      </g>
+    </g>
+    <g id="k5-blue-paper-lock">
+      <use xlink:href="#k5-blue-ink" transform="translate(0 0) scale(1)"/>
+      <g transform="translate(84 8)" fill="#17181C">
+        <path fill-rule="evenodd" d="M1 52 17 6H27L43 52H34.3L31 41.7H12.9L9.6 52ZM15.2 34.6H28.7L22 13.7Z"/>
+        <path d="M47 6H54.7V52H47ZM61.9 18.5H69.6V52H61.9Z"/>
+        <circle cx="65.75" cy="9.4" r="4.5"/>
+        <path fill-rule="evenodd" d="M100.4 18.5H108V50.9C108 60.4 101.7 65.4 91.3 65.4C82.6 65.4 77.4 61.3 76.5 55.3H84.3C85.2 57.9 87.4 59.2 91.7 59.2C97.4 59.2 100.4 56.4 100.4 51.1V46C98.6 49.7 94.6 51.5 90 51.5C81.2 51.5 75.3 45.1 75.3 34.8C75.3 24.4 81.3 17.8 90 17.8C94.7 17.8 98.7 19.9 100.4 23.5ZM91.9 24.5C86.5 24.5 83.2 28.4 83.2 34.7C83.2 41 86.5 45 91.9 45C97.2 45 100.6 41 100.6 34.7C100.6 28.4 97.2 24.5 91.9 24.5Z"/>
+        <path d="M115 18.5H122.5V23.6C124.6 19.7 128.2 17.8 133.1 17.8C140.7 17.8 145.3 22.6 145.3 31.1V52H137.5V32.4C137.5 27.2 135.1 24.6 130.6 24.6C125.8 24.6 122.7 28.1 122.7 33.3V52H115Z"/>
+      </g>
+    </g>
+    <g id="k5-blue-night-lock">
+      <use xlink:href="#k5-blue-glow" transform="translate(0 0) scale(1)"/>
+      <g transform="translate(84 8)" fill="#F5F6F8">
+        <path fill-rule="evenodd" d="M1 52 17 6H27L43 52H34.3L31 41.7H12.9L9.6 52ZM15.2 34.6H28.7L22 13.7Z"/>
+        <path d="M47 6H54.7V52H47ZM61.9 18.5H69.6V52H61.9Z"/>
+        <circle cx="65.75" cy="9.4" r="4.5"/>
+        <path fill-rule="evenodd" d="M100.4 18.5H108V50.9C108 60.4 101.7 65.4 91.3 65.4C82.6 65.4 77.4 61.3 76.5 55.3H84.3C85.2 57.9 87.4 59.2 91.7 59.2C97.4 59.2 100.4 56.4 100.4 51.1V46C98.6 49.7 94.6 51.5 90 51.5C81.2 51.5 75.3 45.1 75.3 34.8C75.3 24.4 81.3 17.8 90 17.8C94.7 17.8 98.7 19.9 100.4 23.5ZM91.9 24.5C86.5 24.5 83.2 28.4 83.2 34.7C83.2 41 86.5 45 91.9 45C97.2 45 100.6 41 100.6 34.7C100.6 28.4 97.2 24.5 91.9 24.5Z"/>
+        <path d="M115 18.5H122.5V23.6C124.6 19.7 128.2 17.8 133.1 17.8C140.7 17.8 145.3 22.6 145.3 31.1V52H137.5V32.4C137.5 27.2 135.1 24.6 130.6 24.6C125.8 24.6 122.7 28.1 122.7 33.3V52H115Z"/>
+      </g>
+    </g>
+    <g id="k5-blue-dark">
+      <path d="M30 8H50C58 8 63.35 8.7 67.25 12.75S72 22 72 30V50C72 58 71.15 63.2 67.25 67.25S58 72 50 72H30C22 72 16.65 71.3 12.75 67.25S8 58 8 50V30C8 22 8.85 16.8 12.75 12.75S22 8 30 8Z" fill="url(#k5-blue-night)" stroke="url(#k5-blue-edge)" stroke-opacity="1" stroke-width=".48"/>
+      <g transform="translate(13.6 13.6) scale(.66)">
+        <g opacity="0.28" transform="translate(0 .7)">
+          <g transform="matrix(1 0 -.32 1 12.8 0)">
+            <path fill="#000310" d="M14 66V38Q14 27 25 27H28V66ZM33 66V25Q33 14 44 14H47V55Q47 66 36 66ZM52 53V14H66V42Q66 53 55 53Z"/>
+          </g>
+        </g>
+        <g transform="matrix(1 0 -.32 1 12.8 0)">
+          <path fill="url(#k5-blue-onblack)" d="M14 66V38Q14 27 25 27H28V66ZM33 66V25Q33 14 44 14H47V55Q47 66 36 66ZM52 53V14H66V42Q66 53 55 53Z"/>
+        </g>
+      </g>
+    </g>
+    <g id="k5-blue-dark-win">
+      <use xlink:href="#k5-blue-dark" transform="translate(-6.4 -6.4) scale(1.16)"/>
+    </g>
+    <g id="k5-blue-light">
+      <path d="M30 8H50C58 8 63.35 8.7 67.25 12.75S72 22 72 30V50C72 58 71.15 63.2 67.25 67.25S58 72 50 72H30C22 72 16.65 71.3 12.75 67.25S8 58 8 50V30C8 22 8.85 16.8 12.75 12.75S22 8 30 8Z" fill="url(#k5-blue-day)" stroke="url(#k5-blue-thin)" stroke-opacity="1" stroke-width=".48"/>
+      <g transform="translate(13.6 13.6) scale(.66)">
+        <g opacity="0.13" transform="translate(0 .7)">
+          <g transform="matrix(1 0 -.32 1 12.8 0)">
+            <path fill="#000310" d="M14 66V38Q14 27 25 27H28V66ZM33 66V25Q33 14 44 14H47V55Q47 66 36 66ZM52 53V14H66V42Q66 53 55 53Z"/>
+          </g>
+        </g>
+        <g transform="matrix(1 0 -.32 1 12.8 0)">
+          <path fill="url(#k5-blue-onpaper)" d="M14 66V38Q14 27 25 27H28V66ZM33 66V25Q33 14 44 14H47V55Q47 66 36 66ZM52 53V14H66V42Q66 53 55 53Z"/>
+        </g>
+      </g>
+    </g>
+    <g id="k5-blue-light-win">
+      <use xlink:href="#k5-blue-light" transform="translate(-6.4 -6.4) scale(1.16)"/>
+    </g>
+    <g id="k5-blue-color">
+      <path d="M30 8H50C58 8 63.35 8.7 67.25 12.75S72 22 72 30V50C72 58 71.15 63.2 67.25 67.25S58 72 50 72H30C22 72 16.65 71.3 12.75 67.25S8 58 8 50V30C8 22 8.85 16.8 12.75 12.75S22 8 30 8Z" fill="url(#k5-blue-surface)" stroke="url(#k5-blue-shine)" stroke-opacity="0.26" stroke-width=".48"/>
+      <g transform="translate(13.6 13.6) scale(.66)">
+        <g opacity="0.13" transform="translate(0 .7)">
+          <g transform="matrix(1 0 -.32 1 12.8 0)">
+            <path fill="#000310" d="M14 66V38Q14 27 25 27H28V66ZM33 66V25Q33 14 44 14H47V55Q47 66 36 66ZM52 53V14H66V42Q66 53 55 53Z"/>
+          </g>
+        </g>
+        <g transform="matrix(1 0 -.32 1 12.8 0)">
+          <path fill="url(#k5-blue-oncolor)" d="M14 66V38Q14 27 25 27H28V66ZM33 66V25Q33 14 44 14H47V55Q47 66 36 66ZM52 53V14H66V42Q66 53 55 53Z"/>
+        </g>
+      </g>
+    </g>
+    <g id="k5-blue-color-win">
+      <use xlink:href="#k5-blue-color" transform="translate(-6.4 -6.4) scale(1.16)"/>
+    </g>
+    <linearGradient id="k5-jade-onpaper" x1="0.15" y1="1" x2="0.85" y2="0">
+      <stop offset="0" stop-color="#005D60"/>
+      <stop offset="0.5" stop-color="#008F83"/>
+      <stop offset="1" stop-color="#05B59D"/>
+    </linearGradient>
+    <linearGradient id="k5-jade-onblack" x1="0.15" y1="1" x2="0.85" y2="0">
+      <stop offset="0" stop-color="#07AC94"/>
+      <stop offset="0.5" stop-color="#33DDC0"/>
+      <stop offset="1" stop-color="#AEFFDA"/>
+    </linearGradient>
+    <linearGradient id="k5-jade-oncolor" x1="0.25" y1="1" x2="0.5" y2="0.03">
+      <stop offset="0" stop-color="#DEE9FF"/>
+      <stop offset="0.5" stop-color="#F9FCFF"/>
+      <stop offset="1" stop-color="#FFFFFF"/>
+    </linearGradient>
+    <linearGradient id="k5-jade-surface" x1="0.85" y1="1.05" x2="0.1" y2="-0.05">
+      <stop offset="0" stop-color="#004D50"/>
+      <stop offset="0.5" stop-color="#008377"/>
+      <stop offset="1" stop-color="#38C7A1"/>
+    </linearGradient>
+    <linearGradient id="k5-jade-night" x1="0.6" y1="1" x2="0.38" y2="0">
+      <stop offset="0" stop-color="#101115"/>
+      <stop offset="0.5" stop-color="#1B1D23"/>
+      <stop offset="1" stop-color="#32353E"/>
+    </linearGradient>
+    <linearGradient id="k5-jade-day" x1="0.65" y1="1" x2="0.4" y2="0">
+      <stop offset="0" stop-color="#EAECF1"/>
+      <stop offset="0.5" stop-color="#FBFBFC"/>
+      <stop offset="1" stop-color="#FFFFFF"/>
+    </linearGradient>
+    <linearGradient id="k5-jade-edge" x1="0.5" y1="1" x2="0.5" y2="0">
+      <stop offset="0" stop-color="#14151B"/>
+      <stop offset="0.5" stop-color="#3C414B"/>
+      <stop offset="1" stop-color="#727883"/>
+    </linearGradient>
+    <linearGradient id="k5-jade-thin" x1="0.5" y1="1" x2="0.5" y2="0">
+      <stop offset="0" stop-color="#BEC3CD"/>
+      <stop offset="0.5" stop-color="#DFE1E7"/>
+      <stop offset="1" stop-color="#DFE1E7"/>
+    </linearGradient>
+    <linearGradient id="k5-jade-shine" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#000000"/>
+      <stop offset="0.5" stop-color="#858894"/>
+      <stop offset="1" stop-color="#FFFFFF"/>
+    </linearGradient>
+    <g id="k5-jade-ink">
+      <g transform="matrix(1 0 -.32 1 12.8 0)">
+        <path fill="url(#k5-jade-onpaper)" d="M14 66V38Q14 27 25 27H28V66ZM33 66V25Q33 14 44 14H47V55Q47 66 36 66ZM52 53V14H66V42Q66 53 55 53Z"/>
+      </g>
+    </g>
+    <g id="k5-jade-glow">
+      <g transform="matrix(1 0 -.32 1 12.8 0)">
+        <path fill="url(#k5-jade-onblack)" d="M14 66V38Q14 27 25 27H28V66ZM33 66V25Q33 14 44 14H47V55Q47 66 36 66ZM52 53V14H66V42Q66 53 55 53Z"/>
+      </g>
+    </g>
+    <g id="k5-jade-paper-lock">
+      <use xlink:href="#k5-jade-ink" transform="translate(0 0) scale(1)"/>
+      <g transform="translate(84 8)" fill="#17181C">
+        <path fill-rule="evenodd" d="M1 52 17 6H27L43 52H34.3L31 41.7H12.9L9.6 52ZM15.2 34.6H28.7L22 13.7Z"/>
+        <path d="M47 6H54.7V52H47ZM61.9 18.5H69.6V52H61.9Z"/>
+        <circle cx="65.75" cy="9.4" r="4.5"/>
+        <path fill-rule="evenodd" d="M100.4 18.5H108V50.9C108 60.4 101.7 65.4 91.3 65.4C82.6 65.4 77.4 61.3 76.5 55.3H84.3C85.2 57.9 87.4 59.2 91.7 59.2C97.4 59.2 100.4 56.4 100.4 51.1V46C98.6 49.7 94.6 51.5 90 51.5C81.2 51.5 75.3 45.1 75.3 34.8C75.3 24.4 81.3 17.8 90 17.8C94.7 17.8 98.7 19.9 100.4 23.5ZM91.9 24.5C86.5 24.5 83.2 28.4 83.2 34.7C83.2 41 86.5 45 91.9 45C97.2 45 100.6 41 100.6 34.7C100.6 28.4 97.2 24.5 91.9 24.5Z"/>
+        <path d="M115 18.5H122.5V23.6C124.6 19.7 128.2 17.8 133.1 17.8C140.7 17.8 145.3 22.6 145.3 31.1V52H137.5V32.4C137.5 27.2 135.1 24.6 130.6 24.6C125.8 24.6 122.7 28.1 122.7 33.3V52H115Z"/>
+      </g>
+    </g>
+    <g id="k5-jade-night-lock">
+      <use xlink:href="#k5-jade-glow" transform="translate(0 0) scale(1)"/>
+      <g transform="translate(84 8)" fill="#F5F6F8">
+        <path fill-rule="evenodd" d="M1 52 17 6H27L43 52H34.3L31 41.7H12.9L9.6 52ZM15.2 34.6H28.7L22 13.7Z"/>
+        <path d="M47 6H54.7V52H47ZM61.9 18.5H69.6V52H61.9Z"/>
+        <circle cx="65.75" cy="9.4" r="4.5"/>
+        <path fill-rule="evenodd" d="M100.4 18.5H108V50.9C108 60.4 101.7 65.4 91.3 65.4C82.6 65.4 77.4 61.3 76.5 55.3H84.3C85.2 57.9 87.4 59.2 91.7 59.2C97.4 59.2 100.4 56.4 100.4 51.1V46C98.6 49.7 94.6 51.5 90 51.5C81.2 51.5 75.3 45.1 75.3 34.8C75.3 24.4 81.3 17.8 90 17.8C94.7 17.8 98.7 19.9 100.4 23.5ZM91.9 24.5C86.5 24.5 83.2 28.4 83.2 34.7C83.2 41 86.5 45 91.9 45C97.2 45 100.6 41 100.6 34.7C100.6 28.4 97.2 24.5 91.9 24.5Z"/>
+        <path d="M115 18.5H122.5V23.6C124.6 19.7 128.2 17.8 133.1 17.8C140.7 17.8 145.3 22.6 145.3 31.1V52H137.5V32.4C137.5 27.2 135.1 24.6 130.6 24.6C125.8 24.6 122.7 28.1 122.7 33.3V52H115Z"/>
+      </g>
+    </g>
+    <g id="k5-jade-dark">
+      <path d="M30 8H50C58 8 63.35 8.7 67.25 12.75S72 22 72 30V50C72 58 71.15 63.2 67.25 67.25S58 72 50 72H30C22 72 16.65 71.3 12.75 67.25S8 58 8 50V30C8 22 8.85 16.8 12.75 12.75S22 8 30 8Z" fill="url(#k5-jade-night)" stroke="url(#k5-jade-edge)" stroke-opacity="1" stroke-width=".48"/>
+      <g transform="translate(13.6 13.6) scale(.66)">
+        <g opacity="0.28" transform="translate(0 .7)">
+          <g transform="matrix(1 0 -.32 1 12.8 0)">
+            <path fill="#000310" d="M14 66V38Q14 27 25 27H28V66ZM33 66V25Q33 14 44 14H47V55Q47 66 36 66ZM52 53V14H66V42Q66 53 55 53Z"/>
+          </g>
+        </g>
+        <g transform="matrix(1 0 -.32 1 12.8 0)">
+          <path fill="url(#k5-jade-onblack)" d="M14 66V38Q14 27 25 27H28V66ZM33 66V25Q33 14 44 14H47V55Q47 66 36 66ZM52 53V14H66V42Q66 53 55 53Z"/>
+        </g>
+      </g>
+    </g>
+    <g id="k5-jade-dark-win">
+      <use xlink:href="#k5-jade-dark" transform="translate(-6.4 -6.4) scale(1.16)"/>
+    </g>
+    <g id="k5-jade-light">
+      <path d="M30 8H50C58 8 63.35 8.7 67.25 12.75S72 22 72 30V50C72 58 71.15 63.2 67.25 67.25S58 72 50 72H30C22 72 16.65 71.3 12.75 67.25S8 58 8 50V30C8 22 8.85 16.8 12.75 12.75S22 8 30 8Z" fill="url(#k5-jade-day)" stroke="url(#k5-jade-thin)" stroke-opacity="1" stroke-width=".48"/>
+      <g transform="translate(13.6 13.6) scale(.66)">
+        <g opacity="0.13" transform="translate(0 .7)">
+          <g transform="matrix(1 0 -.32 1 12.8 0)">
+            <path fill="#000310" d="M14 66V38Q14 27 25 27H28V66ZM33 66V25Q33 14 44 14H47V55Q47 66 36 66ZM52 53V14H66V42Q66 53 55 53Z"/>
+          </g>
+        </g>
+        <g transform="matrix(1 0 -.32 1 12.8 0)">
+          <path fill="url(#k5-jade-onpaper)" d="M14 66V38Q14 27 25 27H28V66ZM33 66V25Q33 14 44 14H47V55Q47 66 36 66ZM52 53V14H66V42Q66 53 55 53Z"/>
+        </g>
+      </g>
+    </g>
+    <g id="k5-jade-light-win">
+      <use xlink:href="#k5-jade-light" transform="translate(-6.4 -6.4) scale(1.16)"/>
+    </g>
+    <g id="k5-jade-color">
+      <path d="M30 8H50C58 8 63.35 8.7 67.25 12.75S72 22 72 30V50C72 58 71.15 63.2 67.25 67.25S58 72 50 72H30C22 72 16.65 71.3 12.75 67.25S8 58 8 50V30C8 22 8.85 16.8 12.75 12.75S22 8 30 8Z" fill="url(#k5-jade-surface)" stroke="url(#k5-jade-shine)" stroke-opacity="0.26" stroke-width=".48"/>
+      <g transform="translate(13.6 13.6) scale(.66)">
+        <g opacity="0.13" transform="translate(0 .7)">
+          <g transform="matrix(1 0 -.32 1 12.8 0)">
+            <path fill="#000310" d="M14 66V38Q14 27 25 27H28V66ZM33 66V25Q33 14 44 14H47V55Q47 66 36 66ZM52 53V14H66V42Q66 53 55 53Z"/>
+          </g>
+        </g>
+        <g transform="matrix(1 0 -.32 1 12.8 0)">
+          <path fill="url(#k5-jade-oncolor)" d="M14 66V38Q14 27 25 27H28V66ZM33 66V25Q33 14 44 14H47V55Q47 66 36 66ZM52 53V14H66V42Q66 53 55 53Z"/>
+        </g>
+      </g>
+    </g>
+    <g id="k5-jade-color-win">
+      <use xlink:href="#k5-jade-color" transform="translate(-6.4 -6.4) scale(1.16)"/>
+    </g>
+    <linearGradient id="k5-ember-onpaper" x1="0.15" y1="1" x2="0.85" y2="0">
+      <stop offset="0" stop-color="#D44110"/>
+      <stop offset="0.5" stop-color="#F56012"/>
+      <stop offset="1" stop-color="#FFA42A"/>
+    </linearGradient>
+    <linearGradient id="k5-ember-onblack" x1="0.15" y1="1" x2="0.85" y2="0">
+      <stop offset="0" stop-color="#FF631D"/>
+      <stop offset="0.5" stop-color="#FF9E32"/>
+      <stop offset="1" stop-color="#FFE388"/>
+    </linearGradient>
+    <linearGradient id="k5-ember-oncolor" x1="0.25" y1="1" x2="0.5" y2="0.03">
+      <stop offset="0" stop-color="#DEE9FF"/>
+      <stop offset="0.5" stop-color="#F9FCFF"/>
+      <stop offset="1" stop-color="#FFFFFF"/>
+    </linearGradient>
+    <linearGradient id="k5-ember-surface" x1="0.85" y1="1.05" x2="0.1" y2="-0.05">
+      <stop offset="0" stop-color="#BB300B"/>
+      <stop offset="0.5" stop-color="#F35717"/>
+      <stop offset="1" stop-color="#FFA341"/>
+    </linearGradient>
+    <linearGradient id="k5-ember-night" x1="0.6" y1="1" x2="0.38" y2="0">
+      <stop offset="0" stop-color="#101115"/>
+      <stop offset="0.5" stop-color="#1B1D23"/>
+      <stop offset="1" stop-color="#32353E"/>
+    </linearGradient>
+    <linearGradient id="k5-ember-day" x1="0.65" y1="1" x2="0.4" y2="0">
+      <stop offset="0" stop-color="#EAECF1"/>
+      <stop offset="0.5" stop-color="#FBFBFC"/>
+      <stop offset="1" stop-color="#FFFFFF"/>
+    </linearGradient>
+    <linearGradient id="k5-ember-edge" x1="0.5" y1="1" x2="0.5" y2="0">
+      <stop offset="0" stop-color="#14151B"/>
+      <stop offset="0.5" stop-color="#3C414B"/>
+      <stop offset="1" stop-color="#727883"/>
+    </linearGradient>
+    <linearGradient id="k5-ember-thin" x1="0.5" y1="1" x2="0.5" y2="0">
+      <stop offset="0" stop-color="#BEC3CD"/>
+      <stop offset="0.5" stop-color="#DFE1E7"/>
+      <stop offset="1" stop-color="#DFE1E7"/>
+    </linearGradient>
+    <linearGradient id="k5-ember-shine" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#000000"/>
+      <stop offset="0.5" stop-color="#858894"/>
+      <stop offset="1" stop-color="#FFFFFF"/>
+    </linearGradient>
+    <g id="k5-ember-ink">
+      <g transform="matrix(1 0 -.32 1 12.8 0)">
+        <path fill="url(#k5-ember-onpaper)" d="M14 66V38Q14 27 25 27H28V66ZM33 66V25Q33 14 44 14H47V55Q47 66 36 66ZM52 53V14H66V42Q66 53 55 53Z"/>
+      </g>
+    </g>
+    <g id="k5-ember-glow">
+      <g transform="matrix(1 0 -.32 1 12.8 0)">
+        <path fill="url(#k5-ember-onblack)" d="M14 66V38Q14 27 25 27H28V66ZM33 66V25Q33 14 44 14H47V55Q47 66 36 66ZM52 53V14H66V42Q66 53 55 53Z"/>
+      </g>
+    </g>
+    <g id="k5-ember-paper-lock">
+      <use xlink:href="#k5-ember-ink" transform="translate(0 0) scale(1)"/>
+      <g transform="translate(84 8)" fill="#17181C">
+        <path fill-rule="evenodd" d="M1 52 17 6H27L43 52H34.3L31 41.7H12.9L9.6 52ZM15.2 34.6H28.7L22 13.7Z"/>
+        <path d="M47 6H54.7V52H47ZM61.9 18.5H69.6V52H61.9Z"/>
+        <circle cx="65.75" cy="9.4" r="4.5"/>
+        <path fill-rule="evenodd" d="M100.4 18.5H108V50.9C108 60.4 101.7 65.4 91.3 65.4C82.6 65.4 77.4 61.3 76.5 55.3H84.3C85.2 57.9 87.4 59.2 91.7 59.2C97.4 59.2 100.4 56.4 100.4 51.1V46C98.6 49.7 94.6 51.5 90 51.5C81.2 51.5 75.3 45.1 75.3 34.8C75.3 24.4 81.3 17.8 90 17.8C94.7 17.8 98.7 19.9 100.4 23.5ZM91.9 24.5C86.5 24.5 83.2 28.4 83.2 34.7C83.2 41 86.5 45 91.9 45C97.2 45 100.6 41 100.6 34.7C100.6 28.4 97.2 24.5 91.9 24.5Z"/>
+        <path d="M115 18.5H122.5V23.6C124.6 19.7 128.2 17.8 133.1 17.8C140.7 17.8 145.3 22.6 145.3 31.1V52H137.5V32.4C137.5 27.2 135.1 24.6 130.6 24.6C125.8 24.6 122.7 28.1 122.7 33.3V52H115Z"/>
+      </g>
+    </g>
+    <g id="k5-ember-night-lock">
+      <use xlink:href="#k5-ember-glow" transform="translate(0 0) scale(1)"/>
+      <g transform="translate(84 8)" fill="#F5F6F8">
+        <path fill-rule="evenodd" d="M1 52 17 6H27L43 52H34.3L31 41.7H12.9L9.6 52ZM15.2 34.6H28.7L22 13.7Z"/>
+        <path d="M47 6H54.7V52H47ZM61.9 18.5H69.6V52H61.9Z"/>
+        <circle cx="65.75" cy="9.4" r="4.5"/>
+        <path fill-rule="evenodd" d="M100.4 18.5H108V50.9C108 60.4 101.7 65.4 91.3 65.4C82.6 65.4 77.4 61.3 76.5 55.3H84.3C85.2 57.9 87.4 59.2 91.7 59.2C97.4 59.2 100.4 56.4 100.4 51.1V46C98.6 49.7 94.6 51.5 90 51.5C81.2 51.5 75.3 45.1 75.3 34.8C75.3 24.4 81.3 17.8 90 17.8C94.7 17.8 98.7 19.9 100.4 23.5ZM91.9 24.5C86.5 24.5 83.2 28.4 83.2 34.7C83.2 41 86.5 45 91.9 45C97.2 45 100.6 41 100.6 34.7C100.6 28.4 97.2 24.5 91.9 24.5Z"/>
+        <path d="M115 18.5H122.5V23.6C124.6 19.7 128.2 17.8 133.1 17.8C140.7 17.8 145.3 22.6 145.3 31.1V52H137.5V32.4C137.5 27.2 135.1 24.6 130.6 24.6C125.8 24.6 122.7 28.1 122.7 33.3V52H115Z"/>
+      </g>
+    </g>
+    <g id="k5-ember-dark">
+      <path d="M30 8H50C58 8 63.35 8.7 67.25 12.75S72 22 72 30V50C72 58 71.15 63.2 67.25 67.25S58 72 50 72H30C22 72 16.65 71.3 12.75 67.25S8 58 8 50V30C8 22 8.85 16.8 12.75 12.75S22 8 30 8Z" fill="url(#k5-ember-night)" stroke="url(#k5-ember-edge)" stroke-opacity="1" stroke-width=".48"/>
+      <g transform="translate(13.6 13.6) scale(.66)">
+        <g opacity="0.28" transform="translate(0 .7)">
+          <g transform="matrix(1 0 -.32 1 12.8 0)">
+            <path fill="#000310" d="M14 66V38Q14 27 25 27H28V66ZM33 66V25Q33 14 44 14H47V55Q47 66 36 66ZM52 53V14H66V42Q66 53 55 53Z"/>
+          </g>
+        </g>
+        <g transform="matrix(1 0 -.32 1 12.8 0)">
+          <path fill="url(#k5-ember-onblack)" d="M14 66V38Q14 27 25 27H28V66ZM33 66V25Q33 14 44 14H47V55Q47 66 36 66ZM52 53V14H66V42Q66 53 55 53Z"/>
+        </g>
+      </g>
+    </g>
+    <g id="k5-ember-dark-win">
+      <use xlink:href="#k5-ember-dark" transform="translate(-6.4 -6.4) scale(1.16)"/>
+    </g>
+    <g id="k5-ember-light">
+      <path d="M30 8H50C58 8 63.35 8.7 67.25 12.75S72 22 72 30V50C72 58 71.15 63.2 67.25 67.25S58 72 50 72H30C22 72 16.65 71.3 12.75 67.25S8 58 8 50V30C8 22 8.85 16.8 12.75 12.75S22 8 30 8Z" fill="url(#k5-ember-day)" stroke="url(#k5-ember-thin)" stroke-opacity="1" stroke-width=".48"/>
+      <g transform="translate(13.6 13.6) scale(.66)">
+        <g opacity="0.13" transform="translate(0 .7)">
+          <g transform="matrix(1 0 -.32 1 12.8 0)">
+            <path fill="#000310" d="M14 66V38Q14 27 25 27H28V66ZM33 66V25Q33 14 44 14H47V55Q47 66 36 66ZM52 53V14H66V42Q66 53 55 53Z"/>
+          </g>
+        </g>
+        <g transform="matrix(1 0 -.32 1 12.8 0)">
+          <path fill="url(#k5-ember-onpaper)" d="M14 66V38Q14 27 25 27H28V66ZM33 66V25Q33 14 44 14H47V55Q47 66 36 66ZM52 53V14H66V42Q66 53 55 53Z"/>
+        </g>
+      </g>
+    </g>
+    <g id="k5-ember-light-win">
+      <use xlink:href="#k5-ember-light" transform="translate(-6.4 -6.4) scale(1.16)"/>
+    </g>
+    <g id="k5-ember-color">
+      <path d="M30 8H50C58 8 63.35 8.7 67.25 12.75S72 22 72 30V50C72 58 71.15 63.2 67.25 67.25S58 72 50 72H30C22 72 16.65 71.3 12.75 67.25S8 58 8 50V30C8 22 8.85 16.8 12.75 12.75S22 8 30 8Z" fill="url(#k5-ember-surface)" stroke="url(#k5-ember-shine)" stroke-opacity="0.26" stroke-width=".48"/>
+      <g transform="translate(13.6 13.6) scale(.66)">
+        <g opacity="0.13" transform="translate(0 .7)">
+          <g transform="matrix(1 0 -.32 1 12.8 0)">
+            <path fill="#000310" d="M14 66V38Q14 27 25 27H28V66ZM33 66V25Q33 14 44 14H47V55Q47 66 36 66ZM52 53V14H66V42Q66 53 55 53Z"/>
+          </g>
+        </g>
+        <g transform="matrix(1 0 -.32 1 12.8 0)">
+          <path fill="url(#k5-ember-oncolor)" d="M14 66V38Q14 27 25 27H28V66ZM33 66V25Q33 14 44 14H47V55Q47 66 36 66ZM52 53V14H66V42Q66 53 55 53Z"/>
+        </g>
+      </g>
+    </g>
+    <g id="k5-ember-color-win">
+      <use xlink:href="#k5-ember-color" transform="translate(-6.4 -6.4) scale(1.16)"/>
+    </g>
+    <linearGradient id="k5-iris-onpaper" x1="0.15" y1="1" x2="0.85" y2="0">
+      <stop offset="0" stop-color="#4332BA"/>
+      <stop offset="0.5" stop-color="#7352DE"/>
+      <stop offset="1" stop-color="#B581F3"/>
+    </linearGradient>
+    <linearGradient id="k5-iris-onblack" x1="0.15" y1="1" x2="0.85" y2="0">
+      <stop offset="0" stop-color="#8564F1"/>
+      <stop offset="0.5" stop-color="#B296FF"/>
+      <stop offset="1" stop-color="#FFC0F5"/>
+    </linearGradient>
+    <linearGradient id="k5-iris-oncolor" x1="0.25" y1="1" x2="0.5" y2="0.03">
+      <stop offset="0" stop-color="#DEE9FF"/>
+      <stop offset="0.5" stop-color="#F9FCFF"/>
+      <stop offset="1" stop-color="#FFFFFF"/>
+    </linearGradient>
+    <linearGradient id="k5-iris-surface" x1="0.85" y1="1.05" x2="0.1" y2="-0.05">
+      <stop offset="0" stop-color="#37268C"/>
+      <stop offset="0.5" stop-color="#6846D9"/>
+      <stop offset="1" stop-color="#B190FC"/>
+    </linearGradient>
+    <linearGradient id="k5-iris-night" x1="0.6" y1="1" x2="0.38" y2="0">
+      <stop offset="0" stop-color="#101115"/>
+      <stop offset="0.5" stop-color="#1B1D23"/>
+      <stop offset="1" stop-color="#32353E"/>
+    </linearGradient>
+    <linearGradient id="k5-iris-day" x1="0.65" y1="1" x2="0.4" y2="0">
+      <stop offset="0" stop-color="#EAECF1"/>
+      <stop offset="0.5" stop-color="#FBFBFC"/>
+      <stop offset="1" stop-color="#FFFFFF"/>
+    </linearGradient>
+    <linearGradient id="k5-iris-edge" x1="0.5" y1="1" x2="0.5" y2="0">
+      <stop offset="0" stop-color="#14151B"/>
+      <stop offset="0.5" stop-color="#3C414B"/>
+      <stop offset="1" stop-color="#727883"/>
+    </linearGradient>
+    <linearGradient id="k5-iris-thin" x1="0.5" y1="1" x2="0.5" y2="0">
+      <stop offset="0" stop-color="#BEC3CD"/>
+      <stop offset="0.5" stop-color="#DFE1E7"/>
+      <stop offset="1" stop-color="#DFE1E7"/>
+    </linearGradient>
+    <linearGradient id="k5-iris-shine" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#000000"/>
+      <stop offset="0.5" stop-color="#858894"/>
+      <stop offset="1" stop-color="#FFFFFF"/>
+    </linearGradient>
+    <g id="k5-iris-ink">
+      <g transform="matrix(1 0 -.32 1 12.8 0)">
+        <path fill="url(#k5-iris-onpaper)" d="M14 66V38Q14 27 25 27H28V66ZM33 66V25Q33 14 44 14H47V55Q47 66 36 66ZM52 53V14H66V42Q66 53 55 53Z"/>
+      </g>
+    </g>
+    <g id="k5-iris-glow">
+      <g transform="matrix(1 0 -.32 1 12.8 0)">
+        <path fill="url(#k5-iris-onblack)" d="M14 66V38Q14 27 25 27H28V66ZM33 66V25Q33 14 44 14H47V55Q47 66 36 66ZM52 53V14H66V42Q66 53 55 53Z"/>
+      </g>
+    </g>
+    <g id="k5-iris-paper-lock">
+      <use xlink:href="#k5-iris-ink" transform="translate(0 0) scale(1)"/>
+      <g transform="translate(84 8)" fill="#17181C">
+        <path fill-rule="evenodd" d="M1 52 17 6H27L43 52H34.3L31 41.7H12.9L9.6 52ZM15.2 34.6H28.7L22 13.7Z"/>
+        <path d="M47 6H54.7V52H47ZM61.9 18.5H69.6V52H61.9Z"/>
+        <circle cx="65.75" cy="9.4" r="4.5"/>
+        <path fill-rule="evenodd" d="M100.4 18.5H108V50.9C108 60.4 101.7 65.4 91.3 65.4C82.6 65.4 77.4 61.3 76.5 55.3H84.3C85.2 57.9 87.4 59.2 91.7 59.2C97.4 59.2 100.4 56.4 100.4 51.1V46C98.6 49.7 94.6 51.5 90 51.5C81.2 51.5 75.3 45.1 75.3 34.8C75.3 24.4 81.3 17.8 90 17.8C94.7 17.8 98.7 19.9 100.4 23.5ZM91.9 24.5C86.5 24.5 83.2 28.4 83.2 34.7C83.2 41 86.5 45 91.9 45C97.2 45 100.6 41 100.6 34.7C100.6 28.4 97.2 24.5 91.9 24.5Z"/>
+        <path d="M115 18.5H122.5V23.6C124.6 19.7 128.2 17.8 133.1 17.8C140.7 17.8 145.3 22.6 145.3 31.1V52H137.5V32.4C137.5 27.2 135.1 24.6 130.6 24.6C125.8 24.6 122.7 28.1 122.7 33.3V52H115Z"/>
+      </g>
+    </g>
+    <g id="k5-iris-night-lock">
+      <use xlink:href="#k5-iris-glow" transform="translate(0 0) scale(1)"/>
+      <g transform="translate(84 8)" fill="#F5F6F8">
+        <path fill-rule="evenodd" d="M1 52 17 6H27L43 52H34.3L31 41.7H12.9L9.6 52ZM15.2 34.6H28.7L22 13.7Z"/>
+        <path d="M47 6H54.7V52H47ZM61.9 18.5H69.6V52H61.9Z"/>
+        <circle cx="65.75" cy="9.4" r="4.5"/>
+        <path fill-rule="evenodd" d="M100.4 18.5H108V50.9C108 60.4 101.7 65.4 91.3 65.4C82.6 65.4 77.4 61.3 76.5 55.3H84.3C85.2 57.9 87.4 59.2 91.7 59.2C97.4 59.2 100.4 56.4 100.4 51.1V46C98.6 49.7 94.6 51.5 90 51.5C81.2 51.5 75.3 45.1 75.3 34.8C75.3 24.4 81.3 17.8 90 17.8C94.7 17.8 98.7 19.9 100.4 23.5ZM91.9 24.5C86.5 24.5 83.2 28.4 83.2 34.7C83.2 41 86.5 45 91.9 45C97.2 45 100.6 41 100.6 34.7C100.6 28.4 97.2 24.5 91.9 24.5Z"/>
+        <path d="M115 18.5H122.5V23.6C124.6 19.7 128.2 17.8 133.1 17.8C140.7 17.8 145.3 22.6 145.3 31.1V52H137.5V32.4C137.5 27.2 135.1 24.6 130.6 24.6C125.8 24.6 122.7 28.1 122.7 33.3V52H115Z"/>
+      </g>
+    </g>
+    <g id="k5-iris-dark">
+      <path d="M30 8H50C58 8 63.35 8.7 67.25 12.75S72 22 72 30V50C72 58 71.15 63.2 67.25 67.25S58 72 50 72H30C22 72 16.65 71.3 12.75 67.25S8 58 8 50V30C8 22 8.85 16.8 12.75 12.75S22 8 30 8Z" fill="url(#k5-iris-night)" stroke="url(#k5-iris-edge)" stroke-opacity="1" stroke-width=".48"/>
+      <g transform="translate(13.6 13.6) scale(.66)">
+        <g opacity="0.28" transform="translate(0 .7)">
+          <g transform="matrix(1 0 -.32 1 12.8 0)">
+            <path fill="#000310" d="M14 66V38Q14 27 25 27H28V66ZM33 66V25Q33 14 44 14H47V55Q47 66 36 66ZM52 53V14H66V42Q66 53 55 53Z"/>
+          </g>
+        </g>
+        <g transform="matrix(1 0 -.32 1 12.8 0)">
+          <path fill="url(#k5-iris-onblack)" d="M14 66V38Q14 27 25 27H28V66ZM33 66V25Q33 14 44 14H47V55Q47 66 36 66ZM52 53V14H66V42Q66 53 55 53Z"/>
+        </g>
+      </g>
+    </g>
+    <g id="k5-iris-dark-win">
+      <use xlink:href="#k5-iris-dark" transform="translate(-6.4 -6.4) scale(1.16)"/>
+    </g>
+    <g id="k5-iris-light">
+      <path d="M30 8H50C58 8 63.35 8.7 67.25 12.75S72 22 72 30V50C72 58 71.15 63.2 67.25 67.25S58 72 50 72H30C22 72 16.65 71.3 12.75 67.25S8 58 8 50V30C8 22 8.85 16.8 12.75 12.75S22 8 30 8Z" fill="url(#k5-iris-day)" stroke="url(#k5-iris-thin)" stroke-opacity="1" stroke-width=".48"/>
+      <g transform="translate(13.6 13.6) scale(.66)">
+        <g opacity="0.13" transform="translate(0 .7)">
+          <g transform="matrix(1 0 -.32 1 12.8 0)">
+            <path fill="#000310" d="M14 66V38Q14 27 25 27H28V66ZM33 66V25Q33 14 44 14H47V55Q47 66 36 66ZM52 53V14H66V42Q66 53 55 53Z"/>
+          </g>
+        </g>
+        <g transform="matrix(1 0 -.32 1 12.8 0)">
+          <path fill="url(#k5-iris-onpaper)" d="M14 66V38Q14 27 25 27H28V66ZM33 66V25Q33 14 44 14H47V55Q47 66 36 66ZM52 53V14H66V42Q66 53 55 53Z"/>
+        </g>
+      </g>
+    </g>
+    <g id="k5-iris-light-win">
+      <use xlink:href="#k5-iris-light" transform="translate(-6.4 -6.4) scale(1.16)"/>
+    </g>
+    <g id="k5-iris-color">
+      <path d="M30 8H50C58 8 63.35 8.7 67.25 12.75S72 22 72 30V50C72 58 71.15 63.2 67.25 67.25S58 72 50 72H30C22 72 16.65 71.3 12.75 67.25S8 58 8 50V30C8 22 8.85 16.8 12.75 12.75S22 8 30 8Z" fill="url(#k5-iris-surface)" stroke="url(#k5-iris-shine)" stroke-opacity="0.26" stroke-width=".48"/>
+      <g transform="translate(13.6 13.6) scale(.66)">
+        <g opacity="0.13" transform="translate(0 .7)">
+          <g transform="matrix(1 0 -.32 1 12.8 0)">
+            <path fill="#000310" d="M14 66V38Q14 27 25 27H28V66ZM33 66V25Q33 14 44 14H47V55Q47 66 36 66ZM52 53V14H66V42Q66 53 55 53Z"/>
+          </g>
+        </g>
+        <g transform="matrix(1 0 -.32 1 12.8 0)">
+          <path fill="url(#k5-iris-oncolor)" d="M14 66V38Q14 27 25 27H28V66ZM33 66V25Q33 14 44 14H47V55Q47 66 36 66ZM52 53V14H66V42Q66 53 55 53Z"/>
+        </g>
+      </g>
+    </g>
+    <g id="k5-iris-color-win">
+      <use xlink:href="#k5-iris-color" transform="translate(-6.4 -6.4) scale(1.16)"/>
+    </g>
+    <linearGradient id="k5-ink-onpaper" x1="0.15" y1="1" x2="0.85" y2="0">
+      <stop offset="0" stop-color="#101116"/>
+      <stop offset="0.5" stop-color="#292B30"/>
+      <stop offset="1" stop-color="#606674"/>
+    </linearGradient>
+    <linearGradient id="k5-ink-onblack" x1="0.15" y1="1" x2="0.85" y2="0">
+      <stop offset="0" stop-color="#969EAD"/>
+      <stop offset="0.5" stop-color="#D2D7E1"/>
+      <stop offset="1" stop-color="#FFFFFF"/>
+    </linearGradient>
+    <linearGradient id="k5-ink-oncolor" x1="0.25" y1="1" x2="0.5" y2="0.03">
+      <stop offset="0" stop-color="#DEE9FF"/>
+      <stop offset="0.5" stop-color="#F9FCFF"/>
+      <stop offset="1" stop-color="#FFFFFF"/>
+    </linearGradient>
+    <linearGradient id="k5-ink-surface" x1="0.85" y1="1.05" x2="0.1" y2="-0.05">
+      <stop offset="0" stop-color="#101114"/>
+      <stop offset="0.5" stop-color="#28292E"/>
+      <stop offset="1" stop-color="#5B5E68"/>
+    </linearGradient>
+    <linearGradient id="k5-ink-night" x1="0.6" y1="1" x2="0.38" y2="0">
+      <stop offset="0" stop-color="#101115"/>
+      <stop offset="0.5" stop-color="#1B1D23"/>
+      <stop offset="1" stop-color="#32353E"/>
+    </linearGradient>
+    <linearGradient id="k5-ink-day" x1="0.65" y1="1" x2="0.4" y2="0">
+      <stop offset="0" stop-color="#EAECF1"/>
+      <stop offset="0.5" stop-color="#FBFBFC"/>
+      <stop offset="1" stop-color="#FFFFFF"/>
+    </linearGradient>
+    <linearGradient id="k5-ink-edge" x1="0.5" y1="1" x2="0.5" y2="0">
+      <stop offset="0" stop-color="#14151B"/>
+      <stop offset="0.5" stop-color="#3C414B"/>
+      <stop offset="1" stop-color="#727883"/>
+    </linearGradient>
+    <linearGradient id="k5-ink-thin" x1="0.5" y1="1" x2="0.5" y2="0">
+      <stop offset="0" stop-color="#BEC3CD"/>
+      <stop offset="0.5" stop-color="#DFE1E7"/>
+      <stop offset="1" stop-color="#DFE1E7"/>
+    </linearGradient>
+    <linearGradient id="k5-ink-shine" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#000000"/>
+      <stop offset="0.5" stop-color="#858894"/>
+      <stop offset="1" stop-color="#FFFFFF"/>
+    </linearGradient>
+    <g id="k5-ink-ink">
+      <g transform="matrix(1 0 -.32 1 12.8 0)">
+        <path fill="url(#k5-ink-onpaper)" d="M14 66V38Q14 27 25 27H28V66ZM33 66V25Q33 14 44 14H47V55Q47 66 36 66ZM52 53V14H66V42Q66 53 55 53Z"/>
+      </g>
+    </g>
+    <g id="k5-ink-glow">
+      <g transform="matrix(1 0 -.32 1 12.8 0)">
+        <path fill="url(#k5-ink-onblack)" d="M14 66V38Q14 27 25 27H28V66ZM33 66V25Q33 14 44 14H47V55Q47 66 36 66ZM52 53V14H66V42Q66 53 55 53Z"/>
+      </g>
+    </g>
+    <g id="k5-ink-paper-lock">
+      <use xlink:href="#k5-ink-ink" transform="translate(0 0) scale(1)"/>
+      <g transform="translate(84 8)" fill="#17181C">
+        <path fill-rule="evenodd" d="M1 52 17 6H27L43 52H34.3L31 41.7H12.9L9.6 52ZM15.2 34.6H28.7L22 13.7Z"/>
+        <path d="M47 6H54.7V52H47ZM61.9 18.5H69.6V52H61.9Z"/>
+        <circle cx="65.75" cy="9.4" r="4.5"/>
+        <path fill-rule="evenodd" d="M100.4 18.5H108V50.9C108 60.4 101.7 65.4 91.3 65.4C82.6 65.4 77.4 61.3 76.5 55.3H84.3C85.2 57.9 87.4 59.2 91.7 59.2C97.4 59.2 100.4 56.4 100.4 51.1V46C98.6 49.7 94.6 51.5 90 51.5C81.2 51.5 75.3 45.1 75.3 34.8C75.3 24.4 81.3 17.8 90 17.8C94.7 17.8 98.7 19.9 100.4 23.5ZM91.9 24.5C86.5 24.5 83.2 28.4 83.2 34.7C83.2 41 86.5 45 91.9 45C97.2 45 100.6 41 100.6 34.7C100.6 28.4 97.2 24.5 91.9 24.5Z"/>
+        <path d="M115 18.5H122.5V23.6C124.6 19.7 128.2 17.8 133.1 17.8C140.7 17.8 145.3 22.6 145.3 31.1V52H137.5V32.4C137.5 27.2 135.1 24.6 130.6 24.6C125.8 24.6 122.7 28.1 122.7 33.3V52H115Z"/>
+      </g>
+    </g>
+    <g id="k5-ink-night-lock">
+      <use xlink:href="#k5-ink-glow" transform="translate(0 0) scale(1)"/>
+      <g transform="translate(84 8)" fill="#F5F6F8">
+        <path fill-rule="evenodd" d="M1 52 17 6H27L43 52H34.3L31 41.7H12.9L9.6 52ZM15.2 34.6H28.7L22 13.7Z"/>
+        <path d="M47 6H54.7V52H47ZM61.9 18.5H69.6V52H61.9Z"/>
+        <circle cx="65.75" cy="9.4" r="4.5"/>
+        <path fill-rule="evenodd" d="M100.4 18.5H108V50.9C108 60.4 101.7 65.4 91.3 65.4C82.6 65.4 77.4 61.3 76.5 55.3H84.3C85.2 57.9 87.4 59.2 91.7 59.2C97.4 59.2 100.4 56.4 100.4 51.1V46C98.6 49.7 94.6 51.5 90 51.5C81.2 51.5 75.3 45.1 75.3 34.8C75.3 24.4 81.3 17.8 90 17.8C94.7 17.8 98.7 19.9 100.4 23.5ZM91.9 24.5C86.5 24.5 83.2 28.4 83.2 34.7C83.2 41 86.5 45 91.9 45C97.2 45 100.6 41 100.6 34.7C100.6 28.4 97.2 24.5 91.9 24.5Z"/>
+        <path d="M115 18.5H122.5V23.6C124.6 19.7 128.2 17.8 133.1 17.8C140.7 17.8 145.3 22.6 145.3 31.1V52H137.5V32.4C137.5 27.2 135.1 24.6 130.6 24.6C125.8 24.6 122.7 28.1 122.7 33.3V52H115Z"/>
+      </g>
+    </g>
+    <g id="k5-ink-dark">
+      <path d="M30 8H50C58 8 63.35 8.7 67.25 12.75S72 22 72 30V50C72 58 71.15 63.2 67.25 67.25S58 72 50 72H30C22 72 16.65 71.3 12.75 67.25S8 58 8 50V30C8 22 8.85 16.8 12.75 12.75S22 8 30 8Z" fill="url(#k5-ink-night)" stroke="url(#k5-ink-edge)" stroke-opacity="1" stroke-width=".48"/>
+      <g transform="translate(13.6 13.6) scale(.66)">
+        <g opacity="0.28" transform="translate(0 .7)">
+          <g transform="matrix(1 0 -.32 1 12.8 0)">
+            <path fill="#000310" d="M14 66V38Q14 27 25 27H28V66ZM33 66V25Q33 14 44 14H47V55Q47 66 36 66ZM52 53V14H66V42Q66 53 55 53Z"/>
+          </g>
+        </g>
+        <g transform="matrix(1 0 -.32 1 12.8 0)">
+          <path fill="url(#k5-ink-onblack)" d="M14 66V38Q14 27 25 27H28V66ZM33 66V25Q33 14 44 14H47V55Q47 66 36 66ZM52 53V14H66V42Q66 53 55 53Z"/>
+        </g>
+      </g>
+    </g>
+    <g id="k5-ink-dark-win">
+      <use xlink:href="#k5-ink-dark" transform="translate(-6.4 -6.4) scale(1.16)"/>
+    </g>
+    <g id="k5-ink-light">
+      <path d="M30 8H50C58 8 63.35 8.7 67.25 12.75S72 22 72 30V50C72 58 71.15 63.2 67.25 67.25S58 72 50 72H30C22 72 16.65 71.3 12.75 67.25S8 58 8 50V30C8 22 8.85 16.8 12.75 12.75S22 8 30 8Z" fill="url(#k5-ink-day)" stroke="url(#k5-ink-thin)" stroke-opacity="1" stroke-width=".48"/>
+      <g transform="translate(13.6 13.6) scale(.66)">
+        <g opacity="0.13" transform="translate(0 .7)">
+          <g transform="matrix(1 0 -.32 1 12.8 0)">
+            <path fill="#000310" d="M14 66V38Q14 27 25 27H28V66ZM33 66V25Q33 14 44 14H47V55Q47 66 36 66ZM52 53V14H66V42Q66 53 55 53Z"/>
+          </g>
+        </g>
+        <g transform="matrix(1 0 -.32 1 12.8 0)">
+          <path fill="url(#k5-ink-onpaper)" d="M14 66V38Q14 27 25 27H28V66ZM33 66V25Q33 14 44 14H47V55Q47 66 36 66ZM52 53V14H66V42Q66 53 55 53Z"/>
+        </g>
+      </g>
+    </g>
+    <g id="k5-ink-light-win">
+      <use xlink:href="#k5-ink-light" transform="translate(-6.4 -6.4) scale(1.16)"/>
+    </g>
+    <g id="k5-ink-color">
+      <path d="M30 8H50C58 8 63.35 8.7 67.25 12.75S72 22 72 30V50C72 58 71.15 63.2 67.25 67.25S58 72 50 72H30C22 72 16.65 71.3 12.75 67.25S8 58 8 50V30C8 22 8.85 16.8 12.75 12.75S22 8 30 8Z" fill="url(#k5-ink-surface)" stroke="url(#k5-ink-shine)" stroke-opacity="0.26" stroke-width=".48"/>
+      <g transform="translate(13.6 13.6) scale(.66)">
+        <g opacity="0.13" transform="translate(0 .7)">
+          <g transform="matrix(1 0 -.32 1 12.8 0)">
+            <path fill="#000310" d="M14 66V38Q14 27 25 27H28V66ZM33 66V25Q33 14 44 14H47V55Q47 66 36 66ZM52 53V14H66V42Q66 53 55 53Z"/>
+          </g>
+        </g>
+        <g transform="matrix(1 0 -.32 1 12.8 0)">
+          <path fill="url(#k5-ink-oncolor)" d="M14 66V38Q14 27 25 27H28V66ZM33 66V25Q33 14 44 14H47V55Q47 66 36 66ZM52 53V14H66V42Q66 53 55 53Z"/>
+        </g>
+      </g>
+    </g>
+    <g id="k5-ink-color-win">
+      <use xlink:href="#k5-ink-color" transform="translate(-6.4 -6.4) scale(1.16)"/>
+    </g>
+  </defs>
+  <rect width="1400" height="980" fill="#FAFAFB"/>
+  <rect y="818" width="1400" height="162" fill="#191A1E"/>
+  <path d="M0 322H1400M0 554H1400M0 674H1400" stroke="#E6E6EA" fill="none"/>
+  <text x="140" y="59" font-family="Helvetica Neue,Arial,PingFang SC,sans-serif" font-size="22" text-anchor="middle" font-weight="550" fill="#292A2F">01   钴蓝</text>
+  <use xlink:href="#k5-blue-dark" transform="translate(28 80) scale(2.8)"/>
+  <use xlink:href="#k5-blue-light" transform="translate(28 324) scale(2.8)"/>
+  <use xlink:href="#k5-blue-color" transform="translate(88 562) scale(1.3)"/>
+  <use xlink:href="#k5-blue-paper-lock" transform="translate(48 714) scale(0.78)"/>
+  <use xlink:href="#k5-blue-night-lock" transform="translate(48 866) scale(0.78)"/>
+  <text x="420" y="59" font-family="Helvetica Neue,Arial,PingFang SC,sans-serif" font-size="22" text-anchor="middle" font-weight="550" fill="#292A2F">02   青瓷</text>
+  <use xlink:href="#k5-jade-dark" transform="translate(308 80) scale(2.8)"/>
+  <use xlink:href="#k5-jade-light" transform="translate(308 324) scale(2.8)"/>
+  <use xlink:href="#k5-jade-color" transform="translate(368 562) scale(1.3)"/>
+  <use xlink:href="#k5-jade-paper-lock" transform="translate(328 714) scale(0.78)"/>
+  <use xlink:href="#k5-jade-night-lock" transform="translate(328 866) scale(0.78)"/>
+  <text x="700" y="59" font-family="Helvetica Neue,Arial,PingFang SC,sans-serif" font-size="22" text-anchor="middle" font-weight="550" fill="#292A2F">03   琥珀</text>
+  <use xlink:href="#k5-ember-dark" transform="translate(588 80) scale(2.8)"/>
+  <use xlink:href="#k5-ember-light" transform="translate(588 324) scale(2.8)"/>
+  <use xlink:href="#k5-ember-color" transform="translate(648 562) scale(1.3)"/>
+  <use xlink:href="#k5-ember-paper-lock" transform="translate(608 714) scale(0.78)"/>
+  <use xlink:href="#k5-ember-night-lock" transform="translate(608 866) scale(0.78)"/>
+  <text x="980" y="59" font-family="Helvetica Neue,Arial,PingFang SC,sans-serif" font-size="22" text-anchor="middle" font-weight="550" fill="#292A2F">04   鸢尾</text>
+  <use xlink:href="#k5-iris-dark" transform="translate(868 80) scale(2.8)"/>
+  <use xlink:href="#k5-iris-light" transform="translate(868 324) scale(2.8)"/>
+  <use xlink:href="#k5-iris-color" transform="translate(928 562) scale(1.3)"/>
+  <use xlink:href="#k5-iris-paper-lock" transform="translate(888 714) scale(0.78)"/>
+  <use xlink:href="#k5-iris-night-lock" transform="translate(888 866) scale(0.78)"/>
+  <text x="1260" y="59" font-family="Helvetica Neue,Arial,PingFang SC,sans-serif" font-size="22" text-anchor="middle" font-weight="550" fill="#292A2F">05   石墨</text>
+  <use xlink:href="#k5-ink-dark" transform="translate(1148 80) scale(2.8)"/>
+  <use xlink:href="#k5-ink-light" transform="translate(1148 324) scale(2.8)"/>
+  <use xlink:href="#k5-ink-color" transform="translate(1208 562) scale(1.3)"/>
+  <use xlink:href="#k5-ink-paper-lock" transform="translate(1168 714) scale(0.78)"/>
+  <use xlink:href="#k5-ink-night-lock" transform="translate(1168 866) scale(0.78)"/>
+</svg>

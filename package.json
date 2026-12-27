@@ -1,10 +1,10 @@
 {
-  "name": "opencode-local",
-  "productName": "OpenCode Local",
+  "name": "align",
+  "productName": "Align",
   "version": "1.0.0",
   "private": true,
-  "description": "Local desktop version of OpenChamber for OpenCode 1.x",
-  "author": "OpenCode Local",
+  "description": "Desktop workspace for managing coding agents, projects and sessions across SSH hosts",
+  "author": "Align",
   "main": "desktop/main.cjs",
   "scripts": {
     "build": "node scripts/build.cjs",
@@ -66,7 +66,7 @@
       "onlyLoadAppFromAsar": true,
       "grantFileProtocolExtraPrivileges": false
     },
-    "artifactName": "OpenCode-Local-${version}-${os}-${arch}.${ext}",
+    "artifactName": "${productName}-${version}-${os}-${arch}.${ext}",
     "mac": {
       "target": [
         "zip"
@@ -85,7 +85,7 @@
       "signExecutable": false
     },
     "nsis": {
-      "artifactName": "OpenCode-Local-${version}-win-${arch}-setup.${ext}",
+      "artifactName": "${productName}-${version}-win-${arch}-setup.${ext}",
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true

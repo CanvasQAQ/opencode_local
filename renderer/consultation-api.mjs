@@ -1,15 +1,15 @@
 import { deliveryText } from './consultation.mjs'
 import { buildContext, compareRecent, contextReader } from './consultation-context.mjs'
 
-const temporaryPrefix = 'OpenCode Local · 临时询问 · '
+const temporaryPrefix = 'Align · 临时询问 · '
+const temporaryPrefixes = [temporaryPrefix, 'OpenCode Local · 临时询问 · ']
 const validID = (id) => /^ses_[A-Za-z0-9_-]+$/.test(id)
 const clean = (path) => path?.replace(/\/+$/, '') || '/'
 
 export function isTemporary(session) {
   const title = session?.title
-  return (
-    title?.startsWith(temporaryPrefix) &&
-    /^[0-9a-f-]{36}$/.test(title.slice(temporaryPrefix.length))
+  return temporaryPrefixes.some(
+    (prefix) => title?.startsWith(prefix) && /^[0-9a-f-]{36}$/.test(title.slice(prefix.length)),
   )
 }
 

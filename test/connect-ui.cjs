@@ -1,6 +1,7 @@
 'use strict'
 const assert = require('node:assert/strict')
 const path = require('node:path')
+const { productName } = require('../package.json')
 const { setting, waitForDesktop } = require('./navigation.cjs')
 
 module.exports = async function checkConnect({ app, page, button: find, output }) {
@@ -167,7 +168,9 @@ module.exports = async function checkConnect({ app, page, button: find, output }
     )
     if (count) await page.locator('.savedHost .hostDetails').first().click()
   }
-  await page.locator('.con-brand img').evaluate((mark) => mark.decode())
+  const brand = page.locator('.con-brand')
+  assert.equal((await brand.innerText()).trim(), productName)
+  await brand.locator('img').evaluate((mark) => mark.decode())
   await capture('first-start')
   await host.fill('first.example')
   await host.press('Enter')

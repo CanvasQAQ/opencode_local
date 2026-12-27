@@ -7,7 +7,7 @@ const { once } = require('node:events')
 const assert = require('node:assert/strict')
 const { productName } = require('../package.json')
 async function run() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'opencode-local-verify-'))
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'align-verify-'))
   const exe = path.resolve('dist/client/mac-arm64', productName + '.app/Contents/MacOS', productName)
   const child = spawn(exe, ['--user-data-dir=' + dir], { stdio: ['ignore', 'ignore', 'inherit'] })
   try {
