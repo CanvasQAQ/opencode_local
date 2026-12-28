@@ -29,6 +29,7 @@ import Composer from './Composer'
 import { cliPhase } from './CliControls'
 import { draftOf, hasUnsentWork } from './outbox.mjs'
 import Sidebar from './Sidebar'
+import Settings from './Settings'
 import { usePanelSizes } from './ResizablePanel'
 import ProjectName from './ProjectName'
 import { projectLabels, orderedProjects } from './projects.mjs'
@@ -39,7 +40,7 @@ import { useConsultation } from './useConsultation'
 import TodoList from './TodoList'
 import { todoProgress } from './todos.mjs'
 
-export default function Workspace({ host, collapsed, collapse, onTheme }) {
+export default function Workspace({ host, collapsed, collapse }) {
   const { desk, ctx, profile, status, disconnect, error } = host
   const { directory, sessionID } = ctx
   const project = host.projects.get(directory)
@@ -105,6 +106,7 @@ export default function Workspace({ host, collapsed, collapse, onTheme }) {
   const side = (list, inspecting) => {
     const controls = (
       <ServiceMenu
+        inSidebar={!sidebarHidden}
         profile={profile}
         status={status}
         onAction={service}
@@ -119,7 +121,7 @@ export default function Workspace({ host, collapsed, collapse, onTheme }) {
       controls
     ) : (
       <Sidebar
-        {...{ host, onTheme, controls, list, search }}
+        {...{ host, controls, list, search }}
         add={() => desk.pick(host)}
         size={panels.sidebar(inspecting)}
       />
@@ -695,8 +697,18 @@ function Project({
       )}
       <main className={isNew ? 'chat composing' : 'chat'}>
         <div className="top row">
-          <Icon title="切换侧栏" icon={PanelLeft} onClick={() => collapse(!collapsed)} />
-          {collapsed && side(list)}
+          {collapsed && (
+            <>
+              <Icon
+                title="展开侧栏"
+                aria-keyshortcuts="Meta+B Control+B"
+                icon={PanelLeft}
+                onClick={() => collapse(false)}
+              />
+              <Settings desk={host.desk} compact />
+              {side(list)}
+            </>
+          )}
           {current?.parentID && (
             <Icon title="返回父会话" icon={ArrowLeft} onClick={() => go(current.parentID)} />
           )}
@@ -719,7 +731,7 @@ function Project({
           )}
           <b
             className="sessionTitle"
-            title={current?.id}
+            title={current && [current.title, current.id].filter(Boolean).join(' · ')}
             onContextMenu={(e) => showContext(e, current)}
             onDoubleClick={(e) => online && showContext(e, current, true)}
           >
@@ -761,6 +773,7 @@ function Project({
               title={title}
               icon={Glyph}
               active={tab === name}
+              aria-pressed={tab === name}
               onClick={() => {
                 if (tab === name) link(null)
                 setTab(tab === name ? '' : name)

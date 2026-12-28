@@ -3,8 +3,6 @@ import { Input } from '@/components/ui/input'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { ArrowRight, ChevronRight, LoaderCircle, X } from 'lucide-react'
 import './connect.css'
-import mark from '../assets/mark.svg'
-import Settings from './Settings'
 import ServiceMenu, { serviceProgress } from './ServiceMenu'
 
 const initial = (p = {}) => ({
@@ -28,7 +26,6 @@ export default function Connect({
   onConnect,
   onService,
   onCancel,
-  onTheme,
 }) {
   const modal = !!desk.active
   const dialog = useRef()
@@ -102,15 +99,6 @@ export default function Connect({
   }
   const content = (
     <div className="con-page">
-      {!modal && (
-        <header className="con-mast">
-          <div className="con-brand">
-            <img src={mark} width="28" height="28" alt="" draggable="false" />
-            Align
-          </div>
-          <Settings desk={desk} onTheme={onTheme} compact />
-        </header>
-      )}
       <main className="con-layout">
         <form className="con-form" autoComplete="off" onSubmit={submit}>
           <div className="con-heading row">

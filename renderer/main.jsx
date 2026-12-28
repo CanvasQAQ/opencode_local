@@ -5,7 +5,8 @@ import './style.css'
 import { createWorkbench } from './workbench'
 import Workspace from './Workspace'
 import Connect from './Connect'
-import { SettingsDialog } from './Settings'
+import Settings, { SettingsDialog } from './Settings'
+import TitleBar from './TitleBar'
 import ProjectPicker from './ProjectPicker'
 import { Plugins, ProjectApprovals } from './Plugins'
 import { FeedbackProvider } from './Feedback'
@@ -46,10 +47,11 @@ function App() {
     desk.changed()
     desktop.theme(theme)
   }
-  if (!desk.ready) return null
+  if (!desk.ready) return <TitleBar />
   return (
     <>
-      {active && <Workspace key={active.id} host={active} {...{ collapsed, collapse, onTheme }} />}
+      <TitleBar>{!active && <Settings desk={desk} compact />}</TitleBar>
+      {active && <Workspace key={active.id} host={active} {...{ collapsed, collapse }} />}
       <ProjectApprovals desk={desk} />
       {desk.settings && !desk.adding && <SettingsDialog desk={desk} onTheme={onTheme} />}
       {desk.picker && !desk.adding && desk.hosts.has(desk.picker) && (
@@ -68,7 +70,6 @@ function App() {
           onConnect={desk.connect}
           onService={desk.service}
           onCancel={desk.cancel}
-          onTheme={onTheme}
         />
       )}
     </>

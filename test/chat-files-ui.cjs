@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
+const { checkTitleBar } = require('./navigation.cjs')
 
 module.exports = async function checkChatFiles({ page, app, data, input, button, output, send }) {
   const imageFile = path.join(data, 'saved.png')
@@ -74,6 +75,7 @@ module.exports = async function checkChatFiles({ page, app, data, input, button,
     await button('关闭面板').click()
     await link('查看图片 报告 01.png').click()
     await dialog.waitFor()
+    await checkTitleBar(dialog.locator('.viewer-bar'))
     await button('放大').click()
     await button('适应窗口').click()
     await button('原始大小').click()

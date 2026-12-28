@@ -361,7 +361,7 @@ const Tree = memo(function Tree({ desk, archive, query, context, open, focus, fi
     </div>
   )
 })
-export default function Sidebar({ host, onTheme, controls, add, list, search, size }) {
+export default function Sidebar({ host, controls, add, list, search, size }) {
   const { desk, status } = host
   const shortcut = navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl+'
   const [query, setQuery] = useState('')
@@ -493,7 +493,7 @@ export default function Sidebar({ host, onTheme, controls, add, list, search, si
       />
       {list?.extras}
       <div className="row foot">
-        <Settings desk={desk} onTheme={onTheme} />
+        <Settings desk={desk} />
         {controls}
       </div>
     </ResizablePanel>

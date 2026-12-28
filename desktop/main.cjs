@@ -86,8 +86,18 @@ async function start() {
   )
   client.setPermissionCheckHandler((_, permission) => permission === 'clipboard-sanitized-write')
   client.on('will-download', (e) => e.preventDefault())
-  const { theme } = store.read()
-  const dark = theme === 'dark' || (theme === 'system' && nativeTheme.shouldUseDarkColors)
+  // Keep native caption buttons (including Windows Snap and macOS full screen)
+  // above web dialogs. The renderer owns the rest of the title bar.
+  const mac = process.platform === 'darwin'
+  function windowColors() {
+    const { theme } = store.read()
+    const dark = theme === 'dark' || (theme === 'system' && nativeTheme.shouldUseDarkColors)
+    return {
+      color: dark ? '#1d1d1f' : '#ffffff',
+      symbolColor: dark ? '#ededee' : '#212124',
+    }
+  }
+  const colors = windowColors()
   win = new BrowserWindow({
     icon,
     width: 1260,
@@ -95,7 +105,10 @@ async function start() {
     minWidth: 880,
     minHeight: 600,
     show: false,
-    backgroundColor: dark ? '#1d1d1f' : '#ffffff',
+    backgroundColor: colors.color,
+    titleBarStyle: 'hidden',
+    titleBarOverlay: mac ? true : { ...colors, height: 36 },
+    trafficLightPosition: mac ? { x: 14, y: 11 } : undefined,
     webPreferences: {
       session: client,
       preload: path.join(__dirname, 'preload.cjs'),
@@ -109,6 +122,13 @@ async function start() {
       devTools: !app.isPackaged,
     },
   })
+  function updateWindowColors() {
+    const colors = windowColors()
+    win.setBackgroundColor(colors.color)
+    if (!mac) win.setTitleBarOverlay(colors)
+  }
+  nativeTheme.on('updated', updateWindowColors)
+  win.once('closed', () => nativeTheme.off('updated', updateWindowColors))
   const wc = win.webContents
   const notifications = new Map()
   // Only recent, successfully saved files can be revealed. Never accept a local
@@ -295,7 +315,8 @@ async function start() {
           return
         }
         case 'theme':
-          return store.theme(data)
+          store.theme(data)
+          return updateWindowColors()
         case 'preference':
           return store.preference(data)
         case 'workspace': {

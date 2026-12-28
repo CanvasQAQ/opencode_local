@@ -1,7 +1,7 @@
 .con-page {
   display: flex;
   flex-direction: column;
-  height: 100%;
+  flex: 1;
   overflow: auto;
   background: var(--bg);
   color: var(--text);
@@ -32,23 +32,9 @@
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
-.con-mast,
-.con-brand,
 .con-loading {
   display: flex;
   align-items: center;
-}
-.con-mast {
-  padding: 20px 26px;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-.con-brand {
-  gap: 9px;
-  font-size: 15px;
-  letter-spacing: -0.35px;
-  font-weight: 610;
 }
 .con-page button:not(.con-submit):not(:disabled):hover {
   background: var(--hover);
@@ -171,9 +157,6 @@
   margin-top: 14px;
 }
 @media (max-height: 670px) {
-  .con-mast {
-    padding-block: 12px;
-  }
   .con-layout {
     padding-block: 12px 24px;
   }
@@ -193,7 +176,6 @@
   background: #1113;
 }
 .connectDialog .con-page {
-  height: auto;
   overflow: visible;
 }
 .connectDialog .con-layout {

@@ -11,6 +11,9 @@
   gap: 8px;
   pointer-events: none;
 }
+#root > .feedback-stack {
+  top: calc(var(--caption-height) + 56px);
+}
 .notice-list {
   display: contents;
 }

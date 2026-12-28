@@ -1,0 +1,57 @@
+:root {
+  /* Electron reports the area available between the native window controls. */
+  --caption-left: env(titlebar-area-x, 0px);
+  --caption-right: max(0px, 100vw - var(--caption-left) - env(titlebar-area-width, 100vw));
+  --caption-height: max(36px, env(titlebar-area-height, 0px));
+  --caption-bg: var(--bg);
+  --caption-text: var(--text);
+  --caption-hover: var(--hover);
+}
+
+.titleBar,
+.viewer-bar {
+  app-region: drag;
+  user-select: none;
+  background: var(--caption-bg);
+  color: var(--caption-text);
+  min-height: var(--caption-height);
+}
+.titleBar button,
+.viewer-bar button,
+dialog[open]:not(.image-viewer),
+[popover]:popover-open {
+  app-region: no-drag;
+}
+.titleBar {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  flex: none;
+  height: calc(var(--caption-height) + 1px);
+  border-bottom: 1px solid var(--border);
+}
+.titleBrand {
+  justify-self: start;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.25px;
+}
+.titleBrand,
+.viewer-bar > span {
+  margin-left: max(12px, var(--caption-left));
+}
+.titleBar[data-mac='true'] .titleBrand {
+  grid-column: 2;
+  margin-left: 0;
+}
+.titleBar > button {
+  grid-column: 3;
+  justify-self: end;
+}
+.titleBar > button,
+.viewer-bar > div:last-child {
+  margin-right: calc(10px + var(--caption-right));
+}

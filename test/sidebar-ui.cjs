@@ -1,7 +1,7 @@
 'use strict'
 const assert = require('node:assert/strict')
 const path = require('node:path')
-const { setting, waitForDesktop } = require('./navigation.cjs')
+const { setting, waitForDesktop, checkTitleBar } = require('./navigation.cjs')
 
 module.exports = async function checkSidebar({ app, page, button, input, output }) {
   const sidebar = page.locator('.sidebar')
@@ -25,7 +25,19 @@ module.exports = async function checkSidebar({ app, page, button, input, output 
       n,
     )
   }
+  const titleBar = page.locator('header.titleBar')
   await input.fill(draft)
+  await checkTitleBar(titleBar)
+  const chatBar = page.locator('#root > .workspace .chat > .top')
+  const title = chatBar.locator('.sessionTitle')
+  await title.dblclick()
+  const rename = page.getByLabel('会话名称', { exact: true })
+  assert.equal(await rename.inputValue(), '示例会话')
+  await rename.fill('取消重命名')
+  await rename.press('Escape')
+  await rename.waitFor({ state: 'hidden' })
+  assert.equal(await title.innerText(), '示例会话')
+  assert.equal(await input.inputValue(), draft)
   for (const name of ['design-system', 'docs']) {
     await button('添加项目').click()
     await page.getByLabel('项目路径', { exact: true }).fill('/work/' + name)
@@ -113,10 +125,12 @@ module.exports = async function checkSidebar({ app, page, button, input, output 
   await page.mouse.up()
   await width(initial + 96)
   await shot('sidebar-resized')
-  await button('切换侧栏').click()
+  assert.equal(await page.getByRole('button', { name: /^(切换|收起|关闭|展开)侧栏$/ }).count(), 0)
+  await page.keyboard.press('Control+b')
   await sidebar.waitFor({ state: 'hidden' })
-  await button('切换侧栏').click()
+  await chatBar.getByRole('button', { name: '展开侧栏', exact: true }).click()
   await width(initial + 96)
+  assert.equal(await button('展开侧栏').count(), 0)
   await grip.press('ArrowLeft')
   await width(initial + 80)
   await grip.press('ArrowRight')
@@ -361,18 +375,50 @@ module.exports = async function checkSidebar({ app, page, button, input, output 
   await shot('sidebar-nested')
   await grip.press('End')
   await width(520)
-  await button('文件').click()
+  const files = chatBar.getByRole('button', { name: '文件', exact: true })
+  await files.click()
   await page.locator('.inspector').waitFor()
+  assert.equal(await files.getAttribute('aria-pressed'), 'true')
+  await checkTitleBar(titleBar)
   const available = await page.evaluate(() => innerWidth - 340 - 270)
   await width(available, 520)
   assert.ok((await page.locator('.chat').boundingBox()).width >= 340)
   assert.ok(await page.locator('.workspace').evaluate((el) => el.scrollWidth <= el.clientWidth))
   await shot('sidebar-both')
+  const longName = '检查项目设置和会话历史'.repeat(10)
+  await title.dblclick()
+  await rename.fill(longName)
+  await rename.press('Enter')
+  await chatBar.getByText(longName, { exact: true }).waitFor()
+  assert.ok(await chatBar.evaluate((el) => el.scrollWidth <= el.clientWidth))
+  assert.ok(await title.evaluate((el) => el.clientWidth > 60 && el.scrollWidth > el.clientWidth))
+  await shot('titlebar-long')
+  await button('README.md').click()
+  await button('引用文件').click()
   await button('关闭面板').click()
   await width(520)
+  assert.equal(await files.getAttribute('aria-pressed'), 'false')
   await grip.press('Enter')
   await width(224, null)
+  // An attachment isn't persisted with the draft. Cancel a native close request.
+  const prompt = await app.evaluate(
+    ({ BrowserWindow, dialog }) =>
+      new Promise((resolve) => {
+        const original = dialog.showMessageBoxSync
+        dialog.showMessageBoxSync = (_, options) => {
+          dialog.showMessageBoxSync = original
+          resolve(options.message)
+          return options.cancelId
+        }
+        BrowserWindow.getAllWindows()[0].close()
+      }),
+  )
+  assert.match(prompt, /未发送/)
+  await page.getByTitle('README.md · 移除').waitFor()
   assert.equal(await input.inputValue(), draft)
+  console.log(
+    '✓ Title bar drag regions, session rename, native controls and cancelled window close',
+  )
   console.log('✓ Sidebar resizing, saved width, keyboard controls and narrow split view')
   console.log(
     '✓ Project hierarchy, scoped actions, sticky header, long history, nested search, drafts and pending requests',

@@ -36,6 +36,7 @@ export default function ServiceMenu({
   disabled = false,
   canReload = false,
   labeled = false,
+  inSidebar = false,
 }) {
   const { phase, version } = status
   const busy = disabled || !!serviceProgress[phase] || phase === 'connecting'
@@ -62,7 +63,7 @@ export default function ServiceMenu({
             管理服务
             <ChevronDown size={14} aria-hidden="true" />
           </>
-        ) : onDisconnect ? (
+        ) : inSidebar && onDisconnect ? (
           <Ellipsis size={17} />
         ) : (
           <Server size={15} />

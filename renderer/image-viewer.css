@@ -28,11 +28,12 @@ dialog.image-viewer {
   background: #151516;
 }
 .viewer-bar {
+  --hover: var(--caption-hover);
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
   gap: 12px;
-  padding: 10px 16px;
+  padding-block: 5px;
 }
 .viewer-bar > span {
   overflow: hidden;
@@ -51,7 +52,7 @@ dialog.image-viewer {
   height: 34px;
   min-width: 34px;
   padding: 0;
-  color: #e4e4e7;
+  color: inherit;
   font-variant-numeric: tabular-nums;
 }
 .viewer-bar button:not(:has(svg)) {
