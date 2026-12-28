@@ -1,6 +1,8 @@
 import { cliEngine } from '../desktop/engines.cjs'
-import { draftOf } from './outbox.mjs'
+import { draftOf, hasUnsentWork } from './outbox.mjs'
 import { clearMessages } from './history.mjs'
+import { textRecord } from './local-history.mjs'
+import { createCliTurn } from './cli-turn.mjs'
 
 // One controller per host + canonical directory, independent of the active
 // React view. Only display rows are combined with the OpenCode catalog.
@@ -20,16 +22,57 @@ export function createCliSessions(project) {
     part: {},
     loaded: {},
     session_status: {},
+    todo: {},
+    catalog: null,
     coverage: new Map(),
     scroll: new Map(),
     preview: new Map(),
     unread: new Set(),
     failed: new Set(),
   }
-  function restore({ sessionID: id, updated }) {
+  async function loadModels(sessionID, refresh = false) {
+    const engine = cliEngine(sessionID)
+    const route = project.api.route
+    if (!engine || !project.online || !route) return
+    const prior = d.catalog
+    const same = prior?.route === route && prior.engine === engine.value
+    if (same && (prior.loading || (!refresh && prior.expires > Date.now()))) return
+    const request = { ...(same && prior), route, engine: engine.value, loading: true }
+    d.catalog = request
+    project.changed()
+    const result = await desk.desktop
+      .agent({
+        action: 'models',
+        id: host.id,
+        directory,
+        sessionID,
+        route,
+        refresh,
+      })
+      .catch(() => null)
+    if (project.closed || d.catalog !== request || project.api.route !== route) return
+    const models = result?.models || []
+    d.catalog = {
+      route,
+      engine: engine.value,
+      models: models.length ? models : request.models || [],
+      unavailable: !models.length,
+      issue: result?.issue,
+      modes: result?.modes,
+      model: result?.model,
+      expires: Date.now() + (models.length ? 300000 : 15000),
+    }
+    project.changed()
+  }
+  function restore({ sessionID: id, updated, model, mode }) {
     const engine = cliEngine(id)
     if (!engine || id === engine.draft || sessions.has(id)) return
     sessions.set(id, { id, engine, title: '会话 ' + id.slice(-6), time: { updated }, linked: true })
+    if (model || mode) {
+      const draft = draftOf(drafts, prefix + id)
+      draft.model = model || ''
+      draft.agent = mode || 'agent'
+    }
   }
   function list(rows) {
     for (const row of rows) {
@@ -83,10 +126,12 @@ export function createCliSessions(project) {
     clearMessages(d, id)
   }
   function forget(id) {
+    project.d.reminders?.stop(id)
     sessions.delete(id)
     evict(id)
     project.errors.delete(id)
     delete d.session_status[id]
+    delete d.todo[id]
     d.failed.delete(id)
     d.unread.delete(id)
     desk.drop(project, id)
@@ -98,8 +143,21 @@ export function createCliSessions(project) {
       sessionID: session.id,
       title: session.title,
       updated: session.time.updated,
-      rows: [{ id: row.id, role: row.role, created: row.time.created, text: text.slice(0, 16384) }],
+      rows: row
+        ? [{ id: row.id, role: row.role, created: row.time.created, text: text.slice(0, 16384) }]
+        : [],
     })
+  }
+  function rename(id, name) {
+    const session = sessions.get(id)
+    if (!session || removing.has(id) || !name?.trim()) return false
+    session.title = name.trim().slice(0, 512)
+    // An empty batch updates only the existing cache entry. Do not put
+    // conversation titles into the persistent native-ID bookmarks.
+    cache(session)
+    project.changed()
+    desk.changed()
+    return true
   }
   function canSend(id) {
     return (
@@ -110,12 +168,59 @@ export function createCliSessions(project) {
       (id === cliEngine(id)?.draft || (sessions.has(id) && d.coverage.has(id)))
     )
   }
-  async function submit(source) {
+  // A print-mode process cannot be steered mid-turn. Queue a snapshot of
+  // the next prompt with its own settings. Never send on a different route,
+  // on returning to a project, or automatically after an uncertain outcome.
+  async function submit(source, { enqueue, queued, custom, resumeQueue } = {}) {
     const engine = cliEngine(source)
     const draft = draftOf(drafts, prefix + source)
-    const original = draft.text
-    const text = original.trim()
-    if (!engine || !text || !canSend(source)) return
+    if (
+      !engine ||
+      !project.online ||
+      project.closed ||
+      draft.stopping ||
+      project.current() !== source
+    )
+      return
+    if (resumeQueue) {
+      if (!draft.queue.length || !canSend(source)) return
+      draft.paused = false
+      queued = draft.queue[0]
+    }
+    const original = queued?.text ?? custom?.text ?? draft.text
+    const job = queued ||
+      custom || { text: original.trim(), agent: draft.agent, model: draft.model }
+    if (!queued && !custom) {
+      const command = job.text.match(/^\/([a-z]+)(?:\s+([\s\S]*))?$/)
+      if (command && engine.modes.some((mode) => mode.value === command[1])) {
+        if (command[1] !== 'agent' && d.catalog?.modes === false)
+          return project.report('当前 CLI 不支持该模式，请移除模式命令或更新 CLI', source)
+        job.agent = draft.agent = command[1]
+        job.text = command[2] || ''
+        if (!job.text) {
+          draft.text = ''
+          disk.draft(source, '')
+          project.changed()
+          return
+        }
+      }
+    }
+    const text = job.text.trim()
+    if (!text) return
+    if (!queued && (runs.has(source) || (enqueue && draft.queue.length))) {
+      draft.queue.push(job)
+      if (!custom) {
+        draft.text = ''
+        disk.draft(source, '')
+      }
+      project.changed()
+      return
+    }
+    if (!canSend(source)) return project.report('正在恢复会话，草稿已保留', source)
+    if (queued) {
+      if (draft.queue[0] !== queued || draft.paused) return
+      draft.queue.shift()
+    }
     const now = Date.now()
     let id = source
     if (source === engine.draft) {
@@ -137,10 +242,13 @@ export function createCliSessions(project) {
       runID: crypto.randomUUID(),
     }
     const user = { id: crypto.randomUUID(), role: 'user', sessionID: id, time: { created: now } }
+    const options = { mode: job.agent || 'agent', model: job.model || '' }
+    const turn = createCliTurn(options, now)
     const reply = {
       id: crypto.randomUUID(),
       role: 'assistant',
       agent: engine.label,
+      cli: turn.info,
       sessionID: id,
       time: { created: now + 1 },
     }
@@ -148,12 +256,16 @@ export function createCliSessions(project) {
     rows.push(user, reply)
     d.part[user.id] = [{ type: 'text', text }]
     d.part[reply.id] = []
-    const run = { scope, finish }
+    const run = { scope, finish, turn }
+    project.d.reminders?.stop(id)
     runs.set(id, run)
+    delete d.todo[id]
     d.session_status[id] = { type: 'busy' }
     d.failed.delete(id)
-    draft.text = ''
-    disk.draft(id, original)
+    if (!queued && !custom) {
+      draft.text = ''
+      disk.draft(id, original)
+    }
     if (id !== source) disk.draft(source, '')
     project.report('', id)
     desk.touch(project, id)
@@ -166,26 +278,16 @@ export function createCliSessions(project) {
     }
     function receive(event) {
       if (runs.get(id) !== run || project.closed) return
+      turn.receive(event)
       if (event.type === 'ready') {
         accepted = session.linked = true
         disk.draft(id, draft.text)
         cache(session, user, text)
-        return
       }
-      const parts = d.part[reply.id]
-      if (event.type === 'text') {
-        const last = parts.at(-1)
-        if (last?.type === 'text') last.text += event.text
-        else parts.push({ type: 'text', text: event.text })
-      } else if (event.type === 'tool') {
-        const tool = parts.find((p) => p.type === 'tool' && p.id === event.id)
-        const state = { status: event.status }
-        if (tool) tool.state = state
-        else parts.push({ type: 'tool', id: event.id, tool: event.name, state, summaryOnly: true })
-      }
-      d.part[reply.id] = [...parts]
+      if (event.todos) d.todo[id] = event.todos
       frame ??= requestAnimationFrame(() => {
         frame = undefined
+        d.part[reply.id] = [...turn.parts]
         project.changed()
       })
     }
@@ -194,19 +296,30 @@ export function createCliSessions(project) {
       runs.delete(id)
       cancelAnimationFrame(frame)
       d.session_status[id] = { type: 'idle' }
+      const success = accepted && result.text && !result.error && !result.stopped
+      const proceed =
+        success &&
+        !draft.stopping &&
+        project.current() === id &&
+        project.online &&
+        project.api.route === scope.route &&
+        !project.closed
+      if (!accepted && queued) draft.queue.unshift(queued)
+      if (!proceed) draft.paused = draft.queue.length > 0
       draft.stopping = false
-      const parts = d.part[reply.id]
-      const tools = parts.filter((p) => p.type === 'tool')
+      turn.finish(result.text, result.stopped)
+      d.part[reply.id] = [...turn.parts]
       if (!accepted) {
         // Failure before initialization must leave the prompt editable. Never
         // infer a resume ID from a title, a cache entry or another session.
         rows.splice(rows.indexOf(user), 2)
         delete d.part[user.id]
         delete d.part[reply.id]
-        draft.text = [original, draft.text].filter(Boolean).join('\n\n')
+        if (!queued && !custom) draft.text = [original, draft.text].filter(Boolean).join('\n\n')
         // A failed first launch is still a new draft. Never move focus away
         // from a different chat, or overwrite a newer draft in the same engine.
-        if (id !== source && project.current() === id && !drafts[prefix + source]?.text) {
+        const newer = drafts[prefix + source]
+        if (id !== source && project.current() === id && (!newer || !hasUnsentWork(newer))) {
           drafts[prefix + source] = draft
           delete drafts[prefix + id]
           disk.draft(source, draft.text)
@@ -221,13 +334,11 @@ export function createCliSessions(project) {
         disk.draft(id, draft.text)
         if (!result.stopped) project.report(result.error || '未收到会话 ID，请核对远端状态', id)
       } else if (result.error || result.stopped || !result.text) {
-        for (const tool of tools) if (tool.state.status === 'running') tool.state.status = 'error'
         reply.error = { name: result.stopped ? '已停止' : result.error || '未收到执行结果' }
       } else {
         session.time.updated = reply.time.completed = Date.now()
-        for (const tool of tools) if (tool.state.status === 'running') tool.state.status = 'ended'
-        d.part[reply.id] = [...tools, { type: 'text', text: result.text }]
-        cache(session, reply, result.text)
+        cache(session, reply, textRecord(d, reply.id))
+        project.d.reminders?.completeLocal(id)
       }
       if (!result.stopped && project.current() !== id) {
         if (result.error) d.failed.add(id)
@@ -235,11 +346,13 @@ export function createCliSessions(project) {
       }
       project.d.revision++
       notify()
+      if (proceed && draft.queue.length && !draft.paused)
+        void submit(id, { queued: draft.queue[0] })
     }
     try {
       finish(
         await desk.desktop.agent(
-          { action: 'send', ...scope, text, fresh: !session.linked },
+          { action: 'send', ...scope, ...options, text, fresh: !session.linked },
           receive,
         ),
       )
@@ -252,6 +365,7 @@ export function createCliSessions(project) {
     if (!run) return
     const draft = drafts[prefix + id]
     draft.stopping = true
+    draft.paused = draft.queue.length > 0
     project.changed()
     const result = await desk.desktop
       .agent({ ...run.scope, action: 'stop' })
@@ -263,6 +377,7 @@ export function createCliSessions(project) {
     }
   }
   function disconnect() {
+    d.catalog = null
     for (const run of runs.values()) run.finish({ error: '连接已断开，请核对远端任务状态' })
   }
   async function remove(id) {
@@ -292,6 +407,8 @@ export function createCliSessions(project) {
     d,
     runs,
     restore,
+    loadModels,
+    rename,
     list,
     select,
     history,

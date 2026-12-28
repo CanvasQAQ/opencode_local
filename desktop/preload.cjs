@@ -12,8 +12,10 @@ ipcRenderer.on('agent-event', (_, { runID, id, route, directory, sessionID }, ev
     source.route === route &&
     source.directory === directory &&
     source.sessionID === sessionID
-  )
-    turn.receive(event)
+  ) {
+    if (event.type === 'end') turn.end()
+    else turn.receive(event)
+  }
 })
 ipcRenderer.on('reminder-click', (_, id, reply) => {
   for (const fn of subscribers) fn(id, reply)
@@ -24,11 +26,12 @@ contextBridge.exposeInMainWorld('desktop', {
   disconnect: (id) => invoke('disconnect', id),
   cache: (data) => invoke('cache', data),
   agent: async (data, receive) => {
-    if (!receive) return invoke('agent', data)
+    if (!receive || data.action !== 'send') return invoke('agent', data)
     if (turns.has(data.runID)) return { error: '请勿重复发送' }
-    turns.set(data.runID, { data, receive })
+    const drained = new Promise((end) => turns.set(data.runID, { data, receive, end }))
     try {
-      return await invoke('agent', data)
+      const [result] = await Promise.all([invoke('agent', data), drained])
+      return result
     } finally {
       turns.delete(data.runID)
     }

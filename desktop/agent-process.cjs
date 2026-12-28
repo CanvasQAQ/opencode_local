@@ -39,8 +39,9 @@ signal.signal(signal.SIGTERM, interrupted)
 if cancelled or select.select([sys.stdin], [], [], 0)[0]:
     sys.exit(113)
 try:
+    diagnostics = subprocess.STDOUT if request.get("inspect") else subprocess.DEVNULL
     child = subprocess.Popen([binary, *argv[1:]], stdin=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL, start_new_session=True)
+                             stderr=diagnostics, start_new_session=True)
 except (OSError, ValueError, UnicodeError):
     sys.exit(115)
 try:
@@ -66,7 +67,10 @@ const command = `exec python3 -I -c 'import base64;exec(base64.b64decode("${enco
 
 async function runAgentProcess(start, request, onLine, signal) {
   signal.throwIfAborted()
-  const { child, closed } = start(command, { onOutput: onLine, outputLimit: 16 * 1024 * 1024 })
+  const { child, closed } = start(command, {
+    onOutput: onLine,
+    outputLimit: request.inspect ? 256 * 1024 : 16 * 1024 * 1024,
+  })
   let timer
   function stop() {
     child.stdin.end()

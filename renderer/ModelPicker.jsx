@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react'
-import { Check, ChevronDown, Search } from 'lucide-react'
+import { Check, ChevronDown, Search, RefreshCw } from 'lucide-react'
 import { getModelDisplayName } from '@/lib/modelDisplay'
 import { modelVariantNames } from '@/lib/modelVariants'
 import './model-picker.css'
@@ -16,19 +16,23 @@ const levels = {
 }
 const levelName = (key) => (Object.hasOwn(levels, key) ? levels[key] : key)
 
-function ModelList({ models, selected, variant, change, done }) {
+function ModelList({ models, selected, variant, change, done, discovery }) {
   const [query, search] = useState('')
   const list = useRef(null)
   const current = useRef(null)
   const terms = query.toLowerCase().trim().split(/\s+/)
   const groups = new Map()
+  const manual = query.trim()
   for (const model of models) {
+    // Grouped CLI variants remain searchable by their exact ID or name.
+    if (discovery && model.base && !manual) continue
     const name = getModelDisplayName(model)
     const text = (name + ' ' + model.key).toLowerCase()
     if (!terms.every((word) => text.includes(word))) continue
     if (!groups.has(model.providerID)) groups.set(model.providerID, [])
     groups.get(model.providerID).push({ model, name })
   }
+  const custom = !groups.size && discovery?.valid?.(manual)
 
   useLayoutEffect(() => {
     if (current.current) current.current.scrollIntoView({ block: 'nearest' })
@@ -67,20 +71,34 @@ function ModelList({ models, selected, variant, change, done }) {
 
   return (
     <div onKeyDown={navigate}>
-      <label className="modelSearch">
+      <div className="modelSearch">
         <Search size={15} aria-hidden="true" />
         <input
           autoFocus
           aria-label="搜索模型"
-          placeholder="搜索模型"
+          placeholder={discovery?.valid ? '搜索模型或输入模型 ID' : '搜索模型'}
           value={query}
           onChange={(e) => search(e.target.value)}
           spellCheck={false}
           autoComplete="off"
         />
-      </label>
+        {discovery && (
+          <button
+            className="icon"
+            type="button"
+            aria-label="刷新模型列表"
+            title="刷新模型列表"
+            disabled={discovery.loading || !discovery.refresh}
+            onClick={discovery.refresh}
+          >
+            <RefreshCw size={14} className={discovery.loading ? 'spin' : ''} />
+          </button>
+        )}
+      </div>
       <div className="modelList" ref={list}>
-        {!groups.size && <div role="status">{models.length ? '未找到模型' : '暂无可用模型'}</div>}
+        {!groups.size && !custom && (
+          <div role="status">{models.length ? '未找到模型' : '暂无可用模型'}</div>
+        )}
         {Array.from(groups, ([provider, items]) => (
           <div key={provider} role="group" aria-label={provider}>
             <div className="modelProvider">{provider}</div>
@@ -129,12 +147,43 @@ function ModelList({ models, selected, variant, change, done }) {
             })}
           </div>
         ))}
+        {custom && (
+          <div className="modelRow">
+            <button
+              className="modelChoice"
+              type="button"
+              onClick={() => {
+                change({ model: manual, variant: '' })
+                done()
+              }}
+            >
+              <span>使用模型 ID「{manual}」</span>
+            </button>
+          </div>
+        )}
+        {!manual && discovery && (discovery.loading || discovery.unavailable) && (
+          <div role="status">
+            {discovery.loading
+              ? '正在读取模型…'
+              : discovery.issue ||
+                (discovery.valid ? '列表暂不可用，可输入模型 ID' : '当前 CLI 不支持切换模型')}
+          </div>
+        )}
       </div>
     </div>
   )
 }
 
-export default function ModelPicker({ models, ready, selected, model, variant, change, focus }) {
+export default function ModelPicker({
+  models,
+  ready,
+  selected,
+  model,
+  variant,
+  change,
+  focus,
+  discovery,
+}) {
   const id = useId()
   const popup = useRef(null)
   const [open, setOpen] = useState(false)
@@ -155,13 +204,14 @@ export default function ModelPicker({ models, ready, selected, model, variant, c
       <button
         type="button"
         className="modelTrigger"
+        ref={discovery?.trigger}
         value={model}
-        aria-label="模型与思考强度"
+        aria-label={discovery?.label || '模型与思考强度'}
         aria-description={[name, effort, model].filter(Boolean).join('，')}
         title={[model || name, effort && '思考强度 · ' + effort].filter(Boolean).join('\n')}
         popoverTarget={id}
       >
-        <span>{name}</span>
+        <span>{selected?.shortName || name}</span>
         {effort && <span className="dim">{effort}</span>}
         <ChevronDown size={13} aria-hidden="true" />
       </button>
@@ -173,7 +223,7 @@ export default function ModelPicker({ models, ready, selected, model, variant, c
         aria-label="模型选择"
         onToggle={(e) => setOpen(e.newState === 'open')}
       >
-        {open && <ModelList {...{ models, selected, variant, change, done }} />}
+        {open && <ModelList {...{ models, selected, variant, change, done, discovery }} />}
       </section>
     </>
   )

@@ -254,7 +254,14 @@ export function SessionContext({
             else save(false)
           }}
         >
-          <Input autoFocus name="title" aria-label="会话名称" defaultValue={title} required />
+          <Input
+            autoFocus
+            name="title"
+            aria-label="会话名称"
+            defaultValue={title}
+            maxLength={cli ? 512 : undefined}
+            required
+          />
           <Button type="submit" disabled={!online || saving} variant="neutral" size="sm">
             保存
           </Button>
@@ -292,7 +299,10 @@ export function SessionContext({
       {actions}
       <hr />
       {(cli
-        ? [[Trash2, '移除本地会话', 'delete']]
+        ? [
+            [Pencil, '重命名', 'rename'],
+            [Trash2, '移除本地会话', 'delete'],
+          ]
         : [
             [Pencil, '重命名', 'rename'],
             [GitFork, '分叉会话', 'fork'],

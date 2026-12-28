@@ -21,6 +21,7 @@ const checks = {
   composer: ['composer'],
   workbench: ['workbench'],
   agents: ['agents'],
+  cursor: ['cursor'],
   todos: ['todos'],
   consultation: ['consultation'],
   inspector: ['inspector'],

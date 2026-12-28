@@ -256,7 +256,14 @@ function createStore(dir, safe) {
         )
       )
         throw Error('远端会话已关联，请打开原会话')
-      next.push({ directory, sessionID, nativeID: change.nativeID, updated: Date.now() })
+      next.push({
+        directory,
+        sessionID,
+        nativeID: change.nativeID,
+        updated: Date.now(),
+        ...(change.model && { model: change.model }),
+        ...(change.mode && change.mode !== 'agent' && { mode: change.mode }),
+      })
     } else if (!change.remove) throw Error('缺少会话 ID')
     profile.agentLinks = next
     try {
@@ -271,11 +278,13 @@ function createStore(dir, safe) {
     agentLink,
     agentSessions() {
       return db.profiles.flatMap((p) =>
-        (p.agentLinks || []).map(({ directory, sessionID, updated }) => ({
+        (p.agentLinks || []).map(({ directory, sessionID, updated, mode, model }) => ({
           id: p.id,
           directory,
           sessionID,
           updated,
+          ...(mode && { mode }),
+          ...(model && { model }),
         })),
       )
     },

@@ -12,6 +12,7 @@ import { AtSign, Clipboard, Copy, Download, Image as Picture, RefreshCw } from '
 import ContextMenu from './ContextMenu'
 import { Notice, useFeedback } from './Feedback'
 import ImageViewer from './ImageViewer'
+import { parsePath } from './chat-paths.mjs'
 import { chatMarkup, attachment } from './chat-markup'
 import { copyImage, imageReader } from './chat-images'
 import './chat-files.css'
@@ -172,6 +173,27 @@ export function ChatAttachment({ part, turn }) {
       )}
     >
       {filename(file)}
+    </button>
+  )
+}
+
+// A path from a tool is a navigation hint, never an instruction to read a file.
+export function ToolFile({ path, turn }) {
+  const { directory, open, showMenu } = useContext(Files)
+  const file = parsePath(path, directory, 'code')
+  if (!file?.relative || path.endsWith('…')) return null
+  return (
+    <button
+      type="button"
+      className="fileLabel"
+      title={file.absolute}
+      aria-label={'打开文件 ' + file.relative}
+      {...interactions(
+        () => open(file, turn),
+        (e) => showMenu(e, file, turn),
+      )}
+    >
+      {file.relative}
     </button>
   )
 }

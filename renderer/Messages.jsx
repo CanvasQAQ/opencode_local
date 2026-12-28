@@ -16,7 +16,7 @@ import {
   Terminal,
   LoaderCircle,
 } from 'lucide-react'
-import ChatFiles, { ChatText, ChatAttachment } from './ChatFiles'
+import ChatFiles, { ChatText, ChatAttachment, ToolFile } from './ChatFiles'
 import { messagesBefore } from '@/sync/message-ordering'
 import { getVisiblePermissionPatterns } from '@/components/chat/permissionCardPatterns'
 import 'katex/dist/katex.min.css'
@@ -71,6 +71,7 @@ const toolStatus = {
   error: '失败',
   pending: '等待中',
   ended: '已结束',
+  stopped: '已停止',
 }
 function Part({ part, user, navigate, turn, complete, last }) {
   if (part.type === 'text' && part.text)
@@ -134,6 +135,7 @@ function Part({ part, user, navigate, turn, complete, last }) {
               打开子会话 <ChevronRight size={13} />
             </button>
           )}
+          {part.file && <ToolFile path={part.file} turn={turn} />}
           <ToolBlock label="复制工具输入" value={s.input} json />
           {(s.output || s.error) && (
             <ToolBlock
@@ -163,6 +165,7 @@ function Message({
   manage,
   messageButton,
   messageContext,
+  onUsePlan,
 }) {
   const user = m.role === 'user'
   const record = user && readRecord(parts)
@@ -186,6 +189,7 @@ function Message({
   return (
     <article
       data-message={m.id}
+      data-cli={m.cli ? true : undefined}
       aria-label={author}
       onContextMenu={(e) => messageContext?.(e, m)}
       className={user ? 'user' : 'assistant'}
@@ -213,6 +217,16 @@ function Message({
       )}
       <footer className="row messageActions">
         {!user && copy}
+        {onUsePlan && complete && !m.error && (m.cli?.hasPlan || m.cli?.mode === 'plan') && (
+          <button
+            type="button"
+            className="usePlan"
+            onClick={onUsePlan}
+            title="切换到 Agent 并准备执行指令"
+          >
+            转到 Agent
+          </button>
+        )}
         {user && !record && edit && (
           <>
             <Icon title="编辑并重新发送" icon={Pencil} onClick={() => edit(text, parts)} />
@@ -232,8 +246,12 @@ function Message({
           />
         )}
         {user && copy}
-        <span>
+        <span className={m.cli ? 'cliMeta' : undefined}>
           {!user && author}
+          {m.cli &&
+            [m.cli.mode, m.cli.actualModel || m.cli.model]
+              .filter(Boolean)
+              .map((name, i) => <span key={i}> · {name}</span>)}
           {m.time?.created && (
             <time>
               {new Date(m.time.created).toLocaleTimeString([], {
@@ -288,6 +306,7 @@ export function Transcript({
   online,
   emptyLabel,
   localHistory,
+  onUsePlan,
   onMention,
   history,
   disk,
@@ -418,6 +437,7 @@ export function Transcript({
                 viewport={ref}
                 key={m.id}
                 m={m}
+                onUsePlan={index === visible.length - 1 ? onUsePlan : undefined}
                 parts={d.part[m.id] || []}
                 complete={!!m.time?.completed || !!m.error || d.session_status[id]?.type === 'idle'}
                 {...actions}

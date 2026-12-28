@@ -90,6 +90,15 @@ export function sessionReminders(d, { desktop, open, current, draft, approval, h
     cancel(id)
   }
 
+  // CLI completions are delivered by the process controller, not the
+  // OpenCode session snapshot. Reuse the same notification and click routing.
+  function completeLocal(id) {
+    stop(id)
+    const notice = { local: true }
+    notices.set(id, notice)
+    notice.timer = setTimeout(() => show(id, notice, 'finished'), 500)
+  }
+
   function check(session) {
     const id = session.id
     if (session.time?.archived) return stop(id)
@@ -165,7 +174,8 @@ export function sessionReminders(d, { desktop, open, current, draft, approval, h
 
   function snapshot() {
     const known = new Set(d.session.map((s) => s.id))
-    for (const id of [...running, ...notices.keys()]) if (!known.has(id)) stop(id)
+    for (const id of [...running, ...notices.keys()])
+      if (!known.has(id) && !notices.get(id)?.local) stop(id)
     for (const session of d.session) check(session)
   }
 
@@ -174,5 +184,5 @@ export function sessionReminders(d, { desktop, open, current, draft, approval, h
     for (const id of notices.keys()) cancel(id)
     running.clear()
   }
-  return { event, snapshot, stop, seen, leave, dispose }
+  return { event, snapshot, completeLocal, stop, seen, leave, dispose }
 }

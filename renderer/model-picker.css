@@ -47,6 +47,7 @@
   border-bottom: 1px solid var(--border);
 }
 .modelSearch input:not([data-slot]) {
+  min-width: 0;
   border: 0;
   background: transparent;
   outline: none;
@@ -63,6 +64,9 @@
   overscroll-behavior: contain;
   padding: 5px;
   scroll-padding-block: 6px;
+}
+.composing .modelList {
+  max-height: min(356px, 39vh);
 }
 .modelList [role='status'] {
   padding: 16px;

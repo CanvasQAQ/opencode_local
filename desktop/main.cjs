@@ -259,10 +259,17 @@ async function start() {
         }
         case 'agent': {
           const { runID, id, route, directory, sessionID } = data
-          return await agents.handle(data, (event) => {
+          const send = (event) => {
             if (!wc.isDestroyed())
               wc.send('agent-event', { runID, id, route, directory, sessionID }, event)
-          })
+          }
+          try {
+            return await agents.handle(data, send)
+          } finally {
+            // Keep the end marker on the same ordered channel as the deltas.
+            // An invoke response can otherwise overtake the final events.
+            if (data.action === 'send') send({ type: 'end' })
+          }
         }
         case 'cache':
           return await cache.run(data)

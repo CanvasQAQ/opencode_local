@@ -55,11 +55,12 @@ if (process.env.CHAMBER_TEST_RESTORE === '1') {
   })
 }
 class SshConnection extends EventEmitter {
-  runAgent({ directory, argv }, onLine, signal) {
+  runAgent({ directory, argv, inspect }, onLine, signal) {
     if (argv[0] !== 'cursor-agent') throw Error('Unexpected CLI')
     signal.throwIfAborted()
-    app.agentCalls ??= []
-    app.agentCalls.push({ host: this.host, directory, argv })
+    const key = inspect ? 'agentProbes' : 'agentCalls'
+    app[key] ??= []
+    app[key].push({ host: this.host, directory, argv })
     return new Promise((resolve, reject) => {
       const cwd = app.getPath('userData')
       const child = spawn(
@@ -67,7 +68,12 @@ class SshConnection extends EventEmitter {
         [path.join(__dirname, 'mock-cursor-agent.cjs'), ...argv.slice(1)],
         {
           cwd,
-          env: { ...process.env, MOCK_CURSOR_DIR: cwd },
+          env: {
+            ...process.env,
+            MOCK_CURSOR_DIR: cwd,
+            MOCK_CURSOR_HOST: this.host,
+            MOCK_CURSOR_PROFILE: app.cursorProfile || '',
+          },
           stdio: ['ignore', 'pipe', 'ignore'],
           windowsHide: true,
         },

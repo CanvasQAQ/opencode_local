@@ -2,18 +2,31 @@
 
 const { cliEngine, uuid } = require('./engines.cjs')
 const { cursorTurn } = require('./cursor-agent.cjs')
+const { inspectCursor } = require('./cursor-models.cjs')
 
 // A CLI adapter owns its argv and native protocol. The runner owns dispatch,
 // cancellation and identity. The renderer can request a turn, not a command.
-const adapters = new Map([['cursor', cursorTurn]])
+const adapters = new Map([['cursor', { turn: cursorTurn, inspect: inspectCursor }]])
 
 function createAgentRuns({ store, connections, cache }) {
   const runs = new Map()
   const removing = new Set()
+  const catalogs = new Map()
   function cancelAll() {
     for (const run of runs.values()) run.abort.abort()
+    for (const entry of catalogs.values()) entry.abort.abort()
+    catalogs.clear()
   }
   function invalidate(id, route, projects) {
+    for (const [key, entry] of catalogs) {
+      if (
+        entry.id === id &&
+        (entry.route !== route || (projects && !projects.includes(entry.directory)))
+      ) {
+        entry.abort.abort()
+        catalogs.delete(key)
+      }
+    }
     for (const run of runs.values()) {
       if (run.id === id && (run.route !== route || (projects && !projects.includes(run.directory))))
         run.abort.abort()
@@ -22,9 +35,39 @@ function createAgentRuns({ store, connections, cache }) {
   async function handle(data, emit) {
     const { action, id, route, directory, sessionID, runID, text, fresh } = data
     const engine = cliEngine(sessionID)
-    const createTurn = adapters.get(engine?.value)
-    if (!createTurn || engine.draft === sessionID) throw Error('会话引擎无效')
+    const adapter = adapters.get(engine?.value)
+    if (!adapter || (action !== 'models' && engine.draft === sessionID)) throw Error('会话引擎无效')
     const host = connections.requireHost(data)
+    const catalogKey = JSON.stringify([id, engine.value])
+    const catalog = catalogs.get(catalogKey)
+    if (action === 'models') {
+      const scope = store.read().profiles.find((p) => p.id === id)?.workspace
+      if (!scope?.projects.includes(directory)) throw Error('项目已变化')
+      if (
+        catalog &&
+        catalog.route === route &&
+        (!catalog.value || (!data.refresh && catalog.expires > Date.now()))
+      )
+        return catalog.pending
+      catalog?.abort.abort()
+      const { promise: flags, resolve } = Promise.withResolvers()
+      const entry = { id, directory, route, abort: new AbortController(), flags }
+      catalogs.set(catalogKey, entry)
+      entry.pending = adapter
+        .inspect(host, directory, entry.abort.signal, resolve)
+        .then((value) => {
+          entry.abort.signal.throwIfAborted()
+          entry.value = value
+          entry.expires = Date.now() + (value.models.length ? 300000 : 15000)
+          return value
+        })
+        .catch((error) => {
+          if (catalogs.get(catalogKey) === entry) catalogs.delete(catalogKey)
+          throw error
+        })
+        .finally(resolve)
+      return entry.pending
+    }
     const key = JSON.stringify([id, directory, sessionID])
     const active = runs.get(key)
     if (action === 'stop') {
@@ -65,11 +108,28 @@ function createAgentRuns({ store, connections, cache }) {
     runs.set(key, run)
     let failure
     try {
-      const turn = createTurn({
+      const mode = data.mode ?? link?.mode ?? 'agent'
+      const model = data.model ?? link?.model ?? ''
+      let capabilities
+      if (catalog && catalog.route === route) {
+        capabilities = catalog.value
+        if (!capabilities) {
+          const cancelled = new Promise((done) =>
+            abort.signal.addEventListener('abort', done, { once: true }),
+          )
+          capabilities = await Promise.race([catalog.flags, cancelled])
+          abort.signal.throwIfAborted()
+          connections.requireHost(data)
+        }
+      }
+      const turn = adapter.turn({
         text,
+        mode,
+        model,
+        capabilities,
         resume: link?.nativeID,
         bind(nativeID) {
-          store.agentLink(data, { nativeID })
+          store.agentLink(data, { nativeID, mode, model })
           emit({ type: 'ready' })
         },
         emit,

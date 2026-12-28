@@ -1,8 +1,10 @@
 import Usage from './Usage'
+import { CliChoices, CliUsage } from './CliControls'
 import { Button } from '@/components/ui/button'
 import { useEffect, useRef, useState, useLayoutEffect } from 'react'
 import {
   Bot,
+  AtSign,
   MessageSquare,
   File,
   ArrowUp,
@@ -57,9 +59,11 @@ export default function Composer({
   permissionControl,
   consultation,
   engine,
+  refreshModels,
 }) {
   const input = useRef(),
     picker = useRef(),
+    modelTrigger = useRef(),
     suggestions = useRef(),
     [caret, setCaret] = useState(0),
     [lookup, setLookup] = useState(null),
@@ -69,7 +73,7 @@ export default function Composer({
 
   const { text, files, model, variant, agent, queue } = draft
   const hasContent = !!text.trim() || files.length > 0
-  const locked = !online || sending || stopping || (engine && busy)
+  const locked = !online || sending || stopping
   const starting =
     sending &&
     d.awaitingStatus?.has(sessionID) &&
@@ -97,7 +101,7 @@ export default function Composer({
   }
   const at = !dismissed && mentionAt(text, caret)
   const term = at ? at.query : null
-  const slash = !engine && !dismissed && text.match(/^\/([^\s]*)$/)
+  const slash = !dismissed && text.match(/^\/([^\s]*)$/)
   const sessions =
     at && !engine
       ? d.session
@@ -109,15 +113,24 @@ export default function Composer({
           .slice(0, 8)
       : []
   const result = lookup?.term === term && lookup?.limit === fileLimit ? lookup : null
+  function commands() {
+    if (engine) {
+      const modes = engine.modes
+        .filter((m) => d.catalog?.modes !== false || m.value === 'agent')
+        .map((m) => ({ name: m.value, description: '切换到 ' + m.label + ' 模式', mode: m.value }))
+      return [...modes, { name: 'models', description: '选择模型', models: true }]
+    }
+    return [
+      ...d.commands,
+      ...d.skills
+        .filter((s) => !d.commands.some((c) => c.name === s.name))
+        .map((s) => ({ ...s, skill: true })),
+    ]
+  }
   const menu = at
     ? [...sessions, ...(result?.rows || [])]
     : slash
-      ? [
-          ...d.commands,
-          ...d.skills
-            .filter((s) => !d.commands.some((c) => c.name === s.name))
-            .map((s) => ({ ...s, skill: true })),
-        ].filter((c) => c.name.toLowerCase().includes(slash[1].toLowerCase()))
+      ? commands().filter((c) => c.name.toLowerCase().includes(slash[1].toLowerCase()))
       : []
   const active = cursor < menu.length ? cursor : 0
   function replace(value, range) {
@@ -132,6 +145,14 @@ export default function Composer({
     requestAnimationFrame(() => {
       if (el === input.current && document.activeElement === el) el.setSelectionRange(next, next)
     })
+  }
+  function pickPath() {
+    const end = input.current.selectionEnd
+    if (!mentionAt(text, end))
+      replace(/[\w@＠]$/.test(text.slice(0, end)) ? ' @' : '@', { start: end, end })
+    else input.current.focus()
+    setCursor(0)
+    dismiss(false)
   }
   function insertID(id, range) {
     const end = input.current.selectionEnd
@@ -233,6 +254,11 @@ export default function Composer({
   function choose(row) {
     if (at && row.id) insertID(row.id, at)
     else if (at) mention(row.relativePath)
+    else if (engine && row.models) {
+      set({ text: '' })
+      modelTrigger.current?.click()
+      return
+    } else if (engine && row.mode) set({ text: '', agent: row.mode })
     else if (row.skill) set({ text: '使用技能 ' + row.name + ' ' })
     else set({ text: '/' + row.name + ' ' })
     input.current.focus()
@@ -252,7 +278,6 @@ export default function Composer({
       else setCursor((active + (e.key === 'ArrowDown' ? 1 : -1) + menu.length) % menu.length)
     } else if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault()
-      if (engine && enqueue) return report(engine.label + ' 暂不支持队列，可按 Enter 发送')
       if (at && !result && online) return
       if (!locked && !e.repeat) submit({ enqueue })
     } else if (e.key === 'ArrowUp' && !text && sessionID) {
@@ -286,8 +311,10 @@ export default function Composer({
           {draft.paused && (
             <button
               className="resumeQueue"
-              disabled={locked || !d.live || d.session_status[sessionID]?.type === 'retry'}
-              onClick={() => set({ paused: false })}
+              disabled={
+                locked || (engine ? busy : !d.live || d.session_status[sessionID]?.type === 'retry')
+              }
+              onClick={() => (engine ? submit({ resumeQueue: true }) : set({ paused: false }))}
             >
               继续发送队列
             </button>
@@ -296,7 +323,15 @@ export default function Composer({
             {queue.map((item, i) => (
               <div className="row waiting" key={i}>
                 <Clock3 size={13} />
-                <span title={item.text}>{item.text || '附件'}</span>
+                <span
+                  title={
+                    engine
+                      ? [item.agent || 'Agent', item.model, item.text].filter(Boolean).join(' · ')
+                      : item.text
+                  }
+                >
+                  {item.text || '附件'}
+                </span>
                 <Icon
                   title="移出队列"
                   icon={X}
@@ -396,7 +431,9 @@ export default function Composer({
           !api.route
             ? '可以先写草稿，连接后再发送'
             : engine
-              ? '输入消息，@ 引用文件路径'
+              ? busy
+                ? '输入后续消息，回车加入队列'
+                : '输入消息，@ 引用文件，/ 查看命令'
               : '输入消息，@ 引用会话或文件，/ 查看命令'
         }
         onPaste={(e) => {
@@ -422,7 +459,15 @@ export default function Composer({
           />
         )}
         <div className="row toolbarChoices">
-          {!engine && (
+          {engine ? (
+            <Icon
+              title="引用项目文件 · @"
+              aria-label="引用项目文件"
+              icon={AtSign}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={pickPath}
+            />
+          ) : (
             <Icon title="添加附件" icon={Paperclip} onClick={() => picker.current.click()} />
           )}
           {consultation && (
@@ -430,6 +475,18 @@ export default function Composer({
               key={sessionID + ':' + consultation.enabled}
               {...{ d, sessionID, consultation }}
               focus={() => input.current?.focus()}
+            />
+          )}
+          {engine && (
+            <CliChoices
+              key={sessionID}
+              engine={engine}
+              catalog={d.catalog}
+              modelTrigger={modelTrigger}
+              draft={draft}
+              change={set}
+              focus={() => input.current?.focus()}
+              refresh={refreshModels}
             />
           )}
           {!engine && (d.configReady || api.route) && (
@@ -457,6 +514,13 @@ export default function Composer({
         </div>
         <div className="row toolbarActions">
           {permissionControl}
+          {engine && (
+            <CliUsage
+              key={sessionID}
+              engine={engine}
+              info={d.message[sessionID]?.findLast((row) => row.cli)?.cli}
+            />
+          )}
           {!engine && (
             <Usage
               key={sessionID}
@@ -464,12 +528,12 @@ export default function Composer({
               disabled={!online || busy || sending || !sessionID}
             />
           )}
-          {!engine && (busy || queue.length > 0) && hasContent && !stopping && (
+          {(busy || queue.length > 0) && hasContent && !stopping && (
             <Icon
               icon={Clock3}
-              title="加入队列 · Alt+Enter"
+              title={engine && busy ? '加入队列 · Enter' : '加入队列 · Alt+Enter'}
               aria-label="加入队列"
-              aria-keyshortcuts="Alt+Enter"
+              aria-keyshortcuts={engine && busy ? 'Enter Alt+Enter' : 'Alt+Enter'}
               disabled={locked}
               onClick={() => {
                 submit({ enqueue: true })

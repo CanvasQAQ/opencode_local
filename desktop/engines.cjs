@@ -8,7 +8,25 @@ function cli(value, label) {
   return { value, label, prefix, draft: prefix + 'new' }
 }
 const defaultEngine = { value: 'opencode', label: 'OpenCode', draft: '' }
-const engines = [defaultEngine, cli('cursor', 'Cursor')]
+const cursor = {
+  ...cli('cursor', 'Cursor'),
+  validModel: validCursorModel,
+  modes: [
+    { value: 'agent', label: 'Agent', detail: '运行命令和修改文件' },
+    { value: 'plan', label: 'Plan', detail: '分析并制定计划' },
+    { value: 'ask', label: 'Ask', detail: '提问和解释代码' },
+  ],
+}
+const engines = [defaultEngine, cursor]
+// Cursor accepts model slugs and parameterized IDs such as name[effort=high].
+// Keep IDs single arguments even when entered manually or restored from disk.
+function validCursorModel(id) {
+  return (
+    typeof id === 'string' &&
+    id.length <= 240 &&
+    /^[a-zA-Z0-9][a-zA-Z0-9_.:/+-]*(?:\[[\w.-]+=[\w.-]+(?:,[\w.-]+=[\w.-]+)*\])?$/.test(id)
+  )
+}
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 function cliEngine(id) {
   if (typeof id !== 'string' || !id.startsWith('cli_')) return
@@ -18,4 +36,4 @@ function cliEngine(id) {
   )
 }
 
-module.exports = { engines, defaultEngine, cliEngine, uuid }
+module.exports = { engines, defaultEngine, cursor, validCursorModel, cliEngine, uuid }

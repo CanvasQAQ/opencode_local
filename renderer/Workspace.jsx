@@ -1,5 +1,5 @@
 import { Button } from '@/components/ui/button'
-import { cliEngine } from '../desktop/engines.cjs'
+import { cliEngine, defaultEngine, engines } from '../desktop/engines.cjs'
 import { EngineMark } from './EngineIcon'
 import NewSession from './NewSession'
 import { SessionContext } from './SessionList'
@@ -26,6 +26,7 @@ import {
 import { defaultsFor, post, useDirectory } from './sync'
 import { Approval, Icon, Transcript } from './Messages'
 import Composer from './Composer'
+import { CliActivity } from './CliControls'
 import { draftOf, hasUnsentWork } from './outbox.mjs'
 import Sidebar from './Sidebar'
 import ProjectName from './ProjectName'
@@ -275,7 +276,7 @@ function Project({
     setContext({
       id: session.id,
       top: anchored && !e.currentTarget.closest('.sidebar'),
-      rename: rename && !cliEngine(session.id),
+      rename,
       x: anchored ? rect.left : e.clientX || rect.left + 10,
       y: anchored ? rect.bottom + 4 : e.clientY || rect.bottom,
     })
@@ -409,7 +410,10 @@ function Project({
     )
   }
   const busy = engine ? cli.runs.has(id) : online && !!id && running(id)
-  const todos = engine ? undefined : d.todo[id]
+  useEffect(() => {
+    if (engine && online) void cli.loadModels(id)
+  }, [engine, cli, id, online, api.route])
+  const todos = chat.todo[id]
   const progress = useMemo(() => todoProgress(todos), [todos])
   const requests =
     !engine && d.statusReady ? [...(d.permission[id] || []), ...(d.question[id] || [])] : []
@@ -421,7 +425,7 @@ function Project({
     )
   const taskRunning =
     busy &&
-    d.live &&
+    (engine || d.live) &&
     !stopping &&
     status !== 'retry' &&
     !requests.length &&
@@ -439,7 +443,6 @@ function Project({
       // Project removal can activate another project's saved selection
       // without a sidebar click.
       if (!isNew) cli.select(id)
-      return
     }
     const seen = () => d.reminders?.seen(id)
     if (document.hasFocus()) seen()
@@ -479,7 +482,9 @@ function Project({
     const key = menuID ?? id
     if (cliEngine(key)) {
       const item = cli.sessions.get(key)
-      if (!item || name !== 'delete' || !online || cli.runs.has(key)) return
+      if (!item || !online) return
+      if (name === 'rename') return cli.rename(key, value)
+      if (name !== 'delete' || cli.runs.has(key)) return
       const other = drafts[prefix + key]
       if (other && hasUnsentWork(other)) return report('移除会话前请先处理未发送的草稿')
       if (!confirm('从本机移除「' + item.title + '」及其聊天记录？远端会话会保留。')) return
@@ -567,7 +572,7 @@ function Project({
     }
   }
   function submit(options) {
-    return engine ? cli.submit(id) : project.outbox.submit(id, options)
+    return engine ? cli.submit(id, options) : project.outbox.submit(id, options)
   }
   function edit(text, parts, retry) {
     const files = parts
@@ -631,22 +636,38 @@ function Project({
           target={context}
           session={target}
           actions={
-            nativeMenu && (
-              <>
-                {host.desk.hosts.size > 1 && target.id === id && d.ready && (
-                  <button
-                    onClick={() => {
-                      closeContext()
-                      transfer({ session: target, text: handoffText(d, target) })
-                    }}
-                  >
-                    <Forward size={15} />
-                    交接到其他主机
-                  </button>
-                )}
-                {!context.top && plugins.sessionMenu(target, closeContext)}
-              </>
-            )
+            <>
+              {target.id === id && (engine || d.ready) && (
+                <>
+                  {engines
+                    .filter((other) => other !== (engine || defaultEngine))
+                    .map((other) => (
+                      <button
+                        key={other.value}
+                        onClick={() => {
+                          closeContext()
+                          transfer({ targetEngine: other, text: handoffText(chat, target) })
+                        }}
+                      >
+                        <Forward size={15} />
+                        交接给 {other.label}
+                      </button>
+                    ))}
+                  {host.desk.hosts.size > 1 && (
+                    <button
+                      onClick={() => {
+                        closeContext()
+                        transfer({ text: handoffText(chat, target) })
+                      }}
+                    >
+                      <Forward size={15} />
+                      交接到其他主机
+                    </button>
+                  )}
+                </>
+              )}
+              {nativeMenu && !context.top && plugins.sessionMenu(target, closeContext)}
+            </>
           }
           online={online}
           busy={locked(target.id)}
@@ -696,7 +717,7 @@ function Project({
             className="sessionTitle"
             title={current?.id}
             onContextMenu={(e) => showContext(e, current)}
-            onDoubleClick={(e) => !engine && online && showContext(e, current, true)}
+            onDoubleClick={(e) => online && showContext(e, current, true)}
           >
             {current?.title || (orphan ? '本地草稿' : isNew ? '新会话' : '会话')}
           </b>
@@ -751,9 +772,22 @@ function Project({
             route={api.route}
             emptyLabel={engine && current?.linked ? '本机没有这段会话的聊天记录' : undefined}
             localHistory={!!engine}
+            onUsePlan={
+              engine && !busy && draft.agent !== 'agent'
+                ? () => {
+                    draft.agent = 'agent'
+                    if (!draft.text.trim()) {
+                      draft.text = '请按上面的计划执行。'
+                      project.disk.draft(id, draft.text)
+                    }
+                    update()
+                    composer.current.focus()
+                  }
+                : undefined
+            }
+            edit={edit}
             {...(!engine && {
               action,
-              edit,
               navigate,
               manage,
               messageButton: plugins.messageButton,
@@ -820,14 +854,26 @@ function Project({
               renderAction={plugins.renderAction}
             />
           ))}
-          {busy && !taskRunning && (!requests.length || stopping || status === 'retry') && (
-            <div className="running row">
-              <LoaderCircle size={14} className="spin" />
-              {stopping ? '正在停止' : status === 'retry' ? '服务端正在重试' : '正在执行'}
-            </div>
+          {engine && busy && (
+            <CliActivity
+              key={'cli-' + id}
+              turn={cli.runs.get(id).turn}
+              stopping={stopping}
+              engine={engine}
+            />
           )}
+          {!engine &&
+            busy &&
+            !taskRunning &&
+            (!requests.length || stopping || status === 'retry') && (
+              <div className="running row">
+                <LoaderCircle size={14} className="spin" />
+                {stopping ? '正在停止' : status === 'retry' ? '服务端正在重试' : '正在执行'}
+              </div>
+            )}
           <Composer
             engine={engine}
+            refreshModels={engine && online ? () => cli.loadModels(id, true) : undefined}
             saveDraft={project.disk.draft}
             flushDrafts={project.disk.flushDrafts}
             {...{

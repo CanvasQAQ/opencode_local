@@ -5,6 +5,7 @@ import { Icon } from './Messages'
 import { textRecord } from './local-history.mjs'
 import { draftOf } from './outbox.mjs'
 import { address } from './projects.mjs'
+import { defaultEngine, engines } from '../desktop/engines.cjs'
 
 export function handoffText(d, session) {
   const rows = d.message[session.id] || []
@@ -30,30 +31,40 @@ export function handoffText(d, session) {
     .join('\n\n')
 }
 
-// Cross-host handoff creates a local draft. No attachment, file reference,
+// Handoff creates a local draft. No attachment, file reference,
 // hidden context or background send is carried to a different machine.
 export function Handoff({ host, source, close }) {
   const dialog = useRef()
   const { desk } = host
-  const hosts = [...desk.hosts.values()].filter((h) => h !== host && h.projects.size)
+  const sameProject = !!source.targetEngine
+  const [engine, changeEngine] = useState(source.targetEngine || defaultEngine)
+  const heading = sameProject ? '交接给 ' + engine.label : '交接到其他主机'
+  const hosts = sameProject
+    ? [host]
+    : [...desk.hosts.values()].filter((h) => h !== host && h.projects.size)
   const [key, choose] = useState(hosts[0]?.id || '')
   const [path, select] = useState(hosts[0]?.ctx.directory || '')
-  const [id, session] = useState('')
+  const [id, session] = useState(engine.draft)
   const [text, edit] = useState(source.text)
   const h = hosts.find((item) => item.id === key)
   const project = h?.projects.get(path)
   const sessions =
     (project
-      ? project.d.ready || project.d.session.length
-        ? project.d.session
-        : project.d.cached
+      ? engine !== defaultEngine
+        ? project.cli.d.session.filter((s) => s.engine === engine)
+        : project.d.ready || project.d.session.length
+          ? project.d.session
+          : project.d.cached
       : []
     )
       .filter((s) => !s.time?.archived)
       .sort((a, b) => b.time?.updated - a.time?.updated) || []
   const draft = h?.drafts[path + '\0' + id]
   const valid =
-    project && (!id || sessions.some((s) => s.id === id)) && text.trim() && !draft?.sending
+    project &&
+    (id === engine.draft || sessions.some((s) => s.id === id)) &&
+    text.trim() &&
+    !draft?.sending
   function apply() {
     if (!valid) return
     const target = draftOf(h.drafts, path + '\0' + id)
@@ -72,50 +83,71 @@ export function Handoff({ host, source, close }) {
       className="localDialog handoff"
       ref={dialog}
       onClose={close}
-      aria-label="交接到其他主机"
+      aria-label={heading}
       onKeyDown={(e) => e.stopPropagation()}
     >
       <header className="row">
-        <b>交接到其他主机</b>
+        <b>{heading}</b>
         <div className="spacer" />
         <Icon title="关闭" icon={X} onClick={close} />
       </header>
-      <label>
-        目标主机
-        <select
-          value={key}
-          onChange={(e) => {
-            const target = desk.hosts.get(e.target.value)
-            choose(target.id)
-            select(target.ctx.directory)
-            session('')
-          }}
-        >
-          {hosts.map((item) => (
-            <option key={item.id} value={item.id}>
-              {address(item.profile)}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        目标项目
-        <select
-          value={path}
-          onChange={(e) => {
-            select(e.target.value)
-            session('')
-          }}
-        >
-          {h?.ctx.projects.map((dir) => (
-            <option key={dir}>{dir}</option>
-          ))}
-        </select>
-      </label>
+      {!sameProject && (
+        <>
+          <label>
+            目标主机
+            <select
+              value={key}
+              onChange={(e) => {
+                const target = desk.hosts.get(e.target.value)
+                choose(target.id)
+                select(target.ctx.directory)
+                session(engine.draft)
+              }}
+            >
+              {hosts.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {address(item.profile)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            目标项目
+            <select
+              value={path}
+              onChange={(e) => {
+                select(e.target.value)
+                session(engine.draft)
+              }}
+            >
+              {h?.ctx.projects.map((dir) => (
+                <option key={dir}>{dir}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            目标引擎
+            <select
+              value={engine.value}
+              onChange={(e) => {
+                const next = engines.find((entry) => entry.value === e.target.value)
+                changeEngine(next)
+                session(next.draft)
+              }}
+            >
+              {engines.map((entry) => (
+                <option key={entry.value} value={entry.value}>
+                  {entry.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </>
+      )}
       <label>
         目标会话
         <select value={id} onChange={(e) => session(e.target.value)}>
-          <option value="">新会话</option>
+          <option value={engine.draft}>新会话</option>
           {sessions.map((s) => (
             <option key={s.id} value={s.id}>
               {s.title || s.id}

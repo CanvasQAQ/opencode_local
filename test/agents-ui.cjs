@@ -212,6 +212,8 @@ module.exports = async ({ app, page, button, option, input, send, visible, outpu
   const rowID = await button(second).getAttribute('data-session-id')
   await send('模拟等待')
   await visible('等待停止')
+  await send('断线后等待确认')
+  await page.locator('.queueItems').getByText('断线后等待确认').waitFor()
   await input.fill('掉线保留')
   const before = await calls()
   await app.evaluate(({ app }) => app.testDrop())
@@ -221,6 +223,8 @@ module.exports = async ({ app, page, button, option, input, send, visible, outpu
   await waitForDesktop(page, async () => (await window.desktop.read()).state.phase === 'online')
   await page.waitForFunction(() => !document.querySelector('button[aria-label="发送"]')?.disabled)
   await draft('掉线保留')
+  await button('继续发送队列').waitFor()
+  await button('移出队列').click()
   assert.equal((await calls()).length, before.length)
   await send('第一条是什么')
   await visible('第5轮 · ' + second)
@@ -257,16 +261,11 @@ module.exports = async ({ app, page, button, option, input, send, visible, outpu
   await input.fill(original)
   await input.press('Alt+Enter')
   await page
-    .getByText(/暂不支持队列/)
-    .first()
-    .waitFor()
-  assert.equal((await calls()).length, attempts)
-  await input.press('Enter')
-  await page
     .getByText(/Cursor 未正常退出/)
     .first()
     .waitFor()
   await draft(original)
+  assert.equal((await calls()).length, attempts + 1)
   assert.equal(await engine.getAttribute('value'), 'cursor')
   assert.equal(
     await page.evaluate(async () => (await window.desktop.read()).agentSessions.length),
@@ -275,7 +274,7 @@ module.exports = async ({ app, page, button, option, input, send, visible, outpu
   await input.fill('')
   assert.equal(await cursorRows.count(), 1)
   console.log(
-    '✓ Previous prompt shortcut, file paths, unsupported queue shortcut and first-launch draft recovery',
+    '✓ Previous prompt shortcut, file paths, idle Alt+Enter and first-launch draft recovery',
   )
 
   const machine = button('会话主机')
@@ -285,7 +284,15 @@ module.exports = async ({ app, page, button, option, input, send, visible, outpu
     await option(name).click()
   }
   const add = async (path) => {
-    await page.getByLabel('项目路径', { exact: true }).fill(path)
+    // Wait until the initial remote home lookup has settled before replacing
+    // the input. Its completion could land between select-all and insertion.
+    await page
+      .locator('dialog.picker .pickerList')
+      .getByRole('button', { name: 'src', exact: true })
+      .waitFor()
+    const field = page.getByLabel('项目路径', { exact: true })
+    await field.fill(path)
+    assert.equal(await field.inputValue(), path)
     await button('打开此目录').click()
     await page.locator('dialog.picker').waitFor({ state: 'hidden' })
     assert.equal(await folder.getAttribute('value'), path)
@@ -334,11 +341,16 @@ module.exports = async ({ app, page, button, option, input, send, visible, outpu
   await pick(engine, 'Cursor')
   await draft('主机二的 Cursor 草稿')
   assert.equal((await calls()).length, initialCount)
+  await button('Cursor 模型').click()
+  await button('Second Model').waitFor()
+  assert.equal(await button('Composer 2').count(), 0)
+  await button('Second Model').click()
   await send('核对主机')
   await visible('第1轮 · 核对主机')
   await idle()
   const sent = (await calls()).at(-1)
   assert.equal(sent.host, 'second.example')
+  assert.ok(sent.argv.includes('remote-two'))
   assert.equal(sent.directory, '/work/demo')
   assert.ok(!sent.argv.some((s) => s.startsWith('--resume=')))
 

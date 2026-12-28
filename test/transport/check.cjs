@@ -14,6 +14,7 @@ const { createConnections } = require('../../desktop/connections.cjs')
 const { createStore } = require('../../desktop/store.cjs')
 const { SshConnection } = require('../../desktop/ssh.cjs')
 const { command: agentCommand } = require('../../desktop/agent-process.cjs')
+const { inspectCursor } = require('../../desktop/cursor-models.cjs')
 const { cursorTurn } = require('../../desktop/cursor-agent.cjs')
 const { remoteBinaries } = require('../../scripts/remote-binaries.cjs')
 const quote = (s) => "'" + s.replaceAll("'", "'\\''") + "'"
@@ -208,12 +209,22 @@ async function test() {
     const cwd = path.join(project, "项目 ' with spaces ${HOME}")
     fs.mkdirSync(cwd)
     async function cli(text, controller = new AbortController(), emit = () => {}) {
-      const turn = cursorTurn({ text, resume: native, bind: (id) => (native = id), emit })
+      const turn = cursorTurn({
+        text,
+        mode: 'plan',
+        model: 'composer-2',
+        resume: native,
+        bind: (id) => (native = id),
+        emit,
+      })
       const code = await ssh.runAgent(
         { directory: cwd, argv: turn.argv },
         (line) => {
           const frame = JSON.parse(line)
-          if (frame.subtype === 'init') assert.equal(frame.cwd, cwd)
+          if (frame.subtype === 'init') {
+            assert.equal(frame.cwd, cwd)
+            assert.equal(frame.model, 'composer-2')
+          }
           turn.line(line)
         },
         controller.signal,
@@ -238,19 +249,25 @@ async function test() {
       native = undefined
       fs.writeFileSync(marker, '')
       fs.chmodSync(customAgent, 0o700)
+      const catalog = await inspectCursor(ssh, cwd, new AbortController().signal)
+      assert.ok(catalog.partial && catalog.modes && catalog.model)
+      assert.equal(catalog.models[1].key, 'composer-2')
+      fs.writeFileSync(marker, '')
       assert.equal(await cli(prompt), '第1轮 · ' + prompt)
       assert.equal(fs.readFileSync(marker, 'utf8'), 'selected\n')
       fs.chmodSync(customAgent, 0o600)
       assert.equal(await cli('第一条是什么'), '第2轮 · ' + prompt)
       const stop = new AbortController()
       await assert.rejects(
-        cli('模拟等待', stop, () => stop.abort()),
+        cli('模拟等待', stop, (event) => {
+          if (event.type === 'text') stop.abort()
+        }),
         { name: 'AbortError' },
       )
       const agentPid = Number(fs.readFileSync(path.join(dir, native + '.pid')))
       await until(() => !alive(agentPid), 'CLI process remained after stop')
       console.log(
-        '✓ Cursor over SSH via %s: --force, multiline input, PATH fallback, resume and cancellation',
+        '✓ Cursor over SSH via %s: discovery, model, mode, --force, multiline input, PATH fallback, resume and cancellation',
         shell,
       )
     }
