@@ -19,13 +19,15 @@ export function handoffText(d, session) {
         ),
       )
     : rows
-  const request = visible.findLastIndex((m) => m.role === 'user' && textRecord(d, m.id))
-  const response = visible
-    .slice(request < 0 ? 0 : request + 1)
-    .findLast((m) => m.role === 'assistant' && m.time?.completed && !m.error && textRecord(d, m.id))
+  const request = visible.findLastIndex((m) => m.role === 'user' && textRecord(d, m))
+  let response = ''
+  for (let i = visible.length - 1; i > request && !response; i--) {
+    const m = visible[i]
+    if (m.role === 'assistant' && !m.error) response = textRecord(d, m)
+  }
   return [
-    request >= 0 && '任务\n' + textRecord(d, visible[request].id),
-    response && '已有进展\n' + textRecord(d, response.id),
+    request >= 0 && '任务\n' + textRecord(d, visible[request]),
+    response && '已有进展\n' + response,
   ]
     .filter(Boolean)
     .join('\n\n')

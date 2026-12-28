@@ -12,9 +12,11 @@ import {
   Square,
   X,
   Clock3,
+  ChevronDown,
   LoaderCircle,
 } from 'lucide-react'
 import ModelPicker from './ModelPicker'
+import PopupButton from './PopupButton'
 import { ConsultationPicker, ConsultationStatus } from './Consultation'
 import Select from './Select'
 import { mentionServerQuery, rankFileMentionResults } from '@/components/chat/fileMentionResults'
@@ -47,6 +49,7 @@ export default function Composer({
   online,
   submit,
   stop,
+  canInterrupt,
   busy,
   sending,
   stopping,
@@ -62,6 +65,7 @@ export default function Composer({
   refreshModels,
 }) {
   const input = useRef(),
+    insertion = useRef(),
     picker = useRef(),
     modelTrigger = useRef(),
     suggestions = useRef(),
@@ -73,12 +77,21 @@ export default function Composer({
 
   const { text, files, model, variant, agent, queue } = draft
   const hasContent = !!text.trim() || files.length > 0
+  const queueByDefault = busy || (queue.length > 0 && !draft.paused)
   const locked = !online || sending || stopping
   const starting =
-    sending &&
     d.awaitingStatus?.has(sessionID) &&
     !['busy', 'retry'].includes(d.session_status[sessionID]?.type)
-  const sendLabel = busy && !engine ? '追加指示' : '发送'
+  const nowDisabled =
+    locked ||
+    (busy
+      ? !canInterrupt
+      : !engine &&
+        (!d.live || d.permission[sessionID]?.length > 0 || d.question[sessionID]?.length > 0))
+  function send(options) {
+    submit(options)
+    input.current.focus()
+  }
   const hasDefaults =
     !sessionID || d.coverage.has(sessionID) || d.message[sessionID]?.some((m) => m.role === 'user')
   useEffect(() => {
@@ -137,14 +150,12 @@ export default function Composer({
     const el = input.current
     const start = range?.start ?? el.selectionStart
     const end = range?.end ?? el.selectionEnd
-    const next = start + value.length
-    set({ text: text.slice(0, start) + value + text.slice(end) })
-    setCaret(next)
+    const content = text.slice(0, start) + value + text.slice(end)
+    insertion.current = { draft, content, offset: start + value.length }
+    set({ text: content })
+    setCaret(start + value.length)
     dismiss(true)
     el.focus()
-    requestAnimationFrame(() => {
-      if (el === input.current && document.activeElement === el) el.setSelectionRange(next, next)
-    })
   }
   function pickPath() {
     const end = input.current.selectionEnd
@@ -240,6 +251,15 @@ export default function Composer({
     }
   }, [term, api, online, fileLimit])
   useLayoutEffect(() => {
+    // Restore the caret as soon as React commits the inserted text. Waiting
+    // for a frame can overwrite a selection the user has already made.
+    const next = insertion.current
+    if (!next) return
+    insertion.current = undefined
+    if (next.draft === draft && next.content === text)
+      input.current.setSelectionRange(next.offset, next.offset)
+  })
+  useLayoutEffect(() => {
     suggestions.current?.querySelector('.selected')?.scrollIntoView({ block: 'nearest' })
   }, [active, term, menu.length])
   useLayoutEffect(() => {
@@ -266,12 +286,12 @@ export default function Composer({
   function key(e) {
     if (e.nativeEvent.isComposing || e.keyCode === 229) return
     if (e.key === 'Escape') return dismiss(true)
-    const enqueue = e.key === 'Enter' && e.altKey
+    const interrupt = busy && (e.metaKey || e.ctrlKey) && !e.altKey
     if (
       menu.length &&
       ['ArrowDown', 'ArrowUp', 'Tab', 'Enter'].includes(e.key) &&
       !e.shiftKey &&
-      !enqueue
+      !(e.key === 'Enter' && (e.altKey || interrupt))
     ) {
       e.preventDefault()
       if (e.key === 'Tab' || e.key === 'Enter') choose(menu[active])
@@ -279,7 +299,11 @@ export default function Composer({
     } else if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault()
       if (at && !result && online) return
-      if (!locked && !e.repeat) submit({ enqueue })
+      if (locked || e.repeat) return
+      if (interrupt) {
+        if (nowDisabled) return report('正在确认当前任务状态，草稿已保留')
+        submit({ interrupt: true })
+      } else submit({ enqueue: queueByDefault || e.altKey })
     } else if (e.key === 'ArrowUp' && !text && sessionID) {
       const { records } = buildUserMessageHistorySnapshot(d, sessionID)
       const last = records.findLast(
@@ -308,40 +332,67 @@ export default function Composer({
       )}
       {queue.length > 0 && (
         <div className="queued" role="group" aria-label="消息队列">
-          {draft.paused && (
-            <button
-              className="resumeQueue"
-              disabled={
-                locked || (engine ? busy : !d.live || d.session_status[sessionID]?.type === 'retry')
-              }
-              onClick={() => (engine ? submit({ resumeQueue: true }) : set({ paused: false }))}
-            >
-              继续发送队列
-            </button>
+          {draft.paused && (queue.length > 1 || busy) && (
+            <div className="row queueStatus">
+              队列已暂停
+              <button
+                className="resumeQueue"
+                disabled={
+                  locked ||
+                  (engine ? busy : !d.live || d.session_status[sessionID]?.type === 'retry')
+                }
+                onClick={() => (engine ? submit({ resumeQueue: true }) : set({ paused: false }))}
+              >
+                继续发送队列
+              </button>
+            </div>
           )}
-          <div className="queueItems">
-            {queue.map((item, i) => (
-              <div className="row waiting" key={i}>
-                <Clock3 size={13} />
-                <span
-                  title={
-                    engine
-                      ? [item.agent || 'Agent', item.model, item.text].filter(Boolean).join(' · ')
-                      : item.text
-                  }
-                >
-                  {item.text || '附件'}
-                </span>
-                <Icon
-                  title="移出队列"
-                  icon={X}
-                  onClick={() => {
-                    const rest = queue.filter((x) => x !== item)
-                    set({ queue: rest, paused: rest.length > 0 && draft.paused })
-                  }}
-                />
-              </div>
-            ))}
+          <div className="queueItems" aria-live="polite">
+            {queue.map((item, i) => {
+              const pending = item === draft.interrupting
+              const summary = [
+                item.text,
+                ...(item.files || []).map((file) => file.filename || '附件'),
+              ]
+                .filter(Boolean)
+                .join(' · ')
+              return (
+                <div className="row waiting" key={i}>
+                  {queue.length === 1 && !pending && (!draft.paused || !busy) ? (
+                    <small>{draft.paused ? '已暂停' : '排队中'}</small>
+                  ) : (
+                    <Clock3 size={13} aria-label="排队中" />
+                  )}
+                  <span
+                    title={
+                      engine
+                        ? [item.agent || 'Agent', item.model, summary].filter(Boolean).join(' · ')
+                        : summary
+                    }
+                  >
+                    {summary}
+                  </span>
+                  <button
+                    className="sendNow"
+                    disabled={nowDisabled}
+                    onClick={(event) => {
+                      if (event.detail <= 1) send({ interrupt: true, queued: item })
+                    }}
+                  >
+                    {pending ? '正在停止…' : busy ? '停止并发送' : '立即发送'}
+                  </button>
+                  <Icon
+                    title="移出队列"
+                    icon={X}
+                    disabled={stopping}
+                    onClick={() => {
+                      const rest = queue.filter((x) => x !== item)
+                      set({ queue: rest, paused: rest.length > 0 && draft.paused })
+                    }}
+                  />
+                </div>
+              )
+            })}
           </div>
         </div>
       )}
@@ -430,11 +481,11 @@ export default function Composer({
         placeholder={
           !api.route
             ? '可以先写草稿，连接后再发送'
-            : engine
-              ? busy
-                ? '输入后续消息，回车加入队列'
-                : '输入消息，@ 引用文件，/ 查看命令'
-              : '输入消息，@ 引用会话或文件，/ 查看命令'
+            : queueByDefault
+              ? '输入后续消息，回车加入队列'
+              : engine
+                ? '输入消息，@ 引用文件，/ 查看命令'
+                : '输入消息，@ 引用会话或文件，/ 查看命令'
         }
         onPaste={(e) => {
           const items = [...e.clipboardData.files]
@@ -528,33 +579,87 @@ export default function Composer({
               disabled={!online || busy || sending || !sessionID}
             />
           )}
-          {(busy || queue.length > 0) && hasContent && !stopping && (
+          {busy && hasContent && !stopping && (
+            <>
+              <button
+                className="sendNow"
+                disabled={nowDisabled}
+                title={canInterrupt ? '停止当前任务并发送 · ⌘ / Ctrl + Enter' : '等待当前任务启动'}
+                aria-keyshortcuts="Meta+Enter Control+Enter"
+                onClick={() => send({ interrupt: true })}
+              >
+                停止并发送
+              </button>
+              <div className="row queueAction">
+                <button
+                  aria-label="加入队列"
+                  aria-keyshortcuts="Enter Alt+Enter"
+                  title="加入队列 · Enter"
+                  disabled={locked}
+                  onClick={() => send({ enqueue: true })}
+                >
+                  <Clock3 size={14} />
+                  排队
+                </button>
+                {!engine && (
+                  <PopupButton
+                    label="其他发送方式"
+                    aria-label="其他发送方式"
+                    title="其他发送方式"
+                    trigger={<ChevronDown size={14} />}
+                    disabled={locked}
+                    popupClass="followUpMenu"
+                  >
+                    {(close) => (
+                      <button
+                        aria-label="追加指示"
+                        onClick={() => {
+                          close()
+                          send()
+                        }}
+                      >
+                        追加指示
+                        <small>不中断当前操作，模型稍后读取</small>
+                      </button>
+                    )}
+                  </PopupButton>
+                )}
+              </div>
+            </>
+          )}
+          {!busy && draft.paused && queue.length > 0 && hasContent && (
             <Icon
               icon={Clock3}
-              title={engine && busy ? '加入队列 · Enter' : '加入队列 · Alt+Enter'}
+              title="加入队列 · Alt+Enter"
               aria-label="加入队列"
-              aria-keyshortcuts={engine && busy ? 'Enter Alt+Enter' : 'Alt+Enter'}
+              aria-keyshortcuts="Alt+Enter"
               disabled={locked}
-              onClick={() => {
-                submit({ enqueue: true })
-                input.current.focus()
-              }}
+              onClick={() => send({ enqueue: true })}
             />
           )}
-          {(!busy || (!engine && hasContent && !stopping)) && (
+          {!busy && (
             <Button
               size="icon"
               className="send"
               disabled={locked || !hasContent}
-              title={online ? sendLabel + ' · Enter' : '连接并同步会话后可发送'}
-              aria-label={sendLabel}
+              title={
+                !online
+                  ? '连接并同步会话后可发送'
+                  : queueByDefault
+                    ? '加入队列 · Enter'
+                    : '发送 · Enter'
+              }
+              aria-label={queueByDefault ? '加入队列' : '发送'}
               aria-keyshortcuts="Enter"
-              onClick={() => {
-                submit()
-                input.current.focus()
-              }}
+              onClick={() => send({ enqueue: queueByDefault })}
             >
-              {sending ? <LoaderCircle size={17} className="spin" /> : <ArrowUp size={18} />}
+              {sending ? (
+                <LoaderCircle size={17} className="spin" />
+              ) : queueByDefault ? (
+                <Clock3 size={17} />
+              ) : (
+                <ArrowUp size={18} />
+              )}
             </Button>
           )}
           {busy && (

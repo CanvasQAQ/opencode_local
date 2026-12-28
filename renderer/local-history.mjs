@@ -1,16 +1,22 @@
 import { draftOf } from './outbox.mjs'
 import { cliEngine } from '../desktop/engines.cjs'
+import { messageParts, messageText } from './message-parts.mjs'
+import { groupTurns } from './turn-activity.mjs'
 
 // Transcripts are read-only previews, never part of the live message store.
 // Only selected, human-visible text crosses IPC. No files, tool state,
 // reasoning, synthetic prompts or unfinished assistant responses.
-export function textRecord(d, mid) {
-  const parts = d.part[mid] || []
-  return parts
-    .filter((p) => p.type === 'text' && !p.synthetic && !p.ignored && typeof p.text === 'string')
-    .map((p) => p.text.slice(0, 16384))
-    .join('\n')
-    .slice(0, 16384)
+export function textRecord(d, message) {
+  const parts = d.part[message.id] || []
+  const user = message.role === 'user'
+  // An OpenCode tool step can finish before its answer arrives. A text-only
+  // record can't fold that step later. CLI replies include the whole turn.
+  if (!user && (!message.time?.completed || message.finish === 'tool-calls')) return
+  const visible =
+    !user && message.cli
+      ? groupTurns([{ m: message, parts }])[0].items[0].body
+      : messageParts(parts, user, true)
+  return messageText(visible, message.cli, 16384)
 }
 
 export function createLocalHistory(project) {
@@ -205,8 +211,9 @@ export function createLocalHistory(project) {
           rows.push({ id })
           continue
         }
-        if (msg.role === 'assistant' && !msg.time?.completed) continue
-        rows.push({ id, role: msg.role, created: msg.time?.created, text: textRecord(d, id) })
+        const text = textRecord(d, msg)
+        if (text === undefined) continue
+        rows.push({ id, role: msg.role, created: msg.time?.created, text })
       }
       for (let index = 0; index < rows.length || (index === 0 && job.reset); index += 50)
         void call({

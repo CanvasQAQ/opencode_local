@@ -13,14 +13,14 @@ import './todos.css'
 const states = new Map([
   ['pending', [Circle, '待开始']],
   ['completed', [CircleCheck, '已完成']],
-  ['in_progress', [CircleDashed, '进行中']],
+  ['in_progress', [CircleDashed, '当前任务']],
   ['cancelled', [CircleOff, '已取消']],
 ])
 
 function Status({ state, running }) {
   const [Icon, label] = states.get(state) || [ListChecks, '任务']
   return state === 'in_progress' && running ? (
-    <LoaderCircle size={15} role="img" aria-label={label} className="spin" />
+    <LoaderCircle size={15} role="img" aria-label="进行中" className="spin" />
   ) : (
     <Icon size={15} role="img" aria-label={label} />
   )
@@ -75,7 +75,7 @@ export default memo(function TodoList({ progress, running, composer }) {
         aria-live="polite"
         aria-atomic="true"
         onClick={() => setOpen(!open)}
-        aria-label={`${!open && current >= 0 ? '进行中，' : ''}${label}，已完成 ${completed} 项，共 ${items.length} 项`}
+        aria-label={`${!open && running ? '进行中，' : ''}${label}，已完成 ${completed} 项，共 ${items.length} 项`}
       >
         {open ? <ListChecks size={16} /> : <Status state={state} running={running} />}
         <span title={open ? undefined : title}>{label}</span>
@@ -99,7 +99,7 @@ export default memo(function TodoList({ progress, running, composer }) {
         {open &&
           items.map((item, i) => (
             <li key={i} data-status={item.status} aria-current={i === current ? 'step' : undefined}>
-              <Status state={item.status} running={running} />
+              <Status state={item.status} running={running && i === current} />
               <span>{item.content}</span>
             </li>
           ))}

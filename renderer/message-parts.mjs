@@ -3,6 +3,14 @@
 const opening = /^(?:[ \t]*\r?\n)* {0,3}<think>/i
 const markers = /^ {0,3}(`{3,}|~{3,})(.*)$|\\[\\`<]|`+|<\/think>/gim
 
+export function messageText(visible, cli, limit) {
+  return visible
+    .filter((p) => p.type === 'text' && typeof p.text === 'string')
+    .map((p) => p.text.slice(0, limit))
+    .join(cli?.includesEarlierText ? '' : '\n')
+    .slice(0, limit)
+}
+
 function closingIndex(body) {
   let fence = '',
     ticks = ''

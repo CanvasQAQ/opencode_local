@@ -126,6 +126,14 @@ module.exports = async (fixture) => {
   const running = await page.locator('.workspace').innerText()
   assert.doesNotMatch(running, /12 项测试|src\/index\.js|npm test/)
   assert.equal(running.match(/正在执行命令/g)?.length, 1)
+  assert.equal(await page.locator('.transcript .spin, .todos .spin').count(), 1)
+  const prose = transcript.locator('article.assistant > .chat-text')
+  const belowText = () =>
+    activity.evaluate((el) => {
+      const body = el.closest('article').querySelectorAll(':scope > .chat-text')
+      return el.getBoundingClientRect().top >= body[body.length - 1].getBoundingClientRect().bottom
+    })
+  assert.ok(await belowText())
   await screenshot('running')
   await page.locator('.todos button').first().click()
   await visible('核对会话恢复逻辑')
@@ -133,6 +141,9 @@ module.exports = async (fixture) => {
   await activity.click()
   const shell = transcript.locator('.tool').filter({ hasText: 'npm test' })
   await shell.getByText('运行中').waitFor()
+  await shell.locator('summary').press('Enter')
+  const command = await shell.locator('summary').elementHandle()
+  assert.equal(await transcript.locator('.spin').count(), 1)
   await page.waitForFunction(
     () => {
       const text = document.querySelector('.transcript').innerText
@@ -141,6 +152,7 @@ module.exports = async (fixture) => {
     undefined,
     { polling: 30 },
   )
+  assert.ok(await belowText())
   await stop.waitFor()
   await idle()
   await visible('12 项测试全部通过')
@@ -148,7 +160,15 @@ module.exports = async (fixture) => {
   assert.equal(await page.locator('.todos').count(), 1)
   // A user-opened trace stays open across deltas and the final reply.
   assert.equal(await shell.getByText('已完成').isVisible(), true)
+  assert.ok(
+    await command.evaluate(
+      (el) => el.isConnected && el.parentElement.open && document.activeElement === el,
+    ),
+  )
+  await shell.locator('summary').press('Space')
   await activity.click()
+  assert.equal(await transcript.locator('.spin').count(), 0)
+  assert.ok((await activity.boundingBox()).y < (await prose.boundingBox()).y)
   const body = await transcript.innerText()
   assert.equal(body.match(/12 项测试全部通过/g)?.length, 1)
   assert.doesNotMatch(body, /先看一下恢复会话|src\/index\.js|npm test|已思考|updateTodos/)
@@ -347,9 +367,9 @@ module.exports = async (fixture) => {
   await page.locator('.queueItems').getByText('停止后保留').waitFor()
   await stop.click()
   await idle()
-  await button('继续发送队列').waitFor()
+  await visible('已暂停')
   assert.equal((await calls()).length, 8)
-  await button('继续发送队列').click()
+  await button('立即发送').click()
   await visible('第9轮 · 停止后保留')
   await idle()
   await app.evaluate(({ app }) => {
@@ -368,7 +388,8 @@ module.exports = async (fixture) => {
   }
   assert.equal(await app.evaluate(({ app }) => app.lastNotification?.body), '本轮对话已完成')
   await app.evaluate(({ app }) => app.lastNotification.emit('click'))
-  await button('继续发送队列').waitFor()
+  await visible('已暂停')
+  await button('立即发送').waitFor()
   assert.equal((await calls()).length, 10)
   await button('移出队列').click()
   await page.locator('.queueItems').waitFor({ state: 'hidden' })
@@ -463,4 +484,50 @@ module.exports = async (fixture) => {
     assert.equal(await model.getAttribute('value'), '')
   }
   console.log('✓ Cursor preserves an explicit CLI default across discovery and follow-up turns')
+
+  const priorCalls = await calls()
+  const originalSession = priorCalls.at(-1).argv.find((arg) => arg.startsWith('--resume='))
+  assert.ok(originalSession)
+  await send('模拟等待')
+  await visible('等待停止')
+  await model.press('ArrowDown')
+  await option('Composer 2').click()
+  await popup.waitFor({ state: 'hidden' })
+  const correction = '先停下，只解释刚才的改动'
+  const draft = '保留这份后续草稿'
+  const sent = transcript.locator('article.user').getByText(correction, { exact: true })
+  await input.fill('/ask ' + correction)
+  await input.press('Alt+Enter')
+  const waiting = page.locator('.queueItems .waiting').filter({ hasText: correction })
+  const sendNow = waiting.getByRole('button', { name: '停止并发送', exact: true })
+  await sendNow.waitFor()
+  await setMode('Agent')
+  await model.press('ArrowDown')
+  await option('Auto').click()
+  await popup.waitFor({ state: 'hidden' })
+  await input.fill(draft)
+  assert.equal(await sent.count(), 0)
+  assert.equal((await calls()).length, priorCalls.length + 1)
+  await page.locator('footer.page').screenshot({
+    path: path.join(output, 'cursor-stop-and-send.png'),
+    scale: 'css',
+    animations: 'disabled',
+  })
+  await sendNow.click()
+  await visible('第4轮 · ' + correction)
+  await idle()
+  await transcript.getByText('已停止', { exact: true }).waitFor()
+  assert.equal(await sent.count(), 1)
+  assert.equal(await transcript.locator('article.user').getByText('模拟等待').count(), 1)
+  assert.equal(await page.locator('.queueItems').count(), 0)
+  assert.equal(await input.inputValue(), draft)
+  const runs = (await calls()).slice(priorCalls.length).map(({ argv }) => argv)
+  assert.deepEqual(
+    runs.map((argv) => argv.at(-1)),
+    ['模拟等待', correction],
+  )
+  assert.ok(runs.every((argv) => argv.includes(originalSession)))
+  assert.ok(runs[1].includes('--mode=ask'))
+  assert.equal(runs[1][runs[1].indexOf('--model') + 1], 'composer-2')
+  console.log('✓ Cursor stops and sends one queued correction with its settings, keeping the draft')
 }

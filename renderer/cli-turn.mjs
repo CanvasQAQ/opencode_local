@@ -3,6 +3,8 @@
 export function createCliTurn({ mode, model }, started = Date.now()) {
   const parts = []
   const tools = new Map()
+  const plans = new Set()
+  const taskLists = new Map()
   const info = { mode, model, started, toolCount: 0 }
   let phase = 'starting'
   let thought
@@ -40,10 +42,12 @@ export function createCliTurn({ mode, model }, started = Date.now()) {
       else parts.push({ type: 'text', text: event.text })
     }
     if (event.type === 'tool') {
-      closeThought()
-      phase = 'working'
       let tool = tools.get(event.id)
       if (!tool) {
+        // An existing parallel call can finish during the next thought or
+        // answer. Its update belongs to the original part, not a new phase.
+        closeThought()
+        phase = 'working'
         tool = { type: 'tool', id: event.id, tool: event.name, state: {} }
         parts.push(tool)
         tools.set(event.id, tool)
@@ -60,13 +64,27 @@ export function createCliTurn({ mode, model }, started = Date.now()) {
         state.input?.tool ||
         state.input?.description ||
         state.title
-      if (event.plan) info.hasPlan = true
-      if (event.todos?.length) {
-        const count = event.todos.filter((t) => t.status === 'completed').length
-        state.title = count + '/' + event.todos.length
-        state.output = event.todos
-          .map((t) => (t.status === 'completed' ? '✓ ' : '· ') + t.content)
-          .join('\n')
+      if (event.plan) {
+        plans.add(tool)
+        info.hasPlan = true
+      }
+      if (state.status === 'error' && /^create_?plan$/i.test(tool.tool)) {
+        plans.delete(tool)
+        info.hasPlan = plans.size > 0
+      }
+      if (event.todos) taskLists.set(tool, event.todos)
+      const todos = taskLists.get(tool)
+      if (todos) {
+        if (state.status === 'error' || !todos.length) {
+          state.title = state.input?.description
+          state.output = event.output
+        } else {
+          const count = todos.filter((t) => t.status === 'completed').length
+          state.title = count + '/' + todos.length
+          state.output = todos
+            .map((t) => (t.status === 'completed' ? '✓ ' : '· ') + t.content)
+            .join('\n')
+        }
       }
       if (state.input?.filePath && /^(read|write|edit|apply|replace|multiEdit)/i.test(tool.tool))
         tool.file = state.input.filePath
@@ -86,6 +104,7 @@ export function createCliTurn({ mode, model }, started = Date.now()) {
     const last = parts.at(-1)
     if (texts.at(-1)?.text.trim() === answer.trim()) return
     let tail = answer
+    const prefix = []
     // The final response may join earlier blocks with newlines that weren't
     // part of any delta. Strip a prefix only when all preceding blocks match.
     for (const block of texts) {
@@ -97,18 +116,33 @@ export function createCliTurn({ mode, model }, started = Date.now()) {
         tail = answer
         break
       }
-      tail = value.slice(prior.length)
+      const size = tail.length - value.length + prior.length
+      prefix.push([block, tail.slice(0, size)])
+      tail = tail.slice(size)
     }
     // A plan can start with prose before createPlan. When the CLI includes
     // that prefix in its final answer it belongs with the result, too.
-    if (tail !== answer) info.includesEarlierText = true
+    if (tail !== answer) {
+      // Keep the exact separators from the confirmed Markdown for copy,
+      // handoff and offline replay, without replacing the streamed parts.
+      info.includesEarlierText = true
+      for (const [block, text] of prefix) block.text = text
+    }
     if (last?.type === 'text') {
-      if (tail.trim() !== last.text.trim()) last.text = tail
+      last.text = tail
     } else if (tail.trim()) parts.push({ type: 'text', text: tail })
   }
   function activity() {
     const active = [...tools.values()].filter((p) => p.state.status === 'running')
     return { phase, tool: active.at(-1), count: active.length }
   }
-  return { parts, info, receive, finish, activity }
+  // A started update is provisional. Keep the previous list available if
+  // the call fails, even when several calls finish out of order.
+  function todos() {
+    let latest
+    for (const [tool, items] of taskLists)
+      if (!['error', 'stopped'].includes(tool.state.status)) latest = items
+    return latest
+  }
+  return { parts, info, receive, finish, activity, todos }
 }

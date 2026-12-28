@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict')
 
-module.exports = async function checkTodos({ app, page, button, input, send }) {
+module.exports = async function checkTodos({ app, page, button, input, send, output }) {
   const create = (title) =>
     page.evaluate(async (title) => {
       const res = await fetch(
@@ -135,7 +135,9 @@ module.exports = async function checkTodos({ app, page, button, input, send }) {
   const active = await current.boundingBox()
   assert.ok(active.y >= box.y && active.y + active.height <= box.y + box.height)
   assert.equal(await transcript.evaluate((el) => el.scrollTop), 80)
-  await send('长权限请求')
+  await input.fill('长权限请求')
+  await button('其他发送方式').click()
+  await button('追加指示').click()
   await button('允许一次').waitFor()
   await input.fill('排队中的消息')
   await input.press('Alt+Enter')
@@ -147,6 +149,10 @@ module.exports = async function checkTodos({ app, page, button, input, send }) {
   })
   await button('notes.txt').waitFor()
   await input.fill('多行草稿\n'.repeat(12))
+  await page.screenshot({
+    path: require('node:path').join(output, 'composer-narrow.png'),
+    scale: 'css',
+  })
   const clipped = await page.evaluate(() =>
     ['.todos > button', '.todos ol', '.approval-content', '.approval-actions', '.toolbar'].filter(
       (selector) => {

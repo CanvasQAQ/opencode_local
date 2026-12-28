@@ -1,12 +1,60 @@
 const assert = require('node:assert/strict')
 const test = require('node:test')
 
-const { groupTurns, turnSummary, formatDuration } = require('../renderer/turn-activity.mjs')
+const {
+  groupTurns,
+  turnSummary,
+  formatDuration,
+  responseProgress,
+  toolStatus,
+} = require('../renderer/turn-activity.mjs')
 const { createCliTurn } = require('../renderer/cli-turn.mjs')
 
 const row = (id, parts, fields) => ({ m: { id, role: 'assistant', ...fields }, parts })
 const text = (text) => ({ type: 'text', text })
 const tool = (tool, status = 'completed') => ({ type: 'tool', tool, state: { status } })
+
+test('only one live indicator owns the request from submission to a terminal event', () => {
+  const user = { role: 'user' }
+  const reply = { role: 'assistant' }
+  const busy = (m, opts) => responseProgress(m, { busy: true, ...opts })
+  assert.equal(busy(user).target, 'session')
+  assert.equal(busy(user, { task: true }).target, 'task')
+  assert.equal(busy(reply, { task: true }).target, 'turn')
+  assert.equal(busy(reply, { retry: true, task: true }).label, '服务端正在重试')
+  assert.equal(busy(reply, { waiting: '等待回答', stopping: true }).label, '正在停止')
+  assert.equal(busy(user, { waiting: '等待审批' }), null)
+  assert.equal(responseProgress(reply, { busy: false }), null)
+  const step = { ...reply, finish: 'tool-calls', time: { completed: 123 } }
+  assert.equal(busy(step).target, 'turn')
+  assert.equal(busy(step, { submitting: true }).target, 'session')
+  assert.equal(busy({ ...step, finish: 'stop' }), null)
+  assert.equal(busy({ ...reply, error: { name: 'APIError' } }), null)
+  assert.equal(busy({ ...reply, time: { completed: 123 } }), null)
+})
+
+test('unsettled tools reflect waits, aborts and lost status without changing the event data', () => {
+  const message = row('a', [text('检查中'), tool('bash', 'running')])
+  const state = (overrides) => {
+    const [turn] = groupTurns([message])
+    const item = turn.items[0]
+    const progress = responseProgress(item.m, { busy: true, ...overrides })
+    return toolStatus(item.activity[0].state.status, item, progress)
+  }
+  assert.equal(state(), 'running')
+  assert.equal(state({ waiting: '等待审批' }), 'pending')
+  assert.equal(state({ busy: false }), 'unknown')
+  assert.equal(state(), 'running')
+  message.m.finish = 'tool-calls'
+  message.m.time = { completed: 123 }
+  assert.equal(state(), 'ended')
+  const summary = turnSummary(groupTurns([message])[0], 234, true)
+  assert.equal(summary.label, '正在处理')
+  assert.equal(summary.parallel, 0)
+  message.m.error = { name: 'MessageAbortedError' }
+  assert.equal(state(), 'stopped')
+  assert.equal(message.parts[1].state.status, 'running')
+})
 
 test('OpenCode groups one request across messages and keeps replies and deliverables outside', () => {
   const user = row('q', [text('请求')], { role: 'user' })

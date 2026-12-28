@@ -125,6 +125,7 @@ function toolLabel(name) {
 
 function currentAction(last, tool) {
   if (tool) return toolLabel(tool.tool)
+  if (last.complete) return '正在处理'
   const part = last.visible.at(-1)
   if (isText(part)) return '正在生成回复'
   if (part?.type === 'reasoning' && !part.closed && !part.time?.end) return '正在思考'
@@ -149,11 +150,43 @@ function collectChanges(paths, part, cwd) {
   }
 }
 
-// OpenCode can finish a tool-call message while the turn itself is busy.
-export function hasLiveActivity(turn) {
-  if (!turn?.last || !turn.hasActivity) return false
-  const { m, complete } = turn.items.at(-1)
-  return !m.error && m.finish !== 'stop' && (!complete || m.finish === 'tool-calls')
+// A completed OpenCode tool step can be followed by another assistant message.
+// A final answer, on the other hand, can arrive before the session goes idle.
+function canContinue(m, complete = !!m?.time?.completed) {
+  return (
+    m?.role === 'assistant' &&
+    !m.error &&
+    m.finish !== 'stop' &&
+    (!complete || m.finish === 'tool-calls')
+  )
+}
+
+// Decide once which surface owns progress. Waiting still belongs to the same
+// turn but must not animate, even when a tool's last event says "running".
+export function responseProgress(last, { busy, submitting, stopping, retry, waiting, task }) {
+  if (!busy && !waiting) return null
+  if (submitting && !waiting && !stopping) return { target: 'session', label: '正在发送' }
+  const active = canContinue(last)
+  if (waiting && !stopping) return active ? { target: 'turn', waiting: true, label: waiting } : null
+  const label = stopping ? '正在停止' : retry ? '服务端正在重试' : ''
+  if (active) return { target: 'turn', label }
+  if (label) return { target: 'session', label }
+  if (last?.error) return null
+  if (task) return { target: 'task' }
+  if (last?.role === 'assistant') return null
+  return { target: 'session', label: '正在处理' }
+}
+
+export function isStopped(m) {
+  return m.error?.name === 'MessageAbortedError' || m.error?.name === '已停止'
+}
+
+export function toolStatus(status, item, progress) {
+  if (status !== 'running' && status !== 'pending') return status
+  if (isStopped(item.m)) return 'stopped'
+  if (item.complete) return 'ended'
+  if (!progress) return 'unknown'
+  return progress.waiting ? 'pending' : status
 }
 
 export function turnSummary(turn, now = Date.now(), running = turn.live) {
@@ -162,12 +195,12 @@ export function turnSummary(turn, now = Date.now(), running = turn.live) {
   const first = items[0].m
   const last = items.at(-1)
   const { m } = last
-  const live = running && hasLiveActivity(turn)
+  const live = running && turn.last && canContinue(m, last.complete)
   let count = 0,
     failed = 0,
     parallel = 0,
     thinking = 0
-  let stopped = m.error?.name === 'MessageAbortedError' || m.error?.name === '已停止'
+  let stopped = isStopped(m)
   let tool
   const paths = new Set()
   for (const item of items) {
@@ -184,7 +217,7 @@ export function turnSummary(turn, now = Date.now(), running = turn.live) {
       if (status === 'stopped') stopped = true
       if (status === 'completed' && changes.test(part.tool))
         collectChanges(paths, part, item.m.path?.cwd)
-      if (live && item === last && status === 'running') {
+      if (live && item === last && !item.complete && status === 'running') {
         parallel++
         tool = part
       }

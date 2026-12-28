@@ -490,7 +490,12 @@ export function createProject(host, directory) {
       recoverSoon(current())
     }
     const inactive = current() !== id
-    if (type === 'session.error') {
+    // OpenCode reports a user-requested abort as a session error before idle.
+    // Still reduce it, but don't cancel the follow-up we just requested.
+    const awaiting = d.awaitingStatus.get(id)
+    const expectedAbort =
+      p.error?.name === 'MessageAbortedError' && (draft(id)?.stopping || awaiting?.afterStop)
+    if (type === 'session.error' && !expectedAbort) {
       outbox.pause(id)
       if (id && inactive) d.failed.add(id)
       report(p.error?.data?.message || '服务端执行失败', id)
@@ -507,10 +512,13 @@ export function createProject(host, directory) {
       d.interrupted.delete(id)
       if (p.status?.type === 'retry') outbox.pause(id)
       if (p.status?.type === 'busy' || p.status?.type === 'retry') {
-        d.awaitingStatus.get(id)?.()
+        awaiting?.started?.()
         d.failed.delete(id)
+        d.awaitingStatus.delete(id)
+      } else if (!awaiting?.afterStop || (type === 'session.error' && !expectedAbort)) {
+        // The old turn's final idle events can arrive after the new POST.
+        d.awaitingStatus.delete(id)
       }
-      d.awaitingStatus.delete(id)
     }
     const message = type.startsWith('message.')
     const previous = type === 'session.updated' && d.session.find((s) => s.id === id)
@@ -565,7 +573,10 @@ export function createProject(host, directory) {
       // its latest page on the next visit, while immediately showing hot rows.
       const page = d.coverage.get(id)
       if (inactive && page) page.dirty = true
-      if (!inactive || !d.live || d.permission[id]?.length || d.question[id]?.length)
+      if (
+        !draft(id)?.stopping &&
+        (!inactive || !d.live || d.permission[id]?.length || d.question[id]?.length)
+      )
         recoverSoon(id)
     }
     if (type === 'session.diff' || type === 'file.edited') d.revision++

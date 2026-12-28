@@ -105,9 +105,22 @@ module.exports = async function checkChatFiles({ page, app, data, input, button,
     await image('附件.png')
     await image('工具图.png')
     await idle()
+    // Sending while reading an earlier image should reveal the new reply,
+    // including lazy thumbnails that load only when they approach the viewport.
+    const transcript = page.locator('.transcript')
+    await transcript.evaluate((el) => {
+      el.scrollTop -= 480
+    })
+    await page.waitForFunction(() => {
+      const el = document.querySelector('.transcript')
+      return el.scrollHeight - el.scrollTop - el.clientHeight > 400
+    })
     await send('找不到 /tmp/missing.png。\n\n```sh\ncat /tmp/do-not-read.png\n```')
     await link('重试加载 missing.png').waitFor()
     await idle()
+    assert.ok(
+      await transcript.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight < 2),
+    )
     assert.equal(await chat.locator('pre button.file-link').count(), 0)
     await link('/tmp/missing.png').click({ button: 'right' })
     await menu.getByRole('button', { name: '复制原始路径' }).click()

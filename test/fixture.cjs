@@ -642,6 +642,18 @@ async function startFixture({ pauseDownload, chunkedDownload, skill, pauseHistor
           s.releaseCommand()
           delete s.releaseCommand
         }
+        if (body.parts?.[0]?.text === '直接纠正') {
+          // The previous run's idle can trail the new 204. Leave more than
+          // one queue interval before the new run publishes its busy event.
+          send(undefined, 204)
+          state(s, 'idle')
+          const timer = setTimeout(() => {
+            timers.delete(timer)
+            prompt(db, s, body)
+          }, 430)
+          timers.add(timer)
+          return
+        }
         prompt(db, s, body)
         if (action === 'command' && body.command === 'review' && body.arguments === '等待追加') {
           const current = s.history.at(-1)
@@ -660,6 +672,10 @@ async function startFixture({ pauseDownload, chunkedDownload, skill, pauseHistor
       case 'abort':
         clearInterval(s.timer)
         timers.delete(s.timer)
+        emit(s.info.directory, 'session.error', {
+          sessionID: s.info.id,
+          error: { name: 'MessageAbortedError', data: { message: 'Aborted' } },
+        })
         state(s, 'idle')
         return send(true)
       case 'summarize':
@@ -712,6 +728,30 @@ async function startFixture({ pauseDownload, chunkedDownload, skill, pauseHistor
     },
     addSession(directory, params, updated) {
       return session(directory, params, false, updated).info.id
+    },
+    // Drive streaming boundaries from the test, without relying on a timed
+    // gap between a tool update, the next assistant step and session.idle.
+    assistantStep(directory, sessionID, { start, parts, finish, error, status }) {
+      const s = projects.get(directory).sessions.get(sessionID)
+      if (start) add(s, 'assistant', '')
+      const row = s.history.at(-1)
+      const { info } = row
+      for (const [index, value] of (parts || []).entries()) {
+        const part = {
+          id: row.parts[index]?.id || id('prt'),
+          messageID: info.id,
+          sessionID,
+          ...value,
+        }
+        row.parts[index] = part
+        emit(directory, 'message.part.updated', { sessionID, part, time: Date.now() })
+      }
+      if (finish || error) {
+        Object.assign(info, { finish, error })
+        info.time.completed = Date.now()
+        emit(directory, 'message.updated', { sessionID, info })
+      }
+      if (status) state(s, status)
     },
     askCommand(directory, sessionID, command) {
       const db = projects.get(directory)

@@ -1,7 +1,15 @@
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import lockManager from './permission-lock.cjs'
-import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+  Fragment,
+  memo,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
 import {
   Brain,
   CircleAlert,
@@ -16,16 +24,18 @@ import {
   Terminal,
   LoaderCircle,
   ListChecks,
+  Pause,
+  CircleStop,
 } from 'lucide-react'
 import ChatFiles, { ChatText, ChatAttachment, ToolFile } from './ChatFiles'
-import { messagesBefore } from '@/sync/message-ordering'
 import { getVisiblePermissionPatterns } from '@/components/chat/permissionCardPatterns'
 import 'katex/dist/katex.min.css'
 import { post } from './sync'
 import { LocalRows } from './LocalRows'
 import { initialHistorySize } from './history.mjs'
 import { copyContent } from './message-copy'
-import { formatDuration, groupTurns, hasLiveActivity, turnSummary } from './turn-activity.mjs'
+import { messageText } from './message-parts.mjs'
+import { formatDuration, groupTurns, isStopped, toolStatus, turnSummary } from './turn-activity.mjs'
 import { ConsultationRecord } from './Consultation'
 import { readRecord } from './consultation-api.mjs'
 export function Icon({ icon: Glyph, title, active, ...rest }) {
@@ -66,35 +76,46 @@ const ToolBlock = memo(function ToolBlock({ label, value, json }) {
     </div>
   )
 })
-const toolStatus = {
+const toolLabels = {
   completed: '已完成',
   running: '运行中',
   error: '失败',
   pending: '等待中',
   ended: '已结束',
   stopped: '已停止',
+  unknown: '状态未知',
 }
-function Part({ part, user, navigate, turn, complete, last, onlyThought }) {
+function Thought({ part, turn, active, onlyThought }) {
+  // If the user already opened a lone thought, keep it visible when tools arrive.
+  const [inlineThought] = useState(onlyThought)
+  if (inlineThought) return <ChatText text={part.text} turn={turn} />
+  const live = active && !part.closed && !part.time?.end
+  const seconds = Math.round((part.time?.end - part.time?.start) / 1000)
+  const label = live ? '思考中' : seconds > 0 ? '已思考 ' + seconds + ' 秒' : '已思考'
+  return (
+    <DeferredDetails
+      className="reasoning"
+      summary={
+        <>
+          <Brain size={15} />
+          {label}
+        </>
+      }
+    >
+      <ChatText text={part.text} turn={turn} />
+    </DeferredDetails>
+  )
+}
+function Part({ part, user, navigate, item, progress, last, onlyThought }) {
+  const {
+    complete,
+    m: { id: turn },
+  } = item
   if (part.type === 'text' && part.text)
     return <ChatText text={part.text} user={user} turn={turn} preview={!user && complete} />
   if (part.type === 'reasoning' && !user) {
-    if (onlyThought) return <ChatText text={part.text} turn={turn} />
-    const live = last && !complete && !part.closed && !part.time?.end
-    const seconds = Math.round((part.time?.end - part.time?.start) / 1000)
-    const label = live ? '思考中' : seconds > 0 ? '已思考 ' + seconds + ' 秒' : '已思考'
-    const icon = live ? <LoaderCircle className="spin" size={14} /> : <Brain size={15} />
-    const summary = (
-      <>
-        {icon}
-        {label}
-      </>
-    )
-    if (!part.text?.trim()) return live && <div className="row dim">{summary}</div>
-    return (
-      <DeferredDetails className="reasoning" summary={summary}>
-        <ChatText text={part.text} turn={turn} />
-      </DeferredDetails>
-    )
+    const active = last && progress && !progress.waiting && !complete
+    return <Thought {...{ part, turn, active, onlyThought }} />
   }
   if (part.type === 'file') return <ChatAttachment part={part} turn={turn} />
   if (part.type === 'agent') return <span className="fileLabel">@{part.name}</span>
@@ -110,7 +131,7 @@ function Part({ part, user, navigate, turn, complete, last, onlyThought }) {
   if (part.type === 'tool') {
     const s = part.state || {},
       sub = s.metadata?.sessionId || s.metadata?.sessionID
-    const status = complete && ['running', 'pending'].includes(s.status) ? 'ended' : s.status
+    const status = toolStatus(s.status, item, progress)
     const title = [part.tool, s.title || s.input?.command || s.input?.filePath]
       .filter(Boolean)
       .join('  ')
@@ -120,14 +141,10 @@ function Part({ part, user, navigate, turn, complete, last, onlyThought }) {
         summaryOnly={part.summaryOnly}
         summary={
           <>
-            {status === 'running' ? (
-              <LoaderCircle size={14} className="spin" />
-            ) : (
-              <Terminal size={15} />
-            )}
+            <Terminal size={15} />
             <span title={title}>{title}</span>
             <small className={status === 'error' ? 'error' : undefined}>
-              {toolStatus[status] || status}
+              {toolLabels[status] || status}
             </small>
           </>
         }
@@ -163,10 +180,7 @@ function MessageActions({
   const user = m.role === 'user'
   const text = record
     ? record.rounds.map(({ question, answer }) => question + '\n' + answer).join('\n\n')
-    : visible
-        .filter((p) => p.type === 'text')
-        .map((p) => p.text)
-        .join('\n')
+    : messageText(visible, m.cli)
   const author = user ? '你' : m.agent || 'OpenCode'
   const copy = text && (
     <button
@@ -180,7 +194,7 @@ function MessageActions({
   return (
     <footer className="row messageActions">
       {!user && copy}
-      {onUsePlan && complete && !m.error && (m.cli?.hasPlan || m.cli?.mode === 'plan') && (
+      {onUsePlan && complete && !m.error && (m.cli?.hasPlan ?? m.cli?.mode === 'plan') && (
         <button
           type="button"
           className="usePlan"
@@ -230,14 +244,16 @@ function MessageActions({
 
 // A turn can contain several server messages. Keep each message's actions
 // with its visible body, or inside the disclosure for process-only steps.
-function Message({ item, trace, grouped, actions, onUsePlan }) {
+function Message({ item, trace, grouped, actions, onUsePlan, progress, tail }) {
   const { m, parts, complete, body, activity, visible } = item
   const user = m.role === 'user'
   const record = user && readRecord(parts)
   const processOnly = !user && !body.length && !m.error && activity.length > 0
+  const actionsInTrace = processOnly || (!!progress && !tail && activity.length > 0)
+  const deferActions = progress && tail && body.length > 0
   const shown = trace ? activity : body
   if (trace ? !activity.length : processOnly) return null
-  if (!user && !trace && !shown.length && !m.error && !complete) return null
+  if (!user && !trace && !shown.length && !m.error && (!complete || progress)) return null
   const content = (
     <>
       {record ? (
@@ -245,27 +261,40 @@ function Message({ item, trace, grouped, actions, onUsePlan }) {
       ) : (
         shown.map((p, i) => (
           <Part
-            key={p.id || i}
+            key={
+              p.id != null
+                ? 'id:' + p.id
+                : p.type === 'file'
+                  ? 'file:' + i
+                  : 'part:' + visible.indexOf(p)
+            }
             part={p}
             user={user}
             navigate={actions.navigate}
-            turn={m.id}
-            complete={complete}
+            item={item}
+            progress={tail && progress}
             last={p === visible.at(-1)}
             onlyThought={!grouped && activity.length === 1}
           />
         ))
       )}
-      {!trace && m.error && (
-        <p className="row error">
-          <CircleAlert size={15} />
-          {m.error.data?.message || m.error.name}
-        </p>
-      )}
-      {trace === processOnly && (
+      {!trace &&
+        m.error &&
+        (isStopped(m) ? (
+          <p className="row dim">
+            <CircleStop size={15} />
+            已停止
+          </p>
+        ) : (
+          <p className="row error" role="alert">
+            <CircleAlert size={15} />
+            {m.error.data?.message || m.error.name}
+          </p>
+        ))}
+      {!deferActions && trace === actionsInTrace && (
         <MessageActions
           item={item}
-          visible={user ? visible : shown}
+          visible={user ? visible : processOnly ? activity : body}
           record={record}
           {...actions}
           onUsePlan={onUsePlan}
@@ -286,73 +315,117 @@ function Message({ item, trace, grouped, actions, onUsePlan }) {
   )
 }
 
-function ActivityLabel({ turn, running, hint, started }) {
-  // Before the first tool or thought there is no detail to open yet.
-  const summary = turn
-    ? turnSummary(turn, Date.now(), running)
-    : { live: true, duration: formatDuration(Date.now() - started) }
-  const { label, count, changedFiles, failed, stopped, parallel, live, duration } = summary
-  // Tick just this label. Streaming and elapsed time must not remount an
-  // expanded tool or re-render a long transcript every second.
+// Keep per-second updates out of the disclosure and its live region.
+function Elapsed({ started }) {
   const [, tick] = useState(0)
   useEffect(() => {
-    if (!live) return
     const timer = setInterval(() => tick((n) => n + 1), 1000)
     return () => clearInterval(timer)
-  }, [live])
-  const Icon = live ? LoaderCircle : failed ? CircleAlert : ListChecks
+  }, [])
+  return <time>· {formatDuration(Math.max(0, Date.now() - started))}</time>
+}
+
+function ActivityLabel({ turn, progress, phase }) {
+  const waiting = progress?.waiting
+  const live = !!progress && !waiting
+  const first = turn?.items[0].m
+  const started = first?.cli?.started ?? first?.time?.created
+  const summary = turn && turnSummary(turn, Date.now(), live)
+  const { label, count, changedFiles, failed, stopped, parallel, duration } = summary || {}
+  const Icon = waiting
+    ? Pause
+    : live
+      ? LoaderCircle
+      : failed
+        ? CircleAlert
+        : stopped
+          ? CircleStop
+          : ListChecks
   return (
     <>
       <Icon size={15} className={live ? 'spin' : undefined} aria-hidden="true" />
-      <span role={live ? 'status' : undefined}>
-        {(live && hint) || label}
-        {live && !hint && parallel > 1 && ' · ' + parallel + ' 项并行'}
-        {!live && count > 0 && ' · ' + count + ' 次调用'}
-        {!live && changedFiles > 0 && ' · 修改了 ' + changedFiles + ' 个文件'}
+      <span role={progress ? 'status' : undefined}>
+        {progress?.label ||
+          label ||
+          phase ||
+          (turn?.items.at(-1).body.length ? '正在生成回复' : '正在处理')}
+        {live && !progress.label && parallel > 1 && ' · ' + parallel + ' 项并行'}
+        {!progress && count > 0 && ' · ' + count + ' 次调用'}
+        {!progress && changedFiles > 0 && ' · 修改了 ' + changedFiles + ' 个文件'}
         {failed > 0 && <span className="error"> · {failed} 次失败</span>}
         {stopped && !turn.items.at(-1).m.error && ' · 已停止'}
       </span>
-      {duration && <time>· {duration}</time>}
+      {live && Number.isFinite(started) ? (
+        <Elapsed started={started} />
+      ) : (
+        !progress && duration && <time>· {duration}</time>
+      )}
     </>
   )
 }
 
-function Turn({ turn, running, hint, onUsePlan, ...actions }) {
+function Turn({ turn, progress, phase, onUsePlan, ...actions }) {
   const { items } = turn
   const { m } = items[0]
+  const last = items.at(-1)
   const user = m.role === 'user'
   const grouped = items.length > 1
   const messages = (trace) =>
     items.map((item) => (
       <Message
         key={item.m.id}
-        {...{ item, trace, grouped, actions }}
-        onUsePlan={item === items.at(-1) ? onUsePlan : undefined}
+        {...{ item, trace, grouped, actions, progress }}
+        tail={item === last}
+        onUsePlan={item === last ? onUsePlan : undefined}
       />
     ))
+  // Move the same disclosure, including any opened tools, only when the turn
+  // settles. DOM order, keyboard navigation and visual order stay identical.
+  const body = <Fragment key="body">{messages(false)}</Fragment>
+  const label = <ActivityLabel {...{ turn, progress, phase }} />
+  const activity = turn.hasActivity ? (
+    <DeferredDetails key="activity" className="turnActivity" summary={label}>
+      <div className="turnSteps">{messages(true)}</div>
+    </DeferredDetails>
+  ) : progress ? (
+    <div key="running" className="running row">
+      {label}
+    </div>
+  ) : null
   return (
     <article
       data-message={m.id}
       data-turn={turn.key}
       data-cli={m.cli ? true : undefined}
+      data-active={progress ? true : undefined}
       aria-label={user ? '你' : m.agent || 'OpenCode'}
       onContextMenu={grouped ? undefined : (e) => actions.messageContext?.(e, m)}
       className={user ? 'user' : 'assistant'}
     >
-      {turn.hasActivity && (
-        <DeferredDetails
-          className="turnActivity"
-          summary={<ActivityLabel {...{ turn, running, hint }} />}
-        >
-          <div className="turnSteps">{messages(true)}</div>
-        </DeferredDetails>
+      {progress ? [body, activity] : [activity, body]}
+      {progress && last.body.length > 0 && (
+        <MessageActions item={last} visible={last.body} {...actions} />
       )}
-      {messages(false)}
     </article>
   )
 }
 
 const nearBottom = (el) => el.scrollHeight - el.scrollTop - el.clientHeight < 90
+
+// Streaming adds text above an open trace, then moves the trace above the
+// answer. While reading, follow a visible element through those changes.
+function readingPosition(el) {
+  const view = el.getBoundingClientRect()
+  let node = document.activeElement?.closest('article[data-active] summary')
+  const box = node?.getBoundingClientRect()
+  if (!box || box.bottom < view.top || box.top > view.bottom) {
+    node = document
+      .elementFromPoint(view.left + view.width / 2, view.top + view.height / 3)
+      ?.closest('.tool, .reasoning, .chat-text, .turnActivity')
+  }
+  if (node?.closest('article[data-active]') && el.contains(node))
+    return { node, top: node.getBoundingClientRect().top }
+}
 
 // Keep the most recent page immediately available. For deep scrollback,
 // mount expensive Markdown, attachments and tool views only near the viewport.
@@ -385,6 +458,7 @@ function OlderMessage({ viewport, ...props }) {
 }
 
 export function Transcript({
+  ref: handle,
   d,
   session,
   openFile,
@@ -394,10 +468,8 @@ export function Transcript({
   localHistory,
   onUsePlan,
   onMention,
-  busy,
-  hint,
-  taskRunning,
-  waiting,
+  rows,
+  progress,
   phase,
   history,
   disk,
@@ -406,15 +478,13 @@ export function Transcript({
 }) {
   const id = session?.id
   const marker = session?.revert?.messageID
-  const messages = d.message[id] || []
-  const rows =
-    marker && !messages.some((m) => m.id === marker) ? [] : messagesBefore(messages, marker)
   const page = d.coverage.get(id)
   const preview = !rows.length && !marker && d.preview.get(id)
   const loading = !!history?.loading(id) || preview?.loading
   const saved = d.scroll.get(id)
   const ref = useRef(),
     sticky = useRef(saved?.sticky ?? true),
+    reading = useRef(),
     anchor = useRef()
   const [limit, setLimit] = useState(saved?.limit || initialHistorySize)
   const [partsCache] = useState(() => new WeakMap())
@@ -426,17 +496,29 @@ export function Transcript({
     })),
     partsCache,
   )
-  const tail = turns.at(-1)
-  const running = busy && !waiting && hasLiveActivity(tail)
   const canPage = online || localHistory
   const expandable = rows.length > limit || (canPage && page && !page.complete) || preview?.more
   const lastTop = useRef(0)
   const max = useRef(limit)
   max.current = limit
+  useImperativeHandle(
+    handle,
+    () => ({
+      follow() {
+        sticky.current = true
+        reading.current = anchor.current = null
+        ref.current.scrollTop = ref.current.scrollHeight
+      },
+    }),
+    [],
+  )
   useLayoutEffect(() => {
     const el = ref.current
     if (saved && !sticky.current) el.scrollTop = saved.top
     const observer = new ResizeObserver(() => {
+      // A collapsed progress row can put the viewport back at the end
+      // without a scroll event (for example after previewing an attachment).
+      if (!anchor.current && nearBottom(el)) sticky.current = true
       if (sticky.current) el.scrollTop = el.scrollHeight
     })
     observer.observe(el.querySelector('.page'))
@@ -460,11 +542,21 @@ export function Transcript({
       anchor.current = null
       sticky.current = nearBottom(el)
     } else if (sticky.current && el) el.scrollTop = el.scrollHeight
+    else if (!item && reading.current) {
+      const { node, top } = reading.current
+      if (node.isConnected) el.scrollTop += node.getBoundingClientRect().top - top
+      if (!node.closest('article[data-active]') || !node.isConnected) reading.current = null
+    }
   })
+  function trackReading(el) {
+    sticky.current = nearBottom(el)
+    reading.current = !sticky.current && progress?.target === 'turn' && readingPosition(el)
+  }
   async function more() {
     const el = ref.current
     const old = el.querySelector('[data-message]')
     sticky.current = false
+    reading.current = null
     anchor.current = {
       height: el.scrollHeight,
       limit,
@@ -489,15 +581,16 @@ export function Transcript({
         if (e.target.closest('summary')) {
           const el = e.currentTarget
           sticky.current = false
+          reading.current = null
           requestAnimationFrame(() => {
-            sticky.current = nearBottom(el)
+            trackReading(el)
           })
         }
       }}
       ref={ref}
       onScroll={(e) => {
         const el = e.currentTarget
-        sticky.current = nearBottom(el)
+        trackReading(el)
         if (
           el.scrollTop < lastTop.current &&
           el.scrollTop < 180 &&
@@ -539,23 +632,16 @@ export function Transcript({
                 viewport={ref}
                 key={turn.key}
                 turn={turn}
-                running={turn.last && !!running}
-                hint={hint}
+                progress={turn.last && progress?.target === 'turn' ? progress : null}
+                phase={phase}
                 onUsePlan={turn.last ? onUsePlan : undefined}
                 {...actions}
               />
             )
           })}
-          {busy && !running && (!waiting || hint) && !taskRunning && (
+          {progress?.target === 'session' && (
             <div className="running row">
-              <ActivityLabel
-                hint={hint || phase || '正在执行'}
-                started={
-                  tail?.live
-                    ? (tail.items[0].m.cli?.started ?? tail.items[0].m.time?.created)
-                    : undefined
-                }
-              />
+              <ActivityLabel progress={progress} />
             </div>
           )}
         </div>

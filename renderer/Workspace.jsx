@@ -1,4 +1,5 @@
 import { Button } from '@/components/ui/button'
+import { messagesBefore } from '@/sync/message-ordering'
 import { cliEngine, defaultEngine, engines } from '../desktop/engines.cjs'
 import { EngineMark } from './EngineIcon'
 import NewSession from './NewSession'
@@ -39,6 +40,7 @@ import { useProjectPlugins } from './PluginProject'
 import { useConsultation } from './useConsultation'
 import TodoList from './TodoList'
 import { todoProgress } from './todos.mjs'
+import { responseProgress } from './turn-activity.mjs'
 
 export default function Workspace({ host, collapsed, collapse }) {
   const { desk, ctx, profile, status, disconnect, error } = host
@@ -341,6 +343,7 @@ function Project({
     link(file)
     setTab('files')
   }, [])
+  const transcript = useRef()
   const composer = useRef({}),
     alive = useRef(true)
   const sid = useRef(id)
@@ -426,7 +429,7 @@ function Project({
       d.question[key]?.length
     )
   }
-  const busy = engine ? cli.runs.has(id) : online && !!id && running(id)
+  const busy = engine ? cli.runs.has(id) || stopping : online && !!id && running(id)
   useEffect(() => {
     if (engine && online) void cli.loadModels(id)
   }, [engine, cli, id, online, api.route])
@@ -434,20 +437,41 @@ function Project({
   const progress = useMemo(() => todoProgress(todos), [todos])
   const requests =
     !engine && d.statusReady ? [...(d.permission[id] || []), ...(d.question[id] || [])] : []
+  let family
   const childRequest =
     !engine &&
     id &&
-    d.session.find(
-      (s) => s.parentID === id && (d.permission[s.id]?.length || d.question[s.id]?.length),
-    )
-  const taskRunning =
-    busy &&
-    (engine || d.live) &&
-    !stopping &&
-    status !== 'retry' &&
-    !requests.length &&
-    !childRequest &&
-    progress?.current >= 0
+    d.statusReady &&
+    d.session.find((s) => {
+      if (!s.parentID || s.id === id || !(d.permission[s.id]?.length || d.question[s.id]?.length))
+        return false
+      family ??= sessionFamily(d.session, id)
+      return family.has(s.id)
+    })
+  const marker = current?.revert?.messageID
+  const messages = chat.message[id] || []
+  const rows =
+    marker && !messages.some((m) => m.id === marker) ? [] : messagesBefore(messages, marker)
+  const last = rows.at(-1)
+  // The last task snapshot may still say in_progress after the answer arrives.
+  // Don't hand the spinner back to it while waiting for session.idle.
+  const activeReply = useRef()
+  const activity = responseProgress(last, {
+    busy: busy && (engine || d.live),
+    submitting: !engine && d.awaitingStatus.has(id) && status !== 'busy' && status !== 'retry',
+    stopping,
+    retry: status === 'retry',
+    waiting: requests.length
+      ? requests[0].questions
+        ? '等待回答'
+        : '等待审批'
+      : childRequest && '等待处理子会话',
+    task: progress?.current >= 0 && (!last || activeReply.current !== last.id),
+  })
+  useEffect(() => {
+    if (!busy) activeReply.current = undefined
+    else if (activity?.target === 'turn') activeReply.current = last.id
+  }, [busy, activity?.target, last?.id])
   function go(sessionID = '') {
     setContext(null)
     report('')
@@ -510,7 +534,6 @@ function Project({
     const session = d.session.find((s) => s.id === key)
     if (!session || !online || !d.ready || !alive.current) return
     if (menuID && name !== 'rename' && locked(key)) return
-    if (name === 'abort' && draft.stopping) return
     const url = '/session/' + encodeURIComponent(key)
     const selected = () => alive.current && key === id && sid.current === key
     const label = '「' + (session.title || '未命名会话') + '」'
@@ -560,14 +583,6 @@ function Project({
           providerID: model.providerID,
           auto: false,
         })
-      } else if (name === 'abort') {
-        consultation.stop()
-        draft.stopping = true
-        d.reminders?.stop(id)
-        draft.paused = draft.queue.length > 0
-        update()
-        await post(api, url + '/abort')
-        d.awaitingStatus.delete(id)
       } else if (['revert', 'unrevert'].includes(name)) {
         if (
           !confirm(
@@ -581,15 +596,22 @@ function Project({
       if (alive.current) await reconcile(selected() && name !== 'archive' && name !== 'delete')
     } catch (e) {
       if (alive.current) report(e.message)
-    } finally {
-      if (name === 'abort') {
-        draft.stopping = false
-        update()
-      }
     }
   }
+  function stop() {
+    if (engine) return cli.stop(id)
+    consultation.stop()
+    return project.outbox.stop(id)
+  }
   function submit(options) {
-    return engine ? cli.submit(id, options) : project.outbox.submit(id, options)
+    // An idle "send now" click must never interrupt a task started since render.
+    if (options?.queued && !busy && running(id)) return
+    const result = engine ? cli.submit(id, options) : project.outbox.submit(id, options)
+    const interrupting = options?.interrupt && draft.interrupting
+    if (interrupting && !engine) consultation.stop()
+    if (!options?.receipt && (interrupting || (engine ? !busy && cli.runs.has(id) : draft.sending)))
+      transcript.current?.follow()
+    return result
   }
   function edit(text, parts, retry) {
     const files = parts
@@ -602,6 +624,7 @@ function Project({
       }))
     if (retry)
       return submit({
+        enqueue: busy,
         custom: { text, files, agent: draft.agent, model: draft.model, variant: draft.variant },
       })
     if ((draft.text || draft.files.length) && !confirm('替换当前草稿？')) return
@@ -795,15 +818,14 @@ function Project({
         {!isNew && (
           <Transcript
             key={id}
+            ref={transcript}
             history={engine ? cli.history : project.history}
             disk={project.disk}
             route={api.route}
             emptyLabel={engine && current?.linked ? '本机没有这段会话的聊天记录' : undefined}
             localHistory={!!engine}
-            busy={busy}
-            taskRunning={taskRunning}
-            waiting={!!(requests.length || childRequest)}
-            hint={stopping ? '正在停止' : status === 'retry' ? '服务端正在重试' : ''}
+            rows={rows}
+            progress={activity}
             phase={engine && busy ? cliPhase(cli.runs.get(id).turn, engine) : ''}
             onUsePlan={
               engine && !busy && draft.agent !== 'agent'
@@ -877,7 +899,12 @@ function Project({
             </button>
           )}
           {progress && (
-            <TodoList key={id} progress={progress} running={taskRunning} composer={composer} />
+            <TodoList
+              key={id}
+              progress={progress}
+              running={activity?.target === 'task'}
+              composer={composer}
+            />
           )}
           {requests.slice(0, 1).map((item) => (
             <Approval
@@ -910,7 +937,8 @@ function Project({
             }}
             permissionControl={!engine && plugins.controls}
             handle={composer}
-            stop={() => (engine ? cli.stop(id) : action('abort'))}
+            stop={stop}
+            canInterrupt={engine ? !!cli.runs.get(id)?.ready : d.live && !d.awaitingStatus.has(id)}
             compact={() => action('summarize')}
           />
         </footer>

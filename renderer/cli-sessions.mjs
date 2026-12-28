@@ -2,6 +2,7 @@ import { cliEngine } from '../desktop/engines.cjs'
 import { draftOf, hasUnsentWork } from './outbox.mjs'
 import { clearMessages } from './history.mjs'
 import { createCliTurn } from './cli-turn.mjs'
+import { textRecord } from './local-history.mjs'
 
 // One controller per host + canonical directory, independent of the active
 // React view. Only display rows are combined with the OpenCode catalog.
@@ -150,7 +151,7 @@ export function createCliSessions(project) {
     d.unread.delete(id)
     desk.drop(project, id)
   }
-  function cache(session, row, text) {
+  function cache(session, row) {
     if (!desk.cacheLimit || desk.cacheBusy || !session.linked || project.closed) return
     void disk.call({
       action: 'save',
@@ -158,7 +159,7 @@ export function createCliSessions(project) {
       title: session.title,
       updated: session.time.updated,
       rows: row
-        ? [{ id: row.id, role: row.role, created: row.time.created, text: text.slice(0, 16384) }]
+        ? [{ id: row.id, role: row.role, created: row.time.created, text: textRecord(d, row) }]
         : [],
     })
   }
@@ -182,10 +183,18 @@ export function createCliSessions(project) {
       (id === cliEngine(id)?.draft || (sessions.has(id) && d.coverage.has(id)))
     )
   }
+  function stillHere(scope) {
+    return (
+      project.current() === scope.sessionID &&
+      project.online &&
+      project.api.route === scope.route &&
+      !project.closed
+    )
+  }
   // A print-mode process cannot be steered mid-turn. Queue a snapshot of
   // the next prompt with its own settings. Never send on a different route,
   // on returning to a project, or automatically after an uncertain outcome.
-  async function submit(source, { enqueue, queued, custom, resumeQueue } = {}) {
+  async function submit(source, { enqueue, queued, custom, resumeQueue, interrupt } = {}) {
     const engine = cliEngine(source)
     const draft = draftOf(drafts, prefix + source)
     if (
@@ -201,6 +210,11 @@ export function createCliSessions(project) {
       draft.paused = false
       queued = draft.queue[0]
     }
+    const active = runs.get(source)
+    const position = queued ? draft.queue.indexOf(queued) : -1
+    if (queued && position < 0) return
+    if (interrupt && active && !active.ready)
+      return project.report('Cursor 尚未启动完成，请稍后再试或加入队列', source)
     const original = queued?.text ?? custom?.text ?? draft.text
     const job = queued ||
       custom || { text: original.trim(), agent: draft.agent, model: draft.model }
@@ -221,19 +235,20 @@ export function createCliSessions(project) {
     }
     const text = job.text.trim()
     if (!text) return
-    if (!queued && (runs.has(source) || (enqueue && draft.queue.length))) {
+    if (!queued && (active || (!interrupt && enqueue && draft.queue.length))) {
       draft.queue.push(job)
       if (!custom) {
         draft.text = ''
         disk.draft(source, '')
       }
-      project.changed()
-      return
+      if (!interrupt) return project.changed()
     }
+    if (active && interrupt) return stop(source, job)
     if (!canSend(source)) return project.report('正在恢复会话，草稿已保留', source)
     if (queued) {
-      if (draft.queue[0] !== queued || draft.paused) return
-      draft.queue.shift()
+      if (!interrupt && (position !== 0 || draft.paused)) return
+      draft.queue.splice(position, 1)
+      if (!draft.queue.length) draft.paused = false
     }
     const now = Date.now()
     let id = source
@@ -270,7 +285,7 @@ export function createCliSessions(project) {
     rows.push(user, reply)
     d.part[user.id] = [{ type: 'text', text }]
     d.part[reply.id] = []
-    const run = { scope, finish, turn }
+    const run = { scope, finish, turn, ready: false }
     project.d.reminders?.stop(id)
     runs.set(id, run)
     delete d.todo[id]
@@ -284,7 +299,6 @@ export function createCliSessions(project) {
     project.report('', id)
     desk.touch(project, id)
     notify()
-    let accepted = false
     let frame
     function notify() {
       project.changed()
@@ -294,11 +308,11 @@ export function createCliSessions(project) {
       if (runs.get(id) !== run || project.closed) return
       turn.receive(event)
       if (event.type === 'ready') {
-        accepted = session.linked = true
+        run.ready = session.linked = true
         disk.draft(id, draft.text)
-        cache(session, user, text)
+        cache(session, user)
       }
-      if (event.todos) d.todo[id] = event.todos
+      if (event.type === 'tool') d.todo[id] = turn.todos()
       frame ??= requestAnimationFrame(() => {
         frame = undefined
         d.part[reply.id] = [...turn.parts]
@@ -310,20 +324,23 @@ export function createCliSessions(project) {
       runs.delete(id)
       cancelAnimationFrame(frame)
       d.session_status[id] = { type: 'idle' }
-      const success = accepted && result.text && !result.error && !result.stopped
-      const proceed =
-        success &&
-        !draft.stopping &&
-        project.current() === id &&
-        project.online &&
-        project.api.route === scope.route &&
-        !project.closed
-      if (!accepted && queued) draft.queue.unshift(queued)
-      if (!proceed) draft.paused = draft.queue.length > 0
-      draft.stopping = false
+      const success = run.ready && result.text && !result.error && !result.stopped
+      const proceed = success && !draft.stopping && stillHere(scope)
+      // An explicit correction may also race a normal, successful finish.
+      // Keep the send lock until both the old turn and the stop IPC settle.
+      const replacing =
+        draft.interrupting && !result.error && (result.stopped || success) && stillHere(scope)
+      if (!run.ready && queued) draft.queue.splice(position, 0, queued)
+      if (!replacing) {
+        if (!proceed) draft.paused = draft.queue.length > 0
+        draft.stopping = false
+        draft.interrupting = undefined
+      }
+      run.finished?.resolve(replacing)
       turn.finish(result.text, result.stopped)
+      d.todo[id] = turn.todos()
       d.part[reply.id] = [...turn.parts]
-      if (!accepted) {
+      if (!run.ready) {
         // Failure before initialization must leave the prompt editable. Never
         // infer a resume ID from a title, a cache entry or another session.
         rows.splice(rows.indexOf(user), 2)
@@ -353,7 +370,7 @@ export function createCliSessions(project) {
         session.time.updated = reply.time.completed = Date.now()
         // A reloaded CLI conversation has no tool boundaries. Save the
         // confirmed answer so progress notes won't reappear as its preface.
-        cache(session, reply, result.text)
+        cache(session, reply)
         project.d.reminders?.completeLocal(id)
       }
       if (!result.stopped && project.current() !== id) {
@@ -376,21 +393,31 @@ export function createCliSessions(project) {
       finish({ error: '连接中断，请核对远端任务状态' })
     }
   }
-  async function stop(id) {
+  async function stop(id, next) {
     const run = runs.get(id)
-    if (!run) return
     const draft = drafts[prefix + id]
+    if (!run || draft.stopping) return
     draft.stopping = true
-    draft.paused = draft.queue.length > 0
+    draft.interrupting = next
+    if (next) run.finished = Promise.withResolvers()
+    else draft.paused = draft.queue.length > 0
     project.changed()
     const result = await desk.desktop
       .agent({ ...run.scope, action: 'stop' })
       .catch(() => ({ error: '停止失败，请核对远端状态' }))
-    if (result?.error && runs.get(id) === run) {
-      draft.stopping = false
-      project.report(result.error, id)
-      project.changed()
-    }
+    // stop requests cancellation. Only the original send's end marker
+    // guarantees that the old stream drained and the run slot is free.
+    if (next) {
+      if (!result?.error && !(await run.finished.promise)) return
+      if (draft.interrupting !== next) return
+    } else if (!result?.error || runs.get(id) !== run) return
+    draft.stopping = false
+    draft.interrupting = undefined
+    if (next && !result?.error && stillHere(run.scope) && canSend(id) && draft.queue.includes(next))
+      return submit(id, { interrupt: true, queued: next })
+    draft.paused = draft.queue.length > 0
+    if (result?.error) project.report(result.error, id)
+    project.changed()
   }
   function disconnect() {
     d.catalog = null

@@ -182,6 +182,7 @@ test('disk records never serialize live tools, synthetic context, reasoning, dra
     message: {
       s: [
         { id: 'user', role: 'user' },
+        { id: 'step', role: 'assistant', finish: 'tool-calls', time: { completed: 1 } },
         { id: 'pending', role: 'assistant', time: {} },
         { id: 'answer', role: 'assistant', time: { completed: 3 } },
       ],
@@ -193,11 +194,18 @@ test('disk records never serialize live tools, synthetic context, reasoning, dra
         { type: 'text', text: 'private', ignored: true },
         { type: 'text', text: 'private', synthetic: true },
       ],
+      step: [
+        { type: 'text', text: 'private progress' },
+        { type: 'tool', tool: 'read' },
+      ],
       pending: [{ type: 'text', text: 'private' }],
-      answer: [{ type: 'text', text: 'ok' }],
+      answer: [
+        { type: 'text', text: '<thi' },
+        { type: 'text', text: 'nk>private reasoning</think>ok' },
+      ],
     },
   }
-  assert.equal(textRecord(d, 'user'), 'public')
+  assert.equal(textRecord(d, d.message.s[0]), 'public')
   const project = {
     directory: '/work',
     api: { route: 'r' },
@@ -213,6 +221,7 @@ test('disk records never serialize live tools, synthetic context, reasoning, dra
   disk.snapshot('s')
   disk.flush()
   assert.doesNotMatch(JSON.stringify(calls), /private/)
+  assert.equal(calls[0].rows.at(-1).text, 'ok')
   assert.deepEqual(
     calls[0].rows.map((r) => r.id),
     ['user', 'answer'],
@@ -221,6 +230,39 @@ test('disk records never serialize live tools, synthetic context, reasoning, dra
   disk.snapshot('s')
   disk.flush()
   assert.equal(calls.length, 1)
+})
+
+test('handoff and cache keep user literals and plan prefixes but omit folded CLI notes', () => {
+  const text = (text) => ({ type: 'text', text })
+  const d = {
+    part: {
+      prompt: [text('<think>用户示例</think>')],
+      reply: [
+        text('我先检查'),
+        { type: 'tool', tool: 'read', state: { status: 'completed' } },
+        text('<think>检查过程</think>已完成'),
+      ],
+    },
+  }
+  const reply = { id: 'reply', role: 'assistant', time: { completed: 5 }, cli: {} }
+  const before = structuredClone(d)
+  assert.equal(textRecord(d, { id: 'prompt', role: 'user' }), '<think>用户示例</think>')
+  assert.equal(textRecord(d, reply), '已完成')
+  assert.deepEqual(d, before)
+  const { createCliTurn } = require('../renderer/cli-turn.mjs')
+  const plan = createCliTurn({ mode: 'plan' })
+  plan.receive(text('先看项目。'))
+  plan.receive({ type: 'tool', name: 'read', id: 'r', status: 'completed' })
+  plan.receive(text('再检查配置。'))
+  plan.receive({ type: 'tool', name: 'createPlan', id: 'p', status: 'completed' })
+  plan.receive(text('## 计划'))
+  const answer = '先看项目。\n再检查配置。\n\n## 计划'
+  plan.finish(answer)
+  d.part.reply = plan.parts
+  reply.cli = plan.info
+  assert.equal(textRecord(d, reply), answer)
+  d.part.reply = [text('<think>检查过程</think>' + '长'.repeat(17000))]
+  assert.equal(textRecord(d, reply), '长'.repeat(16384))
 })
 
 test('the offline catalog includes unopened sessions and children even without any cached text', async (t) => {

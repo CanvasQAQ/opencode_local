@@ -36,24 +36,27 @@ export function createOutbox(project) {
     for (const key of queuedIDs) {
       if (id && key !== id) continue
       const draft = drafts[prefix + key]
-      if (draft?.queue.length) draft.paused = true
+      if (draft?.queue.length) {
+        draft.paused = true
+        draft.interrupting = undefined
+      }
       clearTimeout(timers.get(key))
       timers.delete(key)
     }
   }
-  function eligible(id, draft) {
+  function idle(id) {
     return (
       project.canSend(id) &&
       d.live &&
-      !draft.sending &&
-      !draft.stopping &&
-      !draft.paused &&
       !d.awaitingStatus.has(id) &&
       d.session_status[id]?.type === 'idle' &&
       !d.permission[id]?.length &&
       !d.question[id]?.length &&
       d.session.some((s) => s.id === id && !s.time?.archived)
     )
+  }
+  function eligible(id, draft) {
+    return !draft.sending && !draft.stopping && !draft.paused && idle(id)
   }
   function check() {
     for (const id of queuedIDs) {
@@ -76,7 +79,51 @@ export function createOutbox(project) {
       )
     }
   }
-  async function submit(id, { enqueue, queued, custom, receipt } = {}) {
+  async function stop(id, next) {
+    const draft = drafts[prefix + id]
+    if (!draft || draft.stopping || project.current() !== id || !project.online) return
+    const api = project.api
+    draft.stopping = true
+    draft.interrupting = next
+    if (!next) pause(id)
+    d.reminders?.stop(id)
+    update()
+    try {
+      const stopped = await api('/session/' + encodeURIComponent(id) + '/abort', {
+        method: 'POST',
+        body: {},
+        signal: AbortSignal.timeout(20000),
+      })
+      if (api !== project.api || !project.online) return
+      if (stopped !== true) throw Error('未能确认当前任务已停止')
+      d.awaitingStatus.delete(id)
+      // A 200 from /abort alone doesn't establish that this session is idle.
+      // Hold the queue lock through the status read, including any SSE updates.
+      const previous = d.session_status
+      await project.reconcile(!next)
+      if (!next || draft.interrupting !== next) return
+      if (
+        api !== project.api ||
+        project.current() !== id ||
+        previous === d.session_status ||
+        !idle(id)
+      )
+        throw Error('无法确认原会话已空闲，消息已保留在队列中')
+      draft.stopping = false
+      draft.interrupting = undefined
+      return submit(id, { queued: next, interrupt: true, afterStop: true })
+    } catch (error) {
+      if (project.online && api === project.api) project.report(error.message, id)
+    } finally {
+      if (draft.stopping) {
+        pause(id)
+        draft.stopping = false
+        draft.interrupting = undefined
+        update()
+      }
+    }
+  }
+  async function submit(id, { enqueue, queued, custom, receipt, interrupt, afterStop } = {}) {
     const draft = draftOf(drafts, prefix + id)
     const api = project.api
     const serverPort = host.profile.port
@@ -85,7 +132,12 @@ export function createOutbox(project) {
     const busy =
       id && (d.awaitingStatus.has(id) || ['busy', 'retry'].includes(d.session_status[id]?.type))
     if (!valid() || draft.sending || draft.stopping) return
+    const position = queued ? draft.queue.indexOf(queued) : -1
+    if (queued && position < 0) return
     if (!project.canSend(id)) return report('正在恢复会话和服务设置，草稿已保留')
+    if (interrupt && (project.current() !== id || !d.live || d.awaitingStatus.has(id)))
+      return report('正在确认当前任务状态，请稍后再试')
+    if (queued && !busy && !idle(id)) return report('请先处理当前会话的待办请求')
     if (receipt && (!id || project.current() !== id || !d.live)) return
     const job = queued ||
       custom || {
@@ -105,17 +157,23 @@ export function createOutbox(project) {
       }
       return report('当前模型每次最多发送 ' + limit + ' 张图片，请减少图片或分批发送。')
     }
-    if (enqueue && (busy || draft.queue.length)) {
+    if (!queued && ((enqueue && (busy || draft.queue.length)) || (interrupt && busy))) {
       draft.queue.push(job)
       queuedIDs.add(id)
       if (!d.live || d.session_status[id]?.type === 'retry') draft.paused = true
-      draft.text = ''
-      project.disk.draft(id, '')
-      draft.files = []
-      update()
-      return
+      if (!custom) {
+        draft.text = ''
+        project.disk.draft(id, '')
+        draft.files = []
+      }
+      if (!interrupt) return update()
     }
-    if (queued) draft.queue.shift()
+    if (interrupt && busy) return stop(id, job)
+    if (queued) {
+      if (busy || (!interrupt && (position !== 0 || draft.paused))) return
+      draft.queue.splice(position, 1)
+      if (!draft.queue.length) draft.paused = false
+    }
     draft.sending = true
     update()
     report('')
@@ -138,9 +196,7 @@ export function createOutbox(project) {
       }
     }
     // /command can keep its HTTP request open for the entire run.
-    const started = () => {
-      if (cmd) accept()
-    }
+    const pending = { afterStop, started: cmd ? accept : undefined }
     try {
       if (!target) {
         const created = await post(api, '/session', {})
@@ -174,7 +230,7 @@ export function createOutbox(project) {
       }
       // Busy sessions accept follow-ups on the same endpoint, without an abort.
       // Hold local queue delivery until the next status event or a fresh status read.
-      d.awaitingStatus.set(target, started)
+      d.awaitingStatus.set(target, pending)
       project.track()
       update()
       await api('/session/' + target + (cmd ? '/command' : '/prompt_async'), {
@@ -183,12 +239,12 @@ export function createOutbox(project) {
         signal: receipt ? AbortSignal.timeout(20000) : undefined,
       })
       accept()
-      if (d.awaitingStatus.get(target) === started) {
+      if (d.awaitingStatus.get(target) === pending) {
         setTimeout(async () => {
-          if (!valid() || d.awaitingStatus.get(target) !== started) return
+          if (!valid() || d.awaitingStatus.get(target) !== pending) return
           const previous = d.session_status
           await project.reconcile(false)
-          if (d.awaitingStatus.get(target) !== started) return
+          if (d.awaitingStatus.get(target) !== pending) return
           if (d.session_status === previous) pause(target)
           d.awaitingStatus.delete(target)
           project.track()
@@ -197,9 +253,9 @@ export function createOutbox(project) {
       }
       return true
     } catch (e) {
-      if (queued && !accepted) draft.queue.unshift(queued)
+      if (queued && !accepted) draft.queue.splice(position, 0, queued)
       draft.paused = draft.queue.length > 0
-      if (d.awaitingStatus.get(target) === started) d.awaitingStatus.delete(target)
+      if (d.awaitingStatus.get(target) === pending) d.awaitingStatus.delete(target)
       project.track()
       if (valid()) project.report(e.message + '。请先核对会话记录，再决定是否重试。', target)
     } finally {
@@ -208,5 +264,5 @@ export function createOutbox(project) {
     }
   }
 
-  return { submit, pause, check }
+  return { submit, stop, pause, check }
 }

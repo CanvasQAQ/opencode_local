@@ -22,12 +22,13 @@ const checks = {
   workbench: ['workbench'],
   agents: ['agents'],
   cursor: ['cursor'],
+  activity: ['activity'],
   todos: ['todos'],
   consultation: ['consultation'],
   inspector: ['inspector'],
   reminders: ['reminders'],
   terminal: ['terminal'],
-  tools: ['consultation', 'terminal', 'todos', 'connect'],
+  tools: ['consultation', 'terminal', 'todos', 'activity', 'connect'],
   'plugin-manager': ['plugin-manager', 'remote-plugins', 'plugin-safety', 'plugin-events'],
   'chat-files': ['chat-files'],
   'message-copy': ['message-copy'],
@@ -785,7 +786,8 @@ async function run() {
     await send('再次连接')
     await visible('收到：再次连接')
     await button('停止生成').waitFor({ state: 'hidden' })
-    await button('继续发送队列').waitFor()
+    await visible('已暂停')
+    await button('立即发送').waitFor()
     await button('移出队列').click()
     console.log('✓ Reconnected without losing or submitting the draft')
     await require('./service-ui.cjs')({ app, page, button, input, output, send })
