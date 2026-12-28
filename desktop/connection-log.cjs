@@ -1,0 +1,95 @@
+'use strict'
+
+const fs = require('node:fs')
+const path = require('node:path')
+
+const limit = 300
+const validPort = (value) => Number.isInteger(value) && value > 0 && value <= 65535
+
+// Only fixed messages from the connection manager and transport classifiers
+// reach this API. Never serialize a profile, an Error, or a request object.
+function entry({ at, id, stage, message, reason, port, sshPort, count }) {
+  if (
+    !Number.isSafeInteger(at) ||
+    at < 0 ||
+    at > 8640000000000000 ||
+    typeof id !== 'string' ||
+    !/^[a-zA-Z0-9_-]{1,64}$/.test(id) ||
+    typeof stage !== 'string' ||
+    !/^[a-z]{1,20}$/.test(stage) ||
+    typeof message !== 'string' ||
+    !message ||
+    message.length > 256 ||
+    /[\r\n]/.test(message)
+  )
+    return
+  return {
+    at,
+    id,
+    stage,
+    message,
+    ...(typeof reason === 'string' && /^[A-Z0-9_]{1,64}$/.test(reason) && { reason }),
+    ...(validPort(port) && { port }),
+    ...(validPort(sshPort) && { sshPort }),
+    ...(Number.isSafeInteger(count) && count > 1 && { count }),
+  }
+}
+
+function createConnectionLog(dir, changed = () => {}) {
+  const file = path.join(dir, 'connection-log.json')
+  let entries = [],
+    warning = '',
+    timer
+  try {
+    if (fs.statSync(file).size > 1024 * 1024) throw Error()
+    entries = JSON.parse(fs.readFileSync(file, 'utf8')).slice(-limit).map(entry).filter(Boolean)
+  } catch (error) {
+    if (error.code !== 'ENOENT') warning = '无法读取以前的连接日志'
+  }
+
+  // Coalesce bursts of stage changes and failed requests. A read-only profile
+  // or a full disk must not interrupt the connection or the in-memory log.
+  function save() {
+    clearTimeout(timer)
+    timer = null
+    try {
+      fs.mkdirSync(dir, { recursive: true })
+      fs.writeFileSync(file + '.tmp', JSON.stringify(entries, null, 2), { mode: 0o600 })
+      fs.renameSync(file + '.tmp', file)
+      warning = ''
+    } catch {
+      warning = '无法写入连接日志，变更仅在本次运行中有效'
+    }
+    changed()
+  }
+  function record(event) {
+    const item = entry({ ...event, at: Date.now() })
+    if (!item) return
+    const last = entries.at(-1)
+    if (
+      item.reason &&
+      last?.reason === item.reason &&
+      last.id === item.id &&
+      last.stage === item.stage &&
+      last.message === item.message &&
+      last.port === item.port &&
+      last.sshPort === item.sshPort &&
+      item.at - last.at < 10000
+    ) {
+      last.at = item.at
+      last.count = (last.count || 1) + 1
+    } else {
+      entries.push(item)
+      if (entries.length > limit) entries.shift()
+    }
+    timer ??= setTimeout(save, 150)
+    return entries.at(-1)
+  }
+  function clear(id) {
+    entries = id === undefined ? [] : entries.filter((item) => item.id !== id)
+    save()
+  }
+  return { record, read: () => ({ entries, warning }), clear, flush: () => timer && save() }
+}
+
+module.exports = { createConnectionLog }

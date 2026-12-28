@@ -22,6 +22,13 @@ ipcRenderer.on('reminder-click', (_, id, reply) => {
 })
 contextBridge.exposeInMainWorld('desktop', {
   read: () => invoke('read'),
+  connectionLog: () => invoke('connectionLog'),
+  clearConnectionLog: () => invoke('clearConnectionLog'),
+  onConnectionLog: (fn) => {
+    const listener = () => fn()
+    ipcRenderer.on('connection-log-changed', listener)
+    return () => ipcRenderer.removeListener('connection-log-changed', listener)
+  },
   connect: (data) => invoke('connect', data),
   disconnect: (id) => invoke('disconnect', id),
   cache: (data) => invoke('cache', data),

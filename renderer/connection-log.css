@@ -1,0 +1,96 @@
+.localDialog.logDialog[open] {
+  width: min(660px, 92vw);
+  height: min(530px, 80vh);
+  padding: 12px 22px 0;
+  gap: 0;
+}
+.logDialog header {
+  margin-right: -7px;
+}
+.settingsBody:has(.connectionLog),
+.connectionLog {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  padding-bottom: 0;
+}
+.logTools {
+  padding: 12px 0;
+  gap: 8px;
+  border-bottom: 1px solid var(--border);
+  flex: none;
+}
+.logTools select {
+  width: 41%;
+  text-overflow: ellipsis;
+}
+.localDialog .logTools label {
+  cursor: pointer;
+  gap: 6px;
+  white-space: nowrap;
+  margin-left: 6px;
+}
+.logTools input {
+  accent-color: var(--accent);
+  margin: 0;
+}
+.logTools button.icon {
+  margin-right: -7px;
+}
+.logTools button.icon:hover {
+  color: var(--danger);
+}
+.logEmpty {
+  color: var(--muted);
+  margin: auto;
+}
+.logRows {
+  padding: 0;
+  margin: 0 -12px 0 0;
+  padding-right: 12px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.logRows li {
+  display: grid;
+  grid-template-columns: 62px minmax(0, 1fr);
+  gap: 10px;
+  padding: 11px 0;
+}
+.logRows li + li {
+  border-top: 1px solid var(--border);
+}
+.logRows time,
+.logMeta {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.logRows time {
+  padding-top: 1px;
+}
+.logMeta {
+  margin-top: 3px;
+}
+.logMeta code {
+  font-size: 11.5px;
+  margin-right: 10px;
+}
+.logRows [data-error='true'] .logMessage {
+  color: var(--danger);
+}
+.con-page .con-form button.logLink,
+button.logLink {
+  color: var(--link);
+  padding: 2px 5px;
+  font-size: 12px;
+  flex: none;
+}
+.con-loading button.logLink {
+  border: none;
+  margin-left: 0;
+}

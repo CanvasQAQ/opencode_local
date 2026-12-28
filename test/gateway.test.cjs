@@ -22,6 +22,7 @@ async function serve(t, server) {
 }
 async function setup(t, respond = () => true, options = {}) {
   const requests = []
+  const log = []
   const upstream = http.createServer(async (req, res) => {
     const chunks = []
     for await (const chunk of req) chunks.push(chunk)
@@ -39,6 +40,7 @@ async function setup(t, respond = () => true, options = {}) {
   const gateway = createGateway({
     origin,
     headers: { Authorization: 'Basic server-secret' },
+    report: (event) => log.push(event),
     ...options,
   })
   const local = http.createServer(gateway.handle)
@@ -48,6 +50,7 @@ async function setup(t, respond = () => true, options = {}) {
   return {
     fetch: (path, init) => fetch(url + '/api' + path, init),
     requests,
+    log,
     url,
     origin,
     upstream,
@@ -217,11 +220,86 @@ test('blocks redirects, html, response credentials and untrusted upstream errors
   assert.equal(requests.length, 3)
 })
 
+test('gateway reports only fixed operation names and safe upstream failure details', async (t) => {
+  const { fetch, upstream, log } = await setup(t, (req, res) => {
+    if (req.url.startsWith('/session/'))
+      return res.writeHead(429, 'private', { 'Content-Type': 'application/json' }).end('"private"')
+    if (req.url.startsWith('/path')) return res.writeHead(302, { location: '/private' }).end()
+    if (req.url.startsWith('/private'))
+      return res.writeHead(200, { 'content-type': 'text/html' }).end('private')
+    if (req.url.startsWith('/file')) return res.writeHead(200).destroy()
+    res.writeHead(404).end()
+  })
+  for (const route of ['/config/providers', '/question', '/pty/private/connect-token'])
+    assert.equal((await fetch(route)).status, 404)
+  assert.deepEqual(log, [])
+  const response = await fetch(
+    '/session/private/message?directory=/private',
+    post({ text: 'private' }),
+  )
+  assert.equal(response.status, 429)
+  assert.equal(await response.json(), 'private')
+  for (const route of ['/path', '/private', '/file']) assert.equal((await fetch(route)).status, 502)
+  await new Promise((resolve) => upstream.close(resolve))
+  assert.equal((await fetch('/session')).status, 502)
+  assert.deepEqual(
+    log.map((e) => e.reason),
+    ['HTTP_429', 'HTTP_302', 'RESPONSE_TYPE', 'ECONNRESET', 'ECONNREFUSED'],
+  )
+  assert.ok(log.every((e) => e.stage === 'request'))
+  assert.match(log[0].message, /会话.*HTTP 429/)
+  assert.doesNotMatch(JSON.stringify(log), /private|secret|127\.0\.0\.1/)
+})
+
+test(
+  'event reports distinguish failures from global fallback and unsubscribe',
+  { timeout: 5000 },
+  async (t) => {
+    const { gateway, log } = await setup(t, (req, res) => {
+      if (req.url === '/global/event') return res.writeHead(404).end()
+      if (req.url.includes('denied')) return res.writeHead(403).end('private')
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      res.write('data: private\n\n')
+      if (req.url.includes('dropped')) res.end()
+    })
+    const watch = (directory, kind) =>
+      new Promise((resolve) => {
+        gateway.watch(directory, (event) => {
+          if (event === kind) resolve()
+        })
+      })
+    await watch('', 'unsupported')
+    await watch('/private', 'open')
+    gateway.watch('/private', null)
+    await watch('/private/denied', 'error')
+    await watch('/private/dropped', 'error')
+    assert.deepEqual(
+      log.map((e) => [e.stage, e.reason]),
+      [
+        ['events', 'HTTP_403'],
+        ['events', 'STREAM_CLOSED'],
+      ],
+    )
+    assert.doesNotMatch(JSON.stringify(log), /private|secret|127\.0\.0\.1/)
+  },
+)
+
+test('terminal handshake errors omit the PTY id and ticket', { timeout: 5000 }, async (t) => {
+  const { url, log } = await setup(t, (_, res) => res.writeHead(401).end('private'))
+  const ws = new WebSocket(url.replace('http:', 'ws:') + '/api/pty/private/connect?ticket=secret')
+  await once(ws, 'error')
+  assert.deepEqual(
+    log.map((e) => [e.stage, e.reason]),
+    [['terminal', 'HTTP_401']],
+  )
+  assert.doesNotMatch(JSON.stringify(log), /private|secret|127\.0\.0\.1/)
+})
+
 test(
   'streams split UTF-8 deltas before completion, preserves global events, closes pending requests',
   { timeout: 5000 },
   async (t) => {
-    const { fetch, gateway } = await setup(t, (req, res) => {
+    const { fetch, gateway, log } = await setup(t, (req, res) => {
       res.writeHead(200, { 'Content-Type': 'text/event-stream' })
       const chunk = Buffer.from(
         'data: {"directory":"/other","payload":{"type":"session.updated","properties":"private"}}\n\ndata: {"directory":"/demo","payload":{"type":"message.part.delta","properties":{"delta":"你好"}}}\n\n',
@@ -241,6 +319,7 @@ test(
     gateway.close()
     assert.equal((await fetch('/session')).status, 503)
     await reader.cancel().catch(() => {})
+    assert.deepEqual(log, [])
   },
 )
 
@@ -248,7 +327,7 @@ test(
   'only the PTY WebSocket upgrades, sends server auth and same-target origin',
   { timeout: 5000 },
   async (t) => {
-    const { upstream, url, origin, gateway } = await setup(t)
+    const { upstream, url, origin, gateway, log } = await setup(t)
     let received
     upstream.on('upgrade', (req, socket) => {
       received = req
@@ -275,6 +354,7 @@ test(
     const closed = once(ws, 'close')
     gateway.close()
     await closed
+    assert.deepEqual(log, [])
   },
 )
 
@@ -466,7 +546,7 @@ test('legacy downloads report JSON bytes before decoding and flush the final chu
 test('legacy text and encoded content are supported but missing binary payloads are never saved', async (t) => {
   const target = downloadPath(t)
   let body = { type: 'text', content: '中文\r\n  ' }
-  const { gateway, requests } = await setup(t, (req, res) => {
+  const { gateway, requests, log } = await setup(t, (req, res) => {
     if (req.url.startsWith('/api/fs/read/')) return res.writeHead(404).end()
     return body
   })
@@ -481,11 +561,12 @@ test('legacy text and encoded content are supported but missing binary payloads 
   body = { type: 'binary', encoding: 'base64', content: 'invalid' }
   await assert.rejects(save(), /未返回完整内容/)
   assert.deepEqual(target.read(), Buffer.from([0, 255]))
+  assert.deepEqual(log, [])
 })
 
 test('invalid paths, cancellation, redirects, denied and interrupted reads preserve the destination', async (t) => {
   const target = downloadPath(t)
-  const { gateway, requests } = await setup(t, (req, res) => {
+  const { gateway, requests, log } = await setup(t, (req, res) => {
     if (req.url.includes('broken')) {
       res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': 100 })
       res.write('short')
@@ -510,10 +591,14 @@ test('invalid paths, cancellation, redirects, denied and interrupted reads prese
   }
   assert.equal(requests.length, 5)
   assert.ok(requests[4].url.startsWith('/file/content?'))
+  assert.deepEqual(
+    log.map((e) => e.reason),
+    ['ECONNRESET', 'HTTP_302', 'HTTP_403'],
+  )
 })
 
 test('remote plugin host API is scoped to the current directory and only disposes that instance', async (t) => {
-  const { gateway, requests } = await setup(t, (req, res) => {
+  const { gateway, requests, log } = await setup(t, (req, res) => {
     if (req.url.startsWith('/command?'))
       res.writeHead(302, { location: 'https://invalid.test/' }).end()
     return true
@@ -528,4 +613,8 @@ test('remote plugin host API is scoped to the current directory and only dispose
   assert.equal(requests.length, 2)
   gateway.close()
   await assert.rejects(gateway.pluginRequest(dir, '/session/status'))
+  assert.deepEqual(
+    log.map((e) => e.reason),
+    ['HTTP_302'],
+  )
 })

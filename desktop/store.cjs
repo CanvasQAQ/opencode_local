@@ -12,11 +12,12 @@ const defaults = {
   projectsCollapsed: false,
 }
 const emptyWorkspace = () => ({ projects: [], directory: '', sessionID: '' })
+class ProfileError extends Error {}
 const sameLogin = (a, b) =>
   a.host === b.host &&
   (a.user || '') === (b.user || '') &&
   Number(a.sshPort || 0) === Number(b.sshPort || 0)
-function port(value) {
+function port(value, label = 'OpenCode 端口') {
   if (value == null || value === '') return undefined
   if (
     !['number', 'string'].includes(typeof value) ||
@@ -24,7 +25,7 @@ function port(value) {
     +value < 1 ||
     +value > 65535
   )
-    throw Error('端口应为 1 到 65535 之间的整数')
+    throw new ProfileError(label + '应为 1 到 65535 之间的整数')
   return +value
 }
 const validPath = (p) =>
@@ -108,7 +109,7 @@ function createStore(dir, safe) {
     const existing = db.profiles.find((p) => p.id === raw.id)
     const value = (name, limit = 255) => {
       const s = String(raw[name] ?? '')
-      if (s.length > limit || /[\x00-\x1f\x7f]/.test(s)) throw Error('设置内容不合法')
+      if (s.length > limit || /[\x00-\x1f\x7f]/.test(s)) throw new ProfileError('设置内容不合法')
       return s
     }
     const requested = port(raw.port)
@@ -116,7 +117,7 @@ function createStore(dir, safe) {
     const login = {
       host: value('host').trim(),
       user: value('user').trim(),
-      sshPort: port(raw.sshPort),
+      sshPort: port(raw.sshPort, 'SSH 端口'),
     }
     const same =
       existing && sameLogin(existing, login) && (autoPort || port(existing.port) === requested)
@@ -137,7 +138,8 @@ function createStore(dir, safe) {
       workspace: same && existing.workspace ? existing.workspace : emptyWorkspace(),
     }
     const unavailable = existing?.secret && !profile.prefix
-    if (profile.startService && unavailable) throw Error('无法读取以前的启动前缀，请重新填写')
+    if (profile.startService && unavailable)
+      throw new ProfileError('无法读取以前的启动前缀，请重新填写')
     return {
       profile,
       connection: {
@@ -409,4 +411,4 @@ function createStore(dir, safe) {
     },
   }
 }
-module.exports = { createStore, sameLogin }
+module.exports = { createStore, sameLogin, ProfileError }

@@ -164,7 +164,6 @@ export default function Workspace({ host, collapsed, collapse }) {
         </>
       )}
       {!online &&
-        project &&
         !desk.adding &&
         !desk.settings &&
         !picker &&
@@ -180,14 +179,21 @@ export default function Workspace({ host, collapsed, collapse }) {
             {progress && <LoaderCircle className="spin" size={15} />}
             <span>
               {progress ||
-                serviceError ||
                 status.error ||
+                serviceError ||
                 (stopped
                   ? '服务已停止'
                   : status.phase === 'connecting'
                     ? '正在连接…'
-                    : '连接中断，正在重新连接…')}
+                    : status.cause
+                      ? status.cause + ' 正在重新连接（' + status.attempts + '/4）…'
+                      : '连接中断，正在重新连接…')}
             </span>
+            {(serviceError || status.error || status.phase === 'reconnecting') && (
+              <button className="logLink" onClick={() => desk.showLog(host.id)}>
+                查看日志
+              </button>
+            )}
             {stopped && (
               <Button size="sm" disabled={serviceBusy} onClick={() => service('start')}>
                 <Play size={14} />
@@ -210,7 +216,12 @@ export default function Workspace({ host, collapsed, collapse }) {
         )}
       {online && (serviceError || error) && (
         <Notice className="row error" role="alert">
-          {serviceError || String(error)}
+          <span>{serviceError || String(error)}</span>
+          {(serviceError || (project && !project.online) || /^HTTP \d{3}\b/.test(error)) && (
+            <button className="logLink" onClick={() => desk.showLog(host.id)}>
+              查看日志
+            </button>
+          )}
           {project && !project.online && (
             <Button
               size="sm"

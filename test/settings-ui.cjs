@@ -128,6 +128,28 @@ module.exports = async function checkSettings({ app, page, input, button, output
   await button('主机').click()
   await checkLayout()
   await shot('preferences-hosts-dark')
+  await button('连接日志').click()
+  const logs = settings.getByRole('list', { name: '连接记录' })
+  await logs
+    .getByText(/已连接 OpenCode/)
+    .first()
+    .waitFor()
+  assert.match(await logs.innerText(), /test\.example/)
+  await shot('preferences-log-dark')
+  assert.ok(await logs.evaluate((el) => el.scrollWidth <= el.clientWidth))
+  await page.evaluate(() => {
+    window.savedConfirm = window.confirm
+    window.confirm = () => false
+  })
+  await button('清空全部日志').click()
+  assert.ok(await logs.isVisible())
+  await page.evaluate(() => (window.confirm = () => true))
+  await button('清空全部日志').click()
+  await settings.getByText('暂无连接日志').waitFor()
+  await page.evaluate(() => {
+    window.confirm = window.savedConfirm
+    delete window.savedConfirm
+  })
   await resize(win.size)
   await button('常规').click()
   await button('浅色').click()

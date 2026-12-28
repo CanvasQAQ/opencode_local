@@ -5,6 +5,7 @@ import './style.css'
 import { createWorkbench } from './workbench'
 import Workspace from './Workspace'
 import Connect from './Connect'
+import { ConnectionLogDialog } from './ConnectionLog'
 import Settings, { SettingsDialog } from './Settings'
 import TitleBar from './TitleBar'
 import ProjectPicker from './ProjectPicker'
@@ -72,6 +73,7 @@ function App() {
           onCancel={desk.cancel}
         />
       )}
+      {desk.log !== null && <ConnectionLogDialog desk={desk} />}
     </>
   )
 }

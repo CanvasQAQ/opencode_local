@@ -40,6 +40,7 @@ const { spawn } = require('node:child_process')
 const path = require('node:path')
 const { createInterface } = require('node:readline')
 const { startFixture } = require('./fixture.cjs')
+const { ConnectionError } = require('../desktop/ssh.cjs')
 
 app.setPath('userData', process.env.CHAMBER_TEST_DATA)
 app.olderPage = new Promise((resolve) => {
@@ -94,7 +95,7 @@ class SshConnection extends EventEmitter {
     app.stopCalls ??= []
     app.stopCalls.push({ ...connection, restart })
     await new Promise((resolve) => setTimeout(resolve, 80))
-    if (app.stopError) throw Error(app.stopError)
+    if (app.stopError) throw new ConnectionError('STOP_FAILED', app.stopError, 'stop')
     app.stopped = true
     app.testSkill = 'after-start'
   }
@@ -104,9 +105,14 @@ class SshConnection extends EventEmitter {
   async connect(connection) {
     this.host = connection.host
     app.lastConnection = { ...connection }
+    this.emit('stage', { stage: 'config' })
     if (app.connectGate) await app.connectGate
-    if (connection.host === 'unavailable.example') throw Error('测试主机不可用')
-    if (app.stopped && !connection.startService) throw Error('服务尚未启动')
+    this.emit('stage', { stage: 'tunnel', port: connection.port })
+    if (connection.host === 'unavailable.example')
+      throw new ConnectionError('SSH_REFUSED', '测试主机不可用', 'tunnel')
+    this.emit('stage', { stage: 'health', port: connection.port })
+    if (app.stopped && !connection.startService)
+      throw new ConnectionError('SERVICE_UNAVAILABLE', '服务尚未启动', 'health')
     app.stopped = false
     const fixture =
       this.fixture ||
@@ -134,7 +140,7 @@ class SshConnection extends EventEmitter {
   }
 }
 const file = require.resolve('../desktop/ssh.cjs')
-require.cache[file] = { id: file, filename: file, loaded: true, exports: { SshConnection } }
+require.cache[file].exports = { SshConnection, ConnectionError }
 // Match packaged worker resolution while keeping the SSH fixture outside ASAR.
 if (process.env.CHAMBER_TEST_ASAR) {
   const source = require.resolve('../desktop/local-cache.cjs')

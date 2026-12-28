@@ -225,6 +225,7 @@ def discover(port, saved, resume):
                 raise
             sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
+    print("OPENCODE_LOCAL_LAUNCH", port, flush=True)
     child = subprocess.Popen(["sh", "-s"], stdin=subprocess.PIPE,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     child.stdin.write(("port=%d\n" % port + launch).encode())
@@ -233,6 +234,7 @@ def discover(port, saved, resume):
     while time.monotonic() < deadline:
         code = child.poll()
         if code not in (None, 0, 102):
+            print("OPENCODE_LOCAL_EXIT", code)
             sys.exit(101 if code == 101 else 18)
         if running(port):
             return str(port) + " started"

@@ -50,6 +50,7 @@ export default function ProjectPicker({ desk, host }) {
         <Browse
           key={route}
           route={route}
+          showLog={() => desk.showLog(host.id)}
           initialDirectory={desk.pickerPaths.get(host.id) ?? host.ctx.directory}
           remember={(path) => desk.pickerPaths.set(host.id, path)}
           close={close}
@@ -65,6 +66,11 @@ export default function ProjectPicker({ desk, host }) {
           {['idle', 'offline', 'stopped'].includes(phase) ? (
             <>
               <span>{host.serviceError || error || states[phase]}</span>
+              {(error || host.serviceError) && (
+                <button className="logLink" onClick={() => desk.showLog(host.id)}>
+                  查看日志
+                </button>
+              )}
               {phase === 'stopped' ? (
                 <Button disabled={host.busy} onClick={() => desk.control(host, 'start')}>
                   启动服务
@@ -85,19 +91,19 @@ export default function ProjectPicker({ desk, host }) {
   )
 }
 
-function Browse({ route, add, close, initialDirectory, remember }) {
+function Browse({ route, add, close, initialDirectory, remember, showLog }) {
   const [path, setPath] = useState(initialDirectory || ''),
     [folders, setFolders] = useState([]),
     [projects, setProjects] = useState([]),
-    [error, setError] = useState(''),
+    [error, setError] = useState(null),
     [loading, setLoading] = useState(false)
   const rev = useRef(0)
   async function browse(value, open = false) {
     const key = ++rev.current
     const dir = clean(value)
-    if (!value.startsWith('/')) return setError('请输入 Linux 绝对路径')
+    if (!value.startsWith('/')) return setError({ message: '请输入 Linux 绝对路径' })
     setLoading(true)
-    setError('')
+    setError(null)
     setFolders([])
     try {
       const api = remote(dir, route)
@@ -118,7 +124,7 @@ function Browse({ route, add, close, initialDirectory, remember }) {
           .map((f) => (data === '/' ? '' : data) + '/' + f.name),
       )
     } catch (e) {
-      if (rev.current === key) setError(e.message)
+      if (rev.current === key) setError({ message: e.message, remote: true })
     } finally {
       if (rev.current === key) setLoading(false)
     }
@@ -137,7 +143,9 @@ function Browse({ route, add, close, initialDirectory, remember }) {
       .then((info) => {
         if (!rev.current) browse(initialDirectory || info.home || info.directory)
       })
-      .catch(() => {})
+      .catch((e) => {
+        if (!rev.current) setError({ message: e.message, remote: true })
+      })
     return () => {
       rev.current++
     }
@@ -175,7 +183,16 @@ function Browse({ route, add, close, initialDirectory, remember }) {
         </Button>
       </form>
       <div className="pickerList">
-        {error && <p className="error">{error}</p>}
+        {error && (
+          <p className="error">
+            <span>{error.message}</span>
+            {error.remote && (
+              <button className="logLink" onClick={showLog}>
+                查看日志
+              </button>
+            )}
+          </p>
+        )}
         {loading ? (
           <LoaderCircle className="spin" size={16} />
         ) : (

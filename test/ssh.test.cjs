@@ -5,7 +5,7 @@ const { EventEmitter, once } = require('node:events')
 const http = require('node:http')
 const { PassThrough } = require('node:stream')
 const { test } = require('node:test')
-const { SshConnection } = require('../desktop/ssh.cjs')
+const { SshConnection, ConnectionError } = require('../desktop/ssh.cjs')
 
 const target = { host: 'example.invalid', port: 4096 }
 const healthy = { healthy: true, version: '1.19.6' }
@@ -69,6 +69,7 @@ function harness(t, options = {}) {
         return
       }
       if (args.includes('-G')) {
+        if (options.configure) return options.configure(proc)
         proc.stdout.write(options.config || 'hostname example.invalid\n')
         proc.kill(0)
       } else if (args.includes('-N')) {
@@ -83,10 +84,12 @@ function harness(t, options = {}) {
     const req = new EventEmitter()
     process.nextTick(() => {
       const next = replies.shift() || { body: healthy }
-      if (next.reset) {
+      if (next.reset || next.error) {
         if (next.refused)
-          launches[1].stderr.write('channel 2: open failed: connect failed: Connection refused\n')
-        req.emit('error', Object.assign(Error('private'), { code: 'ECONNRESET' }))
+          launches
+            .findLast((proc) => proc.args.includes('-N'))
+            .stderr.write('channel 2: open failed: connect failed: Connection refused\n')
+        req.emit('error', Object.assign(Error('private'), { code: next.error || 'ECONNRESET' }))
         return
       }
       const res = Object.assign(new PassThrough(), {
@@ -98,12 +101,14 @@ function harness(t, options = {}) {
     return req
   })
   const connection = new SshConnection({ spawn, freePort: options.freePort || (async () => 57890) })
+  const stages = []
+  connection.on('stage', (event) => stages.push(event))
   t.after(() => connection.disconnect())
-  return { connection, launches, requests }
+  return { connection, launches, requests, stages }
 }
 
 test('strict host checking, loopback-only tunnel and existing service reuse', async (t) => {
-  const { connection, launches, requests } = harness(t, { legacy: true })
+  const { connection, launches, requests, stages } = harness(t, { legacy: true })
   const profile = {
     ...target,
     user: 'me',
@@ -111,6 +116,12 @@ test('strict host checking, loopback-only tunnel and existing service reuse', as
   }
   const [a, b] = await Promise.all([connection.connect(profile), connection.connect(profile)])
   assert.equal(a, b)
+  assert.deepEqual(stages, [
+    { stage: 'config' },
+    { stage: 'tunnel', port: 4096 },
+    { stage: 'health', port: 4096 },
+    { stage: 'monitor', port: 4096 },
+  ])
   assert.equal(a.version, '1.19.6')
   assert.equal(a.origin, 'http://127.0.0.1:57890')
   assert.deepEqual(a.headers, {})
@@ -196,6 +207,131 @@ test('block additional forwards inherited from system or user configuration', as
   })
   await assert.rejects(connection.connect(target), /额外转发/)
   assert.equal(launches.length, 1)
+})
+
+test('SSH errors preserve their stage and exit status without quoting remote diagnostics', async (t) => {
+  const cases = [
+    ['SSH_DNS', 'ssh: Could not resolve hostname PRIVATE: unknown host'],
+    ['SSH_AUTH', 'PRIVATE: Permission denied (publickey).'],
+    [
+      'SSH_KEY_CHANGED',
+      'WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!\nHost key verification failed.',
+    ],
+    ['SSH_REFUSED', 'ssh: connect to host PRIVATE port 22: Connection refused'],
+    ['SSH_TIMEOUT', 'ssh: connect to host PRIVATE port 22: Operation timed out'],
+    ['SSH_UNREACHABLE', 'ssh: connect to host PRIVATE port 22: No route to host'],
+    ['SSH_CONFIG', 'PRIVATE: line 3: Bad configuration option: PRIVATE'],
+    ['TUNNEL_CLOSED', 'PRIVATE 出错了'],
+  ]
+  for (const [reason, line] of cases) {
+    await t.test(reason, async (t) => {
+      const stage = reason === 'SSH_CONFIG' ? 'config' : 'tunnel'
+      const { connection } = harness(t, {
+        [stage === 'config' ? 'configure' : 'forward'](proc) {
+          proc.stderr.write('PRIVATE\n' + line + '\n')
+          proc.kill(255)
+        },
+      })
+      await assert.rejects(connection.connect({ ...target, prefix: 'PRIVATE' }), (error) => {
+        assert.ok(error instanceof ConnectionError)
+        assert.equal(error.reason, reason)
+        assert.equal(error.stage, stage)
+        assert.match(error.message, /退出码 255/)
+        assert.doesNotMatch(error.message, /PRIVATE|出错了/)
+        return true
+      })
+    })
+  }
+})
+
+test('discovery shows automatic launch progress and the actual launcher exit', async (t) => {
+  const { connection, stages, requests } = harness(t, {
+    discover(proc) {
+      proc.stdout.write('PRIVATE\nOPENCODE_LOCAL_LAUNCH 42200\nOPENCODE_LOCAL_EXIT 42\n')
+      proc.kill(18)
+    },
+  })
+  await assert.rejects(connection.connect({ host: 'alias' }), {
+    stage: 'launch',
+    reason: 'LAUNCH_EXIT',
+    message: /退出码 42/,
+  })
+  assert.deepEqual(stages, [
+    { stage: 'config' },
+    { stage: 'discovery' },
+    { stage: 'launch', port: 42200 },
+  ])
+  assert.equal(requests.length, 0)
+})
+
+test('recoverable key warnings cannot hide an actual forwarding failure or prevent reuse', async (t) => {
+  const { connection, launches } = harness(t, {
+    discover(proc) {
+      proc.stderr.write('Load key PRIVATE: invalid format\n')
+      proc.stdout.write('OPENCODE_LOCAL_PORT 4096\n')
+      proc.kill(0)
+    },
+    forward(proc) {
+      proc.stderr.write('Load key PRIVATE: invalid format\nAuthenticated to PRIVATE.\n' + ready)
+    },
+  })
+  await connection.connect({ host: 'alias' })
+  const dropped = once(connection, 'offline')
+  launches[2].stderr.write(
+    'channel 2: open failed: administratively prohibited: Permission denied PRIVATE\n',
+  )
+  const [error] = await dropped
+  assert.equal(error.reason, 'SSH_FORWARD')
+  assert.equal(error.stage, 'tunnel')
+  assert.doesNotMatch(error.message, /PRIVATE/)
+})
+
+test('health diagnostics distinguish HTTP, protocol, service and tunnel failures', async (t) => {
+  const cases = [
+    [{ status: 401, body: 'private' }, 'HEALTH_AUTH', /HTTP 401/],
+    [{ status: 503, body: 'private' }, 'HEALTH_HTTP', /HTTP 503/],
+    [{ body: { healthy: false } }, 'HEALTH_UNHEALTHY', /异常/],
+    [{ error: 'HPE_INVALID_CONSTANT' }, 'HEALTH_PROTOCOL', /HTTP/],
+    [{ reset: true }, 'HEALTH_RESET', /重置/],
+    [{ reset: true, refused: true }, 'SERVICE_REFUSED', /远端/],
+    [{ error: 'ECONNREFUSED' }, 'TUNNEL_REFUSED', /本机/],
+  ]
+  const { connection } = harness(t, { replies: cases.map(([reply]) => reply) })
+  for (const [, reason, message] of cases) {
+    await assert.rejects(connection.connect({ ...target, startService: false }), {
+      stage: 'health',
+      reason,
+      message,
+    })
+  }
+})
+
+test('only three consecutive failed probes disconnect, preserving the last failure', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { connection, stages } = harness(t, {
+    replies: [
+      { body: healthy },
+      { status: 503 },
+      { body: healthy },
+      { status: 500 },
+      { reset: true },
+      { status: 403, body: 'private' },
+    ],
+  })
+  const errors = []
+  connection.on('offline', (error) => errors.push(error))
+  await connection.connect(target)
+  for (let i = 0; i < 5; i++) {
+    assert.equal(errors.length, 0)
+    t.mock.timers.tick(8000)
+    await new Promise(setImmediate)
+  }
+  assert.equal(errors.length, 1)
+  assert.equal(errors[0].stage, 'monitor')
+  assert.equal(errors[0].reason, 'HEALTH_AUTH')
+  assert.match(errors[0].message, /连续 3 次.*HTTP 403/)
+  assert.doesNotMatch(errors[0].message, /private/)
+  assert.equal(stages.length, 4)
 })
 
 test('never send credentials to a port when SSH failed to bind it', async (t) => {
@@ -359,7 +495,11 @@ test('unexpected tunnel failure emits offline once, reconnect makes a fresh tunn
   await connection.connect(target)
   const dropped = once(connection, 'offline')
   launches[1].kill(255)
-  assert.deepEqual(await dropped, [])
+  const [error] = await dropped
+  assert.ok(error instanceof ConnectionError)
+  assert.equal(error.reason, 'TUNNEL_CLOSED')
+  assert.equal(error.stage, 'tunnel')
+  assert.match(error.message, /退出码 255/)
   await connection.connect(target)
   assert.equal(launches.length, 4)
   assert.equal(launches[3].stopped, false)

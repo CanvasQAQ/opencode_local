@@ -210,6 +210,10 @@ function createHost(desk, profile) {
     host.attempts.clear()
   }
   function statusChanged(status) {
+    if (status.phase === 'reconnecting' && host.status.phase === 'reconnecting') {
+      host.status = status
+      return
+    }
     if (
       status.route === host.status.route &&
       status.phase === host.status.phase &&
@@ -294,6 +298,11 @@ export function createWorkbench(desktop) {
     preference,
     toggle,
     settings: null,
+    log: null,
+    showLog(id = '') {
+      desk.log = id
+      desk.changed()
+    },
     picker: null,
     preferences: {},
     order: [],
@@ -534,6 +543,7 @@ export function createWorkbench(desktop) {
   function ensure(host) {
     if (host.opening) return host.opening
     if (!['idle', 'offline'].includes(host.status.phase) || host.profile.stopped) return
+    host.serviceError = ''
     host.statusChanged({ id: host.id, phase: 'connecting' })
     const request = connect(host.profile, true).finally(() => {
       if (host.opening === request) host.opening = null
@@ -545,6 +555,7 @@ export function createWorkbench(desktop) {
     const attempt = background ? null : ++connectID
     if (!background) {
       desk.error = ''
+      desk.errorLogID = null
       desk.phase = 'connecting'
       desk.connecting = profile.id
     }
@@ -555,7 +566,10 @@ export function createWorkbench(desktop) {
       const host = hosts.get(profile.id)
       if (host && host.status.phase === 'connecting')
         host.statusChanged({ phase: 'idle', id: host.id, error: result.error })
-      if (!background) desk.error = result.error
+      if (!background) {
+        desk.error = result.error
+        desk.errorLogID = result.logID
+      }
     } else if (result?.id && !background) complete(result.id)
     if (!background) {
       desk.phase = 'idle'
@@ -566,10 +580,14 @@ export function createWorkbench(desktop) {
   }
   async function service(action, profile) {
     desk.error = ''
+    desk.errorLogID = null
     desk.phase = { start: 'starting', stop: 'stopping', restart: 'restarting' }[action]
     desk.changed()
     const result = await desktop.service({ action, profile })
-    if (result?.error) desk.error = result.error
+    if (result?.error) {
+      desk.error = result.error
+      desk.errorLogID = result.logID
+    }
     if (result?.stopped) {
       desk.profiles = (await desktop.read()).profiles
       for (const p of desk.profiles) {

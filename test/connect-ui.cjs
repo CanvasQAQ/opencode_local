@@ -120,6 +120,42 @@ module.exports = async function checkConnect({ app, page, button: find, output }
   })
   await button('连接').click()
   await page.getByRole('alert').filter({ hasText: '服务尚未启动' }).waitFor()
+  await capture('connection-failed')
+  await button('查看日志').click()
+  const log = page.getByRole('dialog', { name: '连接日志', exact: true })
+  await log.getByText('SERVICE_UNAVAILABLE').waitFor()
+  assert.match(await log.innerText(), /健康检查.*SSH 2202.*OpenCode 4888/)
+  assert.doesNotMatch(
+    await log.getByRole('list').innerText(),
+    /test\.example|my-launcher|alice|dev-alias/,
+  )
+  await capture('connection-log')
+  await log.getByLabel('仅看错误').check()
+  assert.equal(await log.getByRole('listitem').count(), 1)
+  await page.evaluate(() => {
+    window.restoreClipboard = navigator.clipboard.writeText
+    navigator.clipboard.writeText = async (text) => (window.copiedLog = text)
+  })
+  try {
+    await log.getByLabel('筛选主机').selectOption('')
+    await log.getByLabel('仅看错误').uncheck()
+    await log.getByRole('button', { name: '复制日志' }).click()
+    await log.getByText('已复制').waitFor()
+    const result = await page.evaluate(() => window.copiedLog)
+    assert.match(result, /SERVICE_UNAVAILABLE.*服务尚未启动/)
+    assert.match(result, /自动重连/)
+    assert.doesNotMatch(result, /test\.example|my-launcher|alice|dev-alias|fixture-prefix|\/work\//)
+  } finally {
+    await page.evaluate(() => {
+      navigator.clipboard.writeText = window.restoreClipboard
+      delete window.restoreClipboard
+      delete window.copiedLog
+    })
+  }
+  await page.keyboard.press('Escape')
+  await log.waitFor({ state: 'hidden' })
+  assert.equal(await host.inputValue(), 'dev-alias')
+  await page.getByRole('alert').filter({ hasText: '服务尚未启动' }).waitFor()
   assert.equal((await read()).profiles.length, 2)
   await settings.click()
   assert.equal(await prefix.inputValue(), 'my-launcher')

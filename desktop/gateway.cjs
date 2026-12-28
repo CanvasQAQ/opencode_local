@@ -21,6 +21,30 @@ const reason = {
   504: '服务响应超时',
 }
 
+// Never forward Node errors, server text, headers or URLs to the connection log.
+const transport = {
+  ECONNREFUSED: '本机 SSH 转发端口拒绝连接',
+  ECONNRESET: '服务连接被重置',
+  EPIPE: '向服务写入请求时连接中断',
+  ETIMEDOUT: '等待服务响应超时',
+  RESPONSE_TYPE: '服务返回了不支持的内容类型',
+  STREAM_CLOSED: '服务端结束了事件流',
+  WS_HANDSHAKE: '终端 WebSocket 握手响应无效',
+  NETWORK_ERROR: '无法通过 SSH 隧道访问服务',
+}
+const httpReason = { ...reason, 500: '服务内部错误', 503: '服务暂不可用，请稍后重试' }
+const operations = {
+  path: '项目路径',
+  session: '会话',
+  permission: '权限',
+  question: '提问',
+  agent: 'Agent',
+  config: '配置',
+  provider: '模型',
+  file: '文件',
+  pty: '终端',
+}
+
 function json(res, status, result) {
   if (res.destroyed || res.writableEnded) return
   if (res.headersSent) return res.destroy()
@@ -34,9 +58,10 @@ function json(res, status, result) {
 function fail(res, status) {
   json(res, status, { error: reason[status] || '服务请求失败' })
 }
-function respond(upstream, res) {
+function respond(upstream, res, problem) {
   const status = upstream.statusCode
   const type = (upstream.headers['content-type'] || '').split(';')[0].trim().toLowerCase()
+  if (status >= 300) problem(status)
   if (status >= 300 && status < 400) {
     upstream.destroy()
     return fail(res, 502)
@@ -49,6 +74,7 @@ function respond(upstream, res) {
     ) &&
     !type.endsWith('+json')
   ) {
+    if (status < 300) problem('RESPONSE_TYPE')
     upstream.destroy()
     return fail(res, status >= 400 ? status : 502)
   }
@@ -61,13 +87,14 @@ function respond(upstream, res) {
     if (upstream.headers[name]) headers[name] = upstream.headers[name]
   res.writeHead(status, headers)
   res.flushHeaders()
+  upstream.once('error', (error) => problem(error.code))
   pipeline(upstream, res, () => {})
 }
 
 // The desktop server verifies renderer identity and Origin before delegating.
 // A gateway belongs to one SSH connection. It never follows HTTP redirects,
 // forwards browser cookies or accepts a target supplied by the renderer.
-function createGateway({ origin, headers = {} }) {
+function createGateway({ origin, headers = {}, report = () => {} }) {
   const target = new URL(origin)
   if (
     target.protocol !== 'http:' ||
@@ -86,6 +113,23 @@ function createGateway({ origin, headers = {} }) {
   const credentials = auth ? { authorization: auth } : {}
   const active = new Set()
   let closed = false
+  function problem(stage, code, operation = '') {
+    if (closed) return
+    if (Number.isInteger(code)) {
+      const detail =
+        code >= 300 && code < 400
+          ? '服务返回重定向，已拒绝跟随'
+          : httpReason[code] || '服务请求失败'
+      report({
+        stage,
+        reason: 'HTTP_' + code,
+        message: operation + 'HTTP ' + code + ' · ' + detail,
+      })
+      return
+    }
+    const key = Object.hasOwn(transport, code) ? code : 'NETWORK_ERROR'
+    report({ stage, reason: key, message: operation + transport[key] })
+  }
   const track = (object) => {
     active.add(object)
     object.once('close', () => active.delete(object))
@@ -99,17 +143,23 @@ function createGateway({ origin, headers = {} }) {
     watches.delete(directory)
     if (closed || !notify) return
     const path = directory ? '/event?' + new URLSearchParams({ directory }) : '/global/event'
-    let unsupported = false
+    let unsupported = false,
+      failure
+    function interrupted(error) {
+      failure ??= error.code || 'NETWORK_ERROR'
+      req.destroy()
+    }
     const req = track(
       http.get(
         { ...base, path, headers: { ...credentials, accept: 'text/event-stream' } },
         (res) => {
-          res.on('error', () => req.destroy())
+          res.on('error', interrupted)
           if (
             res.statusCode !== 200 ||
             !/^text\/event-stream\b/i.test(res.headers['content-type'] || '')
           ) {
             unsupported = [404, 405, 501].includes(res.statusCode) || res.statusCode === 200
+            failure = res.statusCode === 200 ? 'RESPONSE_TYPE' : res.statusCode
             res.destroy()
             return
           }
@@ -119,7 +169,7 @@ function createGateway({ origin, headers = {} }) {
           emit('open')
           let data = []
           const lines = createInterface({ input: res, crlfDelay: Infinity })
-          lines.on('error', () => req.destroy())
+          lines.on('error', interrupted)
           lines.on('line', (line) => {
             if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''))
             else if (!line && data.length) {
@@ -131,12 +181,18 @@ function createGateway({ origin, headers = {} }) {
       ),
     )
     watches.set(directory, req)
-    req.setTimeout(90000, () => req.destroy())
-    req.on('error', () => {})
+    req.setTimeout(90000, () => {
+      failure = 'ETIMEDOUT'
+      req.destroy()
+    })
+    req.on('error', interrupted)
     req.once('close', () => {
       if (watches.get(directory) !== req) return
       watches.delete(directory)
-      if (!closed) notify(unsupported ? 'unsupported' : 'error')
+      if (closed) return
+      if (!unsupported || directory)
+        problem('events', failure || 'STREAM_CLOSED', directory ? '项目事件 · ' : '全局事件 · ')
+      notify(unsupported ? 'unsupported' : 'error')
     })
   }
   function close() {
@@ -152,6 +208,22 @@ function createGateway({ origin, headers = {} }) {
       const route = parseRoute(req)
       const body = req.headers['transfer-encoding'] || Number(req.headers['content-length']) > 0
       const event = route.path.endsWith('/event')
+      let reported = false
+      function failed(code) {
+        if (reported || req.aborted || res.destroyed) return
+        reported = true
+        // Older servers can lack these routes. The renderer has fallbacks.
+        const path = route.path
+        if (
+          ([404, 405].includes(code) && path === '/question') ||
+          ([404, 405, 502, 'RESPONSE_TYPE'].includes(code) &&
+            (path === '/config/providers' || path.endsWith('/connect-token')))
+        )
+          return
+        const group = path.split('/', 2)[1]
+        const label = Object.hasOwn(operations, group) ? operations[group] + ' · ' : ''
+        problem(event ? 'events' : 'request', code, label)
+      }
       const outgoing = track(
         http.request({
           ...base,
@@ -174,8 +246,11 @@ function createGateway({ origin, headers = {} }) {
         }),
       )
       res.once('close', () => outgoing.destroy())
-      outgoing.on('error', () => fail(res, 502))
-      outgoing.once('response', (response) => respond(response, res))
+      outgoing.on('error', (error) => {
+        failed(error.code)
+        fail(res, 502)
+      })
+      outgoing.once('response', (response) => respond(response, res, failed))
       req.once('error', () => outgoing.destroy())
       req.pipe(outgoing)
     } catch (error) {
@@ -203,6 +278,10 @@ function createGateway({ origin, headers = {} }) {
     }
     track(socket)
     socket.on('error', reject)
+    function failed(code) {
+      if (!socket.destroyed) problem('terminal', code)
+      reject()
+    }
     const request = track(
       http.request({
         ...base,
@@ -219,11 +298,14 @@ function createGateway({ origin, headers = {} }) {
       }),
     )
     socket.once('close', () => request.destroy())
-    request.on('error', reject)
-    request.setTimeout(15000, () => request.destroy())
+    request.on('error', (error) => failed(error.code))
+    request.setTimeout(15000, () => {
+      failed('ETIMEDOUT')
+      request.destroy()
+    })
     request.once('response', (response) => {
       response.destroy()
-      reject()
+      failed(response.statusCode >= 300 ? response.statusCode : 'WS_HANDSHAKE')
     })
     request.once('upgrade', (response, peer, extra) => {
       const accept = createHash('sha1')
@@ -236,11 +318,11 @@ function createGateway({ origin, headers = {} }) {
         response.headers['sec-websocket-accept'] !== accept
       ) {
         peer.destroy()
-        return reject()
+        return failed('WS_HANDSHAKE')
       }
       track(peer)
       peer.setTimeout(0)
-      peer.on('error', reject)
+      peer.on('error', (error) => failed(error.code))
       peer.once('close', reject)
       socket.once('close', () => peer.destroy())
       socket.write(
@@ -258,9 +340,26 @@ function createGateway({ origin, headers = {} }) {
   function readFile(url, signal) {
     return new Promise((resolve, reject) => {
       if (closed) return reject(Error('连接已断开'))
-      const request = track(http.get({ ...base, path: url, headers: credentials, signal }, resolve))
-      request.setTimeout(60000, () => request.destroy(Error('下载超时')))
-      request.on('error', reject)
+      const request = track(
+        http.get({ ...base, path: url, headers: credentials, signal }, (res) => {
+          const legacy = url.startsWith('/api/fs/read/') && [404, 405, 501].includes(res.statusCode)
+          if (res.statusCode >= 300 && !legacy) problem('request', res.statusCode, '文件 · ')
+          res.once('error', (error) => {
+            if (error.code === 'ECONNRESET' && !timedOut && !signal?.aborted)
+              problem('request', error.code, '文件 · ')
+          })
+          resolve(res)
+        }),
+      )
+      let timedOut = false
+      request.setTimeout(60000, () => {
+        timedOut = true
+        request.destroy(Error('下载超时'))
+      })
+      request.on('error', (error) => {
+        problem('request', timedOut || signal?.aborted ? 'ETIMEDOUT' : error.code, '文件 · ')
+        reject(error)
+      })
     })
   }
   // Fixed, host-only calls through the same tunnel as the renderer. Do not
@@ -285,6 +384,7 @@ function createGateway({ origin, headers = {} }) {
           (res) => {
             res.on('error', () => reject(failure))
             if (res.statusCode !== 200) {
+              problem('request', res.statusCode, '项目服务 · ')
               reject(failure)
               return res.destroy()
             }
@@ -307,7 +407,10 @@ function createGateway({ origin, headers = {} }) {
           },
         ),
       )
-      request.on('error', () => reject(failure))
+      request.on('error', (error) => {
+        problem('request', error.code === 'ABORT_ERR' ? 'ETIMEDOUT' : error.code, '项目服务 · ')
+        reject(failure)
+      })
       request.end()
     })
   }

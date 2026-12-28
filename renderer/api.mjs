@@ -11,20 +11,23 @@ function urlFor(path, directory, route) {
 export function remote(directory, route) {
   const api = async (path, options = {}) => {
     const { onCursor, ...init } = options
-    let res
+    const url = api.url(path)
+    let res, text
     try {
-      res = await fetch(api.url(path), {
+      res = await fetch(url, {
         ...init,
         redirect: 'error',
         headers: options.body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
         body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
       })
-    } catch {
+      text = await res.text()
+    } catch (error) {
+      if (error?.name === 'TimeoutError' || init.signal?.reason?.name === 'TimeoutError')
+        throw Error('等待 OpenCode 响应超时，请核对服务状态后重试')
+      if (init.signal?.aborted) throw Error('请求已取消')
+      if (res) throw Error('响应读取中断，请核对服务端状态后重试')
       throw Error('连接中断，请核对会话状态后重试')
     }
-    const text = await res.text().catch(() => {
-      throw Error('响应读取中断，请核对服务端状态后重试')
-    })
     let data = null
     if (text) {
       try {
@@ -41,9 +44,9 @@ export function remote(directory, route) {
         data?.message ||
         data?.error ||
         data
+      const message = typeof detail === 'string' ? detail : detail && JSON.stringify(detail)
       const error = Error(
-        (typeof detail === 'string' ? detail : detail && JSON.stringify(detail)) ||
-          '请求失败 (' + res.status + ')',
+        'HTTP ' + res.status + ' · ' + (message && message !== '{}' ? message : '请求失败'),
       )
       error.status = res.status
       throw error

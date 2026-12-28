@@ -108,14 +108,14 @@ function confirmation(info, profile, directory, operation, before, version, prev
   }
 }
 
-async function idle(request) {
+async function idle(request, fail = Error) {
   const [status, terminals] = await Promise.all([request('/session/status'), request('/pty')])
   if (!status || typeof status !== 'object' || Array.isArray(status) || !Array.isArray(terminals))
-    throw Error('无法确认项目是否空闲，请重新检测')
+    throw fail('无法确认项目是否空闲，请重新检测')
   if (Object.values(status).some((s) => s?.type !== 'idle'))
-    throw Error('项目中有会话正在执行任务，请结束后再操作')
+    throw fail('项目中有会话正在执行任务，请结束后再操作')
   if (terminals.some((p) => p?.status !== 'exited'))
-    throw Error('重新加载会关闭终端，请先结束当前项目的终端')
+    throw fail('重新加载会关闭终端，请先结束当前项目的终端')
 }
 
 async function inspect(pkg, file, receipt, request) {

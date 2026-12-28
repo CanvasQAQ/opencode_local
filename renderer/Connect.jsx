@@ -206,7 +206,14 @@ export default function Connect({
           )}
           {error && (
             <div className="con-error" role="alert">
-              {error}
+              <span>{error}</span>
+              <button
+                type="button"
+                className="logLink"
+                onClick={() => desk.showLog(desk.errorLogID)}
+              >
+                查看日志
+              </button>
             </div>
           )}
           {!busy && !error && isStopped && <small role="status">服务已停止</small>}
@@ -214,6 +221,13 @@ export default function Connect({
             <div className="con-loading" role="status">
               <LoaderCircle size={15} />
               {progress || '正在连接…'}
+              <button
+                type="button"
+                className="logLink"
+                onClick={() => desk.showLog(desk.connecting || '')}
+              >
+                查看日志
+              </button>
               {!progress && (
                 <button type="button" onClick={onCancel}>
                   取消

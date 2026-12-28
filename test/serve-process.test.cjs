@@ -207,22 +207,25 @@ class Child:
             listen(tcp_row() + tcp_row(port=41234, inode=21))
         return 102
 subprocess.Popen = Child`
-    assert.deepEqual(discover(t, conflict, undefined, 'start-script'), [
-      0,
-      'OPENCODE_LOCAL_PORT 41234 started',
-    ])
+    const launching = 'OPENCODE_LOCAL_LAUNCH 41234'
+    const started = launching + '\nOPENCODE_LOCAL_PORT 41234 started'
+    assert.deepEqual(discover(t, conflict, undefined, 'start-script'), [0, started])
     assert.deepEqual(discover(t, conflict, undefined), [16, ''])
     assert.deepEqual(
       discover(t, conflict + '\nChild.poll = lambda self: 101', undefined, 'start-script'),
-      [101, ''],
+      [101, launching + '\nOPENCODE_LOCAL_EXIT 101'],
+    )
+    assert.deepEqual(
+      discover(t, conflict + '\nChild.poll = lambda self: 42', undefined, 'start-script'),
+      [18, launching + '\nOPENCODE_LOCAL_EXIT 42'],
     )
     assert.deepEqual(
       discover(t, conflict + '\nChild.poll = lambda self: None', undefined, 'start-script'),
-      [19, ''],
+      [19, launching],
     )
     assert.deepEqual(
       discover(t, conflict + '\nlisten(tcp_row(uid=os.getuid()+1))', undefined, 'start-script'),
-      [0, 'OPENCODE_LOCAL_PORT 41234 started'],
+      [0, started],
     )
   },
 )

@@ -4,6 +4,7 @@ import {
   ChevronRight,
   Command,
   Database,
+  FileClock,
   Monitor,
   Moon,
   Plus,
@@ -18,6 +19,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Icon } from './Messages'
 import CacheDialog from './CacheDialog'
+import ConnectionLog from './ConnectionLog'
 import ServiceMenu, { states, serviceProgress } from './ServiceMenu'
 import { usePlugin } from './Plugins'
 import { PluginManager } from './PluginManager'
@@ -34,6 +36,7 @@ const panels = [
   ['hosts', '主机', Server],
   ['history', '本地数据', Database],
   ['plugins', '插件管理', Puzzle],
+  ['log', '连接日志', FileClock],
 ]
 
 function navigate(event) {
@@ -171,7 +174,10 @@ function Host({ host, expanded, toggle, alias, edit }) {
         <div id={fields} className="hostFields">
           {(host.serviceError || status.error) && (
             <div role="alert" className="error">
-              {host.serviceError || status.error}
+              <span>{host.serviceError || status.error}</span>
+              <button className="logLink" onClick={() => desk.showSettings('log', host.id)}>
+                查看日志
+              </button>
             </div>
           )}
           <form className="preference hostAlias" onSubmit={save}>
@@ -357,6 +363,7 @@ export function SettingsDialog({ desk, onTheme }) {
               />
             ))}
           {key === 'history' && <CacheDialog desk={desk} close={close} />}
+          {key === 'log' && <ConnectionLog desk={desk} initial={desk.settings.hostID} />}
           {key === 'plugins' && (
             <PluginManager
               {...manager}

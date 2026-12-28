@@ -17,6 +17,8 @@ if (process.platform === 'win32') app.setAppUserModelId('local.chamber.desktop')
 const { useExistingUserData } = require('./user-data.cjs')
 const path = require('node:path')
 const { createConnections } = require('./connections.cjs')
+const { createConnectionLog } = require('./connection-log.cjs')
+const { ConnectionError } = require('./ssh.cjs')
 const { createAgentRuns } = require('./agent-runs.cjs')
 const { pluginData } = require('./plugin-data.cjs')
 const { createPlugins } = require('./plugins.cjs')
@@ -44,6 +46,7 @@ let win,
   store,
   local,
   connections,
+  connectionLog,
   cache,
   closing = false
 async function start() {
@@ -53,9 +56,13 @@ async function start() {
     : path.join(__dirname, '../assets', process.platform === 'win32' ? 'icon.ico' : 'icon.png')
   if (icon && process.platform === 'darwin') app.dock.setIcon(icon)
   store = createStore(app.getPath('userData'), safeStorage)
+  connectionLog = createConnectionLog(app.getPath('userData'), () => {
+    if (!closing && win && !win.isDestroyed()) win.webContents.send('connection-log-changed')
+  })
   const plugins = createPlugins(app.getPath('userData'))
   connections = createConnections({
     store,
+    record: connectionLog.record,
     binaries: require('../build/remote-binaries.json'),
     plugins,
     status: (state) => {
@@ -268,6 +275,11 @@ async function start() {
       throw Error('拒绝访问')
     try {
       switch (action) {
+        case 'connectionLog':
+          return connectionLog.read()
+        case 'clearConnectionLog':
+          connectionLog.clear()
+          return connectionLog.read()
         case 'read': {
           const states = connections.states()
           return {
@@ -407,6 +419,7 @@ async function start() {
         case 'forget':
           if (connections.get(data)) throw Error('请先断开该主机')
           store.forget(data)
+          if (typeof data === 'string') connectionLog.clear(data)
           await cache?.prune()
           return store.read()
         case 'service':
@@ -417,6 +430,7 @@ async function start() {
           return await connections.disconnect(data)
       }
     } catch (error) {
+      if (error instanceof ConnectionError) return { error: error.message }
       if (!error.code && /^[\u4e00-\u9fff]/.test(error.message)) return { error: error.message }
       if (action === 'cache') return { error: '本地缓存暂不可用，请检查磁盘空间或清理缓存' }
       if (action === 'agent') return { error: '会话执行失败，请检查连接和远端程序' }
@@ -448,6 +462,7 @@ app.on('will-quit', (event) => {
   event.preventDefault()
   closing = true
   Promise.allSettled([connections?.close(), cache?.close()]).finally(() => {
+    connectionLog?.flush()
     local?.close()
     setImmediate(() => app.exit(0))
   })
