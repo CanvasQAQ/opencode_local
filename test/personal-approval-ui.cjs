@@ -79,7 +79,7 @@ async function run() {
     const deletions = ['rm -f stale.txt', 'cd build && rm -rf cache | cat']
     const ids = []
     for (const command of deletions) ids.push(await ask(command))
-    await button('other').click()
+    await button('other').click({ modifiers: ['ControlOrMeta'] })
     await page.getByText('暂无会话', { exact: true }).waitFor()
     await approve(() => ask('cd src && npm test | tee results.log; git status'))
     assert.equal(await button('other').getAttribute('aria-current'), 'location')

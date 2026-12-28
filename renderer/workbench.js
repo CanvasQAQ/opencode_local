@@ -425,6 +425,7 @@ export function createWorkbench(desktop) {
     if (focus || host.ctx.directory !== directory || host.selected(directory) !== id)
       host.patch({ directory, sessionID: id }, true)
     if (p) {
+      p.hiddenSelection = null
       p.d.unread.delete(id)
       p.d.failed.delete(id)
       if (id) {

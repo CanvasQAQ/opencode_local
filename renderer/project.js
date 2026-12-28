@@ -64,6 +64,7 @@ export function createProject(host, directory) {
   const project = {
     host,
     directory,
+    expandedSessions: new Set(),
     d,
     ...view,
     current,
@@ -332,6 +333,7 @@ export function createProject(host, directory) {
 
   function remove(id) {
     if (!id) return
+    project.expandedSessions.delete(id)
     evict(id)
     disk.forget(id)
     d.unread.delete(id)

@@ -3,7 +3,14 @@ const path = require('node:path')
 const { randomUUID } = require('node:crypto')
 const { cliEngine } = require('./engines.cjs')
 const cacheLimits = [0, 64, 256, 512]
-const defaults = { restore: true, requests: true, completions: true, downloads: true }
+const validSidebarWidth = (width) => Number.isSafeInteger(width) && width >= 208 && width <= 520
+const defaults = {
+  restore: true,
+  requests: true,
+  completions: true,
+  downloads: true,
+  projectsCollapsed: false,
+}
 const emptyWorkspace = () => ({ projects: [], directory: '', sessionID: '' })
 const sameLogin = (a, b) =>
   a.host === b.host &&
@@ -58,6 +65,7 @@ function createStore(dir, safe) {
   })
   if (!Array.isArray(db.resumeHosts)) delete db.resumeHosts
   db.preferences = { ...defaults, ...db.preferences }
+  if (!validSidebarWidth(db.preferences.sidebarWidth)) db.preferences.sidebarWidth = null
   function syncProjects() {
     const keys = new Set(
       db.profiles.flatMap((p) => (p.workspace?.projects || []).map((dir) => p.id + '\0' + dir)),
@@ -318,6 +326,8 @@ function createStore(dir, safe) {
             ids.every((s) => typeof s === 'string' && /^[a-zA-Z0-9_-]{1,200}$/.test(s)),
         )
         target = profile
+      } else if (key === 'sidebarWidth') {
+        if (value !== null && !validSidebarWidth(value)) throw Error('侧栏宽度无效')
       } else if (['folded', 'order'].includes(key) && Array.isArray(value)) {
         const known = new Set(db.preferences.order)
         value = [...new Set(value.filter((k) => known.has(k)))]

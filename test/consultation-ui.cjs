@@ -251,7 +251,8 @@ module.exports = async function checkConsultation({
     await button('关闭询问状态').click()
     assert.equal(writes.length, 4)
     assert.ok(writes.every((w) => w.path === '/api/session/' + a.id + '/prompt_async'))
-    assert.equal(await button(b.title).locator('[aria-label="运行中"]').count(), 1)
+    assert.match(await button(b.title).getAttribute('aria-description'), /运行中/)
+    assert.equal(await button(b.title).locator('.spin, [aria-label="运行中"]').count(), 0)
     console.log(
       '✓ Consulted a busy session, paused at five, preserved draft and files, guarded delivery on task and session changes',
     )

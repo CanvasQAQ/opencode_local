@@ -7,7 +7,10 @@ const { setTimeout: wait } = require('node:timers/promises')
 
 module.exports = async function ({ app, page, button, input, send, visible, output, data }) {
   const read = () => page.evaluate(() => window.desktop.read())
-  const choose = (host) => tree(host).locator('.treeName').click()
+  const choose = (host) =>
+    tree(host)
+      .locator('.treeName')
+      .click({ modifiers: ['ControlOrMeta'] })
   const A = 'test.example',
     B = 'second.example'
   const tree = (host) => page.getByRole('region', { name: 'demo ' + host, exact: true })
@@ -172,11 +175,14 @@ module.exports = async function ({ app, page, button, input, send, visible, outp
   await send('请求审批')
   await button('允许一次').waitFor()
   await session(B).click()
-  await button('待处理 1').waitFor()
-  await button('待处理 1').click()
+  await session(A).getByLabel('有待处理请求').waitFor()
+  assert.equal(await button('待处理 1').count(), 0)
+  await button('筛选会话').click()
+  await button('待处理').click()
   await session(B).waitFor({ state: 'hidden' })
   await session(A).waitFor()
-  await button('待处理 1').click()
+  await button('清除筛选').click()
+  await session(B).waitFor()
   await page.screenshot({ path: path.join(output, 'multi-host.png'), scale: 'css' })
   await until(() => app.evaluate(({ app }) => app.lastNotification?.body.includes('等待权限确认')))
   await app.evaluate(({ app }) => app.lastNotification.emit('click'))
@@ -192,20 +198,31 @@ module.exports = async function ({ app, page, button, input, send, visible, outp
   await input.press('Alt+Enter')
   await button('移出队列').waitFor()
   await choose(B)
-  await button('运行中 1').waitFor()
+  await session(A).and(page.locator('[aria-description*="运行中"]')).waitFor()
+  assert.equal(await button('运行中 1').count(), 0)
+  assert.equal(await session(A).locator('.spin, [aria-label="运行中"]').count(), 0)
   await app.evaluate(
     ({ app }, key) => app.fixtures.get(key).fixture.setTodos('/work/demo', 'ses_demo', [], 'idle'),
     A,
   )
   await until(async () => (await stats(A)).some((r) => r.body.parts?.[0]?.text === '仅一号队列'))
-  await button('未读 1').waitFor()
+  const unread = session(A).and(page.locator('[aria-description*="未读"]'))
+  await unread.waitFor()
+  assert.equal(await button('未读 1').count(), 0)
+  assert.equal(await session(A).locator('.dot, [aria-label="未读"]').count(), 0)
+  await button('筛选会话').click()
+  await button('未读').click()
+  await session(B).waitFor({ state: 'hidden' })
+  await unread.waitFor()
+  await button('清除筛选').click()
+  await session(B).waitFor()
   await until(() =>
     app.evaluate(({ app }) => app.lastNotification?.body.includes('本轮对话已完成')),
   )
   assert.ok(!(await stats(B)).some((r) => r.body.parts?.[0]?.text === '仅一号队列'))
   await app.evaluate(({ app }) => app.lastNotification.emit('click'))
   await visible('收到：仅一号队列')
-  await button('未读 1').waitFor({ state: 'hidden' })
+  await unread.waitFor({ state: 'hidden' })
   console.log(
     '✓ Routed approval clicks, background queue delivery, completion and unread state to the right host',
   )
@@ -236,11 +253,11 @@ module.exports = async function ({ app, page, button, input, send, visible, outp
   await until(async () => !!(await route(A)))
   assert.notEqual(await route(A), oldRoute)
   assert.equal(await probe('/api/path?__oc=' + oldRoute), 503)
+  await button('停止生成').waitFor({ state: 'hidden' })
   assert.equal(
     await page.locator('[aria-current=page]').getAttribute('title'),
     '示例会话\nses_demo',
   )
-  await button('停止生成').waitFor({ state: 'hidden' })
   console.log(
     '✓ Reviewed and appended a cross-host draft, rejected stale routes and kept the second host usable during reconnect',
   )

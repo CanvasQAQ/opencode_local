@@ -29,6 +29,7 @@ import Composer from './Composer'
 import { CliActivity } from './CliControls'
 import { draftOf, hasUnsentWork } from './outbox.mjs'
 import Sidebar from './Sidebar'
+import { usePanelSizes } from './ResizablePanel'
 import ProjectName from './ProjectName'
 import { projectLabels, orderedProjects } from './projects.mjs'
 import { Handoff, handoffText } from './Handoff'
@@ -39,7 +40,7 @@ import TodoList from './TodoList'
 import { todoProgress } from './todos.mjs'
 
 export default function Workspace({ host, collapsed, collapse, onTheme }) {
-  const { desk, ctx, profile, status, disconnect, patch, error } = host
+  const { desk, ctx, profile, status, disconnect, error } = host
   const { directory, sessionID } = ctx
   const project = host.projects.get(directory)
   const search = useRef()
@@ -51,6 +52,7 @@ export default function Workspace({ host, collapsed, collapse, onTheme }) {
   const stopped = status.phase === 'stopped'
   const progress = serviceProgress[status.phase]
   const sidebarHidden = collapsed && project
+  const panels = usePanelSizes(host, sidebarHidden)
   const retryable = status.phase === 'offline' || (status.phase === 'idle' && status.error)
   function report(message) {
     host.error = message
@@ -100,7 +102,7 @@ export default function Workspace({ host, collapsed, collapse, onTheme }) {
     addEventListener('keydown', hot)
     return () => removeEventListener('keydown', hot)
   }, [collapse, picker, project, host, desk])
-  const side = (list) => {
+  const side = (list, inspecting) => {
     const controls = (
       <ServiceMenu
         profile={profile}
@@ -116,7 +118,11 @@ export default function Workspace({ host, collapsed, collapse, onTheme }) {
     return sidebarHidden ? (
       controls
     ) : (
-      <Sidebar {...{ host, onTheme, controls, list, search }} add={() => desk.pick(host)} />
+      <Sidebar
+        {...{ host, onTheme, controls, list, search }}
+        add={() => desk.pick(host)}
+        size={panels.sidebar(inspecting)}
+      />
     )
   }
   return (
@@ -138,8 +144,7 @@ export default function Workspace({ host, collapsed, collapse, onTheme }) {
           drafts={host.drafts}
           profileID={profile.id}
           attempts={host.attempts}
-          inspectorWidth={ctx.inspectorWidth}
-          resizeInspector={(inspectorWidth) => patch({ inspectorWidth })}
+          inspectorSize={panels.inspector}
           navigate={(id) => desk.select(host, directory, id)}
         />
       ) : (
@@ -239,8 +244,7 @@ function Project({
   directory,
   sessionID: id,
   navigate,
-  inspectorWidth,
-  resizeInspector,
+  inspectorSize,
   online,
   reloadVersion,
   drafts,
@@ -628,7 +632,7 @@ function Project({
   }
   return (
     <>
-      {!collapsed && side(list)}
+      {!collapsed && side(list, !!tab)}
       {plugins.extras}
       {handoff && <Handoff host={host} source={handoff} close={() => transfer(null)} />}
       {target && (
@@ -902,7 +906,7 @@ function Project({
         <Inspector
           pluginPanel={plugins.panel}
           pluginActions={plugins.inspector}
-          {...{ inspectorWidth, resizeInspector, collapsed }}
+          size={inspectorSize}
           {...{
             api,
             directory,

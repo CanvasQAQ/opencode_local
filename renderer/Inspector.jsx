@@ -25,6 +25,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import './inspector.css'
 import ContextMenu from './ContextMenu'
+import ResizablePanel from './ResizablePanel'
 import { useFeedback } from './Feedback'
 import { usePlugin } from './Plugins'
 import Select from './Select'
@@ -846,61 +847,10 @@ function Terminals({ api, directory, revision, manage }) {
   )
 }
 
-function usePanelWidth(saved, save, collapsed) {
-  const [viewport, setViewport] = useState(window.innerWidth)
-  const [drag, setDrag] = useState(null)
-  const offset = useRef(0)
-  useEffect(() => {
-    const resize = () => setViewport(window.innerWidth)
-    window.addEventListener('resize', resize)
-    return () => window.removeEventListener('resize', resize)
-  }, [])
-  // Leave the chat and the optional session sidebar their CSS minimum widths.
-  const min = 270
-  const max = Math.max(min, viewport - 340 - (collapsed ? 0 : 190))
-  const clamp = (value) => Math.round(Math.max(min, Math.min(max, value)))
-  const width = clamp(drag ?? saved ?? Math.min(viewport * 0.36, 420))
-  const handle = {
-    'aria-valuemin': min,
-    'aria-valuemax': max,
-    'aria-valuenow': width,
-    onPointerDown(e) {
-      if (!e.isPrimary || e.button !== 0) return
-      e.preventDefault()
-      offset.current = width + e.clientX
-      e.currentTarget.setPointerCapture(e.pointerId)
-    },
-    onPointerMove(e) {
-      if (e.currentTarget.hasPointerCapture(e.pointerId)) setDrag(clamp(offset.current - e.clientX))
-    },
-    onPointerUp(e) {
-      if (e.currentTarget.hasPointerCapture(e.pointerId) && drag !== null)
-        save(clamp(offset.current - e.clientX))
-    },
-    onLostPointerCapture: () => setDrag(null),
-    onDoubleClick: () => save(undefined),
-    onKeyDown(e) {
-      const sizes = {
-        ArrowLeft: width + 16,
-        ArrowRight: width - 16,
-        Home: min,
-        End: max,
-        Enter: undefined,
-      }
-      if (!Object.hasOwn(sizes, e.key)) return
-      e.preventDefault()
-      save(e.key === 'Enter' ? undefined : clamp(sizes[e.key]))
-    },
-  }
-  return { width, handle }
-}
-
 export default function Inspector({
   pluginPanel,
   pluginActions,
-  inspectorWidth,
-  resizeInspector,
-  collapsed,
+  size,
   directory,
   sessionID,
   tab,
@@ -915,7 +865,6 @@ export default function Inspector({
   panelVersion,
 }) {
   const [manual, refresh] = useState(0)
-  const { width, handle } = usePanelWidth(inspectorWidth, resizeInspector, collapsed)
   const [updated, update] = useState(revision)
   const [opened, remember] = useState(() => new Set([tab]))
   useEffect(() => {
@@ -927,16 +876,7 @@ export default function Inspector({
   }, [revision])
   const stamp = String(updated) + ':' + manual
   return (
-    <aside className="inspector" aria-label="项目检查器" style={{ width }}>
-      <div
-        className="ins-resize"
-        role="separator"
-        tabIndex={0}
-        aria-orientation="vertical"
-        aria-label="调整右侧栏宽度"
-        title="拖动调整宽度，双击复原"
-        {...handle}
-      />
+    <ResizablePanel className="inspector" aria-label="项目检查器" size={size} right>
       <div className="ins-tabs">
         {Object.entries(tabs).map(([key, title]) => (
           <button key={key} aria-pressed={tab === key} onClick={() => onTab(key)}>
@@ -977,6 +917,6 @@ export default function Inspector({
             ),
         )
       )}
-    </aside>
+    </ResizablePanel>
   )
 }

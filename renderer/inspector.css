@@ -16,21 +16,6 @@
   font-size: 13px;
   line-height: 1.45;
 }
-.ins-resize {
-  position: absolute;
-  inset: 0 auto 0 -4px;
-  width: 8px;
-  z-index: 2;
-  cursor: col-resize;
-  touch-action: none;
-  user-select: none;
-}
-.ins-resize:is(:hover, :active, :focus-visible)::before {
-  content: '';
-  position: absolute;
-  inset: 0 3px;
-  background: var(--accent);
-}
 .ins-feedback {
   display: flex;
   align-items: center;

@@ -6,14 +6,11 @@ import {
   ArchiveRestore,
   AtSign,
   Bot,
-  ChevronDown,
   ChevronRight,
-  ChevronUp,
   CircleAlert,
   Copy,
   Ellipsis,
   GitFork,
-  LoaderCircle,
   Pencil,
   Settings2,
   Trash2,
@@ -37,7 +34,7 @@ export function SessionList({
   context,
   prefetch,
 }) {
-  const [expanded, expand] = useState(new Set())
+  const { expandedSessions: expanded } = project
   const [resultsLimit, showResults] = useState(pageSize)
   const timer = useRef()
   const list = useRef()
@@ -48,7 +45,8 @@ export function SessionList({
     : visibleRoots(sessions, expanded, recent, limit)
   const remaining = sessions.length - roots.length
   const data = project.d
-  const currentBranch = current ? roots.find((node) => node.childSelected) : null
+  const reveal = current && current !== project.hiddenSelection && !expandMatches
+  const currentBranch = reveal && roots.find((node) => node.childSelected)
 
   useEffect(() => () => clearTimeout(timer.current), [])
   function warm(id) {
@@ -56,20 +54,20 @@ export function SessionList({
     if (id !== current) timer.current = setTimeout(() => prefetch?.(id), 220)
   }
   useLayoutEffect(() => {
-    if (!currentBranch) return
-    const path = []
+    // Keep the revealed path open when navigating away from a child.
     let branch = currentBranch
     while (branch) {
-      path.push(branch.session.id)
+      expanded.add(branch.session.id)
       branch = branch.children.find((child) => child.childSelected)
     }
-    expand((old) => new Set([...old, ...path]))
-  }, [current, currentBranch?.session.id])
-  function toggle(id) {
-    const next = new Set(expanded)
-    if (next.has(id)) next.delete(id)
-    else next.add(id)
-    expand(next)
+  }, [currentBranch, expanded])
+  function toggle(node, show) {
+    const id = node.session.id
+    if (show) {
+      expanded.delete(id)
+      if (node.childSelected) project.hiddenSelection = current
+    } else expanded.add(id)
+    project.host.desk.changed()
   }
   function resize(event, next) {
     if (!next) {
@@ -97,21 +95,14 @@ export function SessionList({
     const { session: s, children } = node
     const engine = cliEngine(s.id) || defaultEngine
     const title = s.title || '未命名会话'
-    const show = expandMatches || expanded.has(s.id)
+    const show = expandMatches || expanded.has(s.id) || !!(reveal && node.childSelected)
     const waiting = node.waiting || (!show && node.childWaiting)
     const running = node.running || (!show && node.childRunning)
     const failed = node.failed || (!show && node.childFailed)
     const unread = node.unread || (!show && node.childUnread)
     const drafted = (!s.local && node.drafted && !node.selected) || (!show && node.childDrafted)
-    const state = waiting
-      ? '有待处理请求'
-      : running
-        ? '运行中'
-        : failed
-          ? '执行失败'
-          : unread
-            ? '未读'
-            : ''
+    const alert = waiting ? '有待处理请求' : failed ? '执行失败' : ''
+    const state = alert || (running ? '运行中' : unread ? '未读' : '')
     const time = sessionTime(node.updated, now)
     const description = [engine.label, s.parentID && '子会话', drafted && '有草稿', state, time]
       .filter(Boolean)
@@ -125,12 +116,25 @@ export function SessionList({
           }
           onContextMenu={(e) => context?.(e, s)}
         >
+          {!!children.length && (
+            <button
+              type="button"
+              className="branch"
+              aria-expanded={show}
+              aria-label={title + ' 的子会话 (' + children.length + ')'}
+              title={children.length + ' 个子会话'}
+              disabled={expandMatches}
+              onClick={() => toggle(node, show)}
+            >
+              <ChevronRight size={15} aria-hidden="true" />
+            </button>
+          )}
           <button
             className="sessionLink"
             data-session-id={s.id}
             data-engine={engine.value}
             data-ancestor={!node.matches || undefined}
-            title={title + '\n' + s.id}
+            title={[title, drafted && '有草稿', state, s.id].filter(Boolean).join('\n')}
             aria-label={title}
             aria-description={description || undefined}
             aria-current={node.selected ? 'page' : undefined}
@@ -152,16 +156,7 @@ export function SessionList({
               <EngineMark engine={engine} decorative />
             )}
             <span>{title}</span>
-            {drafted && <Pencil size={12} aria-label="有草稿" />}
-            {waiting ? (
-              <CircleAlert className="attention" size={14} aria-label={state} />
-            ) : running ? (
-              <LoaderCircle aria-label={state} size={13} className="spin" />
-            ) : failed ? (
-              <CircleAlert className="attention" size={14} aria-label={state} />
-            ) : unread ? (
-              <i className="dot new" aria-label={state} />
-            ) : null}
+            {alert && <CircleAlert className="attention" size={14} aria-label={alert} />}
             {time && <time dateTime={new Date(node.updated).toISOString()}>{time}</time>}
           </button>
           {canManage && (
@@ -183,18 +178,6 @@ export function SessionList({
               <Ellipsis size={15} aria-hidden="true" />
             </button>
           )}
-          {!!children.length && (
-            <button
-              className="branch"
-              aria-expanded={show}
-              aria-label={title + ' 的子会话 (' + children.length + ')'}
-              title={children.length + ' 个子会话'}
-              disabled={expandMatches}
-              onClick={() => toggle(s.id)}
-            >
-              <ChevronRight size={14} aria-hidden="true" />
-            </button>
-          )}
         </div>
         {!!children.length && show && <ul>{children.map(row)}</ul>}
       </li>
@@ -208,12 +191,12 @@ export function SessionList({
           <div className="sessionPages">
             {remaining > 0 && (
               <button className="moreSessions" onClick={(e) => resize(e, limit + pageSize)}>
-                更多会话 ({remaining}) <ChevronDown size={13} aria-hidden="true" />
+                更多会话 ({remaining})
               </button>
             )}
             {!filtering && limit > 0 && sessions.length > recent + 1 && (
               <button className="lessSessions" onClick={(e) => resize(e, 0)}>
-                收起 <ChevronUp size={13} aria-hidden="true" />
+                收起
               </button>
             )}
           </div>

@@ -151,6 +151,24 @@ strong {
 .workspace svg.lucide {
   stroke-width: 1.75;
 }
+.panelResize {
+  position: absolute;
+  inset: 0 -4px 0 auto;
+  width: 8px;
+  z-index: 2;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+.inspector > .panelResize {
+  inset: 0 auto 0 -4px;
+}
+.panelResize:is(:hover, :active, :focus-visible)::before {
+  content: '';
+  position: absolute;
+  inset: 0 3px;
+  background: var(--accent);
+}
 .waiting span,
 .sessionTitle,
 .crumb,

@@ -795,7 +795,6 @@ async function run() {
     assert.equal(await page.getByText('已有回复', exact).count(), 0)
     await send('第二个项目')
     await visible('收到：第二个项目')
-    await button('demo').click()
     await button('更名测试').click()
     await visible('已有回复')
     assert.equal(await page.getByText('收到：第二个项目', exact).count(), 0)

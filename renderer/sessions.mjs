@@ -146,9 +146,9 @@ export function sessionTree(data, archive, query, { filter, current } = {}) {
 }
 
 export function visibleRoots(roots, expanded, recent, extra = 0) {
-  // Rows already exposed by an activity badge must not consume the next page.
-  const visible = roots.filter(({ session, important }, i) => {
-    if (i < recent || important || expanded.has(session.id)) return true
+  // Already visible active or expanded branches must not consume the next page.
+  const visible = roots.filter(({ session, important, children }, i) => {
+    if (i < recent || important || (children.length && expanded.has(session.id))) return true
     return extra-- > 0
   })
   // One last conversation takes the same space as the "more" button.

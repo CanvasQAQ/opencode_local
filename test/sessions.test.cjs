@@ -107,6 +107,7 @@ test('recent conversations never displace selected, opened or actionable branche
   const data = {
     session: [
       ...Array.from({ length: 17 }, (_, i) => ({ id: 's' + i, time: { updated: 50 - i } })),
+      { id: 'opened-child', parentID: 's6' },
       { id: 'draft', parentID: 's7' },
       { id: 'unread', parentID: 'draft' },
       { id: 'failed', parentID: 's8' },
@@ -130,6 +131,8 @@ test('recent conversations never displace selected, opened or actionable branche
   assert.ok(roots[7].childDrafted && roots[7].childUnread)
   assert.ok(roots[8].childFailed)
   assert.ok(roots[9].childWaiting)
+  // A parent that lost its last child no longer has a toggle to unpin it.
+  assert.deepEqual(visibleRoots(roots, new Set(['s6', 's14']), 5), visible)
   assert.equal(visibleRoots(roots, new Set(['s6']), 5, 1).length, visible.length + 1)
   assert.deepEqual(visibleRoots(roots, new Set(), 20), roots)
   const filtered = sessionTree(data, false, '需要确认', { filter: 'waiting' })

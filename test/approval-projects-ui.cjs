@@ -89,7 +89,7 @@ module.exports = async function checkApprovalProjects({
   await openApproval()
   await choose('生效范围', '当前会话及子会话')
   await button('保存规则').click()
-  await other.click()
+  await other.click({ modifiers: ['ControlOrMeta'] })
   await page.getByText('暂无会话', exact).waitFor()
   const third = await background('example-tool check --session')
   await button('示例会话').click()

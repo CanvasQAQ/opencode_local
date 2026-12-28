@@ -15,6 +15,21 @@ function setup(t) {
 }
 const raw = { host: 'demo', port: 4096, prefix: 'example-launcher' }
 
+test('sidebar width survives restarts and can return to the responsive default', (t) => {
+  const { dir, store } = setup(t)
+  const resize = (value) => store.preference({ key: 'sidebarWidth', value })
+  const read = () => createStore(dir).read().preferences.sidebarWidth
+  assert.equal(read(), null)
+  for (const width of [208, 520, 324]) {
+    resize(width)
+    assert.equal(read(), width)
+  }
+  for (const width of [207, 521, 234.5, '300', false]) assert.throws(() => resize(width))
+  assert.equal(read(), 324)
+  resize(null)
+  assert.equal(read(), null)
+})
+
 test('local history defaults to 256 MiB on fresh installs and upgrades without a preference', (t) => {
   const { dir, store } = setup(t)
   assert.equal(store.read().cacheLimit, 256)
@@ -366,6 +381,8 @@ test('preserves project layout, focused offline host, alias and pending hints se
   const order = [b.id + '\0/demo', a.id + '\0/demo']
   store.preference({ key: 'order', value: [...order, 'unknown'] })
   store.preference({ key: 'folded', value: [order[1], 'unknown'] })
+  assert.equal(store.read().preferences.projectsCollapsed, false)
+  store.preference({ key: 'projectsCollapsed', value: true })
   store.preference({
     key: 'pending',
     id: a.id,
@@ -385,6 +402,7 @@ test('preserves project layout, focused offline host, alias and pending hints se
   assert.deepEqual(saved.resumeHosts, [b.id])
   assert.deepEqual(saved.preferences.order, order)
   assert.deepEqual(saved.preferences.folded, [order[1]])
+  assert.equal(saved.preferences.projectsCollapsed, true)
   assert.equal(saved.preferences.restore, false)
   assert.equal(saved.preferences.requests, false)
   assert.equal(saved.preferences.completions, true)

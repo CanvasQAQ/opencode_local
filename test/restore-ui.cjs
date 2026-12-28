@@ -110,7 +110,9 @@ async function run() {
     const read = () => page.evaluate(() => window.desktop.read())
     const group = (host, dir = 'demo') =>
       page.getByRole('region', { name: dir + ' ' + host, exact: true })
-    const tree = (host, dir) => group(host, dir).locator('.treeName')
+    const tree = (host, dir = 'demo', expanded) =>
+      page.getByRole('button', { name: dir + ' ' + host, exact: true, expanded })
+    const session = (host) => group(host).getByRole('button', { name: '示例会话', exact: true })
     await group('manual.example').getByText('未读过的会话').waitFor()
     assert.equal(await input.inputValue(), '草稿 one.example')
     assert.equal(await page.locator('.transcript .localRow').count(), 75)
@@ -135,7 +137,7 @@ async function run() {
     await input.fill('慢连接期间继续写')
     await input.press('Enter')
     assert.equal(await input.inputValue(), '慢连接期间继续写')
-    await button('折叠 demo manual.example').click()
+    await tree('manual.example', 'demo', true).click()
     await tree('manual.example', 'other').click({ button: 'right' })
     await button('上移项目').click()
     await page.screenshot({ path: path.join(output, 'local-start.png'), scale: 'css' })
@@ -166,7 +168,8 @@ async function run() {
     await button('追加到新会话草稿').click()
     assert.equal(await input.inputValue(), '原有新会话草稿\n\n上次未发送的指令')
     await input.fill('')
-    await group('one.example').getByRole('button', { name: '示例会话', exact: true }).click()
+    const original = session('one.example')
+    await original.click()
     assert.equal(await input.inputValue(), '慢连接期间继续写')
     await group('unavailable.example').getByText('上次会话').click()
     await visible('测试主机不可用')
@@ -192,15 +195,12 @@ async function run() {
       },
       offline.id,
     )
-    await tree('one.example').click()
+    await original.click()
     await visible('已有回复')
     console.log(
       '✓ Restored the last selected host and a read-only offline preview before SSH, isolated an unavailable host and skipped manual profiles',
     )
 
-    await tree('one.example').click()
-    await visible('已有回复')
-    const original = group('one.example').getByRole('button', { name: '示例会话', exact: true })
     // Exercise foreground suppression without actually activating the native window.
     await app.evaluate(({ app, BrowserWindow }) => {
       app.lastNotification = null
@@ -214,8 +214,8 @@ async function run() {
       await app.evaluate(({ app }) => !!app.lastNotification?.body.includes('权限')),
       false,
     )
-    await tree('one.example', 'other').click()
-    await button('待处理 1').waitFor()
+    await tree('one.example', 'other').click({ modifiers: ['ControlOrMeta'] })
+    await original.getByLabel('有待处理请求').waitFor()
     assert.ok(await original.isVisible())
     await input.fill('留在 other 的草稿')
     await app.evaluate(async ({ app, BrowserWindow }) => {
@@ -226,7 +226,9 @@ async function run() {
     })
     await button('允许一次').click()
     await visible('收到：once')
-    await tree('one.example', 'other').click()
+    await tree('one.example', 'other').click({ button: 'right' })
+    await button('打开项目').click()
+    assert.equal(await tree('one.example', 'other').getAttribute('aria-current'), 'location')
     assert.equal(await input.inputValue(), '留在 other 的草稿')
     await input.press('Enter')
     await visible('收到：留在 other 的草稿')
@@ -239,7 +241,7 @@ async function run() {
     assert.equal(workspace.selections[0][0], '/work/other')
     assert.ok(workspace.selections[0][1])
     assert.ok(!saved.states.some((s) => s.id === offline.id))
-    await tree('two.example').click()
+    await session('two.example').click()
     await visible('已有回复')
     await input.fill('重载后继续写')
     await tree('two.example').click({ button: 'right' })
@@ -296,7 +298,7 @@ async function run() {
     await page.reload()
     await visible('已有回复')
     assert.equal(await input.inputValue(), '重载后继续写')
-    await button('展开 demo manual.example').waitFor()
+    await tree('manual.example', 'demo', false).waitFor()
     assert.equal(
       (await read()).preferences.order.indexOf(manual.id + '\0/work/other') + 1,
       (await read()).preferences.order.indexOf(manual.id + '\0/work/demo'),
@@ -304,13 +306,13 @@ async function run() {
     assert.equal(await group('二号机').locator('[aria-current=page]').count(), 1)
     await original.click()
     await visible('收到：once')
-    await tree('one.example', 'other').click()
+    await tree('one.example', 'other').click({ modifiers: ['ControlOrMeta'] })
     await visible('收到：留在 other 的草稿')
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(880, 600))
     await setting(button, '浅色')
     await setting(button, '深色')
     await page.screenshot({ path: path.join(output, 'workspace-dark.png'), scale: 'css' })
-    await group('二号机').locator('.treeName').click()
+    await session('二号机').click()
     await visible('已有回复')
     await page.locator('button.newChat').click()
     await input.fill('重启客户端后继续编辑')

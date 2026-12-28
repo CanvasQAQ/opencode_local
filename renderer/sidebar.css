@@ -1,9 +1,8 @@
 .sidebar {
-  --folder-width: 36px;
-  --indent: 18px;
+  --branch-width: 28px;
   --gutter: 10px;
-  min-width: 208px;
-  flex: 0 1 268px;
+  position: relative;
+  flex: none;
   background: var(--panel);
   border-right: 1px solid var(--border);
   padding: 0 var(--gutter);
@@ -64,33 +63,35 @@
   margin-right: -6px;
 }
 .sectionTitle {
-  padding: 0 2px 0 10px;
+  padding-right: 2px;
   margin: 18px 0 2px;
   flex: none;
   gap: 0;
 }
-.sectionTitle small {
+.sectionTitle > small,
+.projectsToggle,
+.clearFilter {
+  flex: 1;
+  padding-left: 10px;
+  color: var(--muted);
+  font-size: 12px;
   font-weight: 550;
 }
-.activity {
-  margin: 2px 0 8px;
-  gap: 2px;
-  flex-wrap: wrap;
-}
-.activity button,
-.sessionPages button,
-.summary {
-  color: var(--muted);
+.projectsToggle,
+.clearFilter {
+  justify-content: flex-start;
   gap: 4px;
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
+  height: 30px;
 }
-.activity button {
-  padding: 5px 7px;
-}
-.activity button[aria-pressed='true'] {
-  background: var(--select);
+.clearFilter {
   color: var(--text);
+}
+.sessionFilters.navPopup {
+  width: 144px;
+  left: max(8px, calc(anchor(right) - 144px));
+}
+.sessionFilters > button {
+  justify-content: space-between;
 }
 .projects {
   --session-step: 33px;
@@ -111,7 +112,7 @@
 .projectGroup + .projectGroup {
   margin-top: 10px;
 }
-.projectGroup:has(.treeToggle[aria-expanded='false']) + .projectGroup {
+.projectGroup:has(.treeName[aria-expanded='false']) + .projectGroup {
   margin-top: 2px;
 }
 .projectGroup .item {
@@ -124,43 +125,33 @@
   border-radius: 8px;
 }
 .item:hover,
-.item:focus-within {
+.item:has(:focus-visible) {
   background: color-mix(in srgb, var(--text) 5%, var(--panel));
 }
-.item .treeToggle {
-  width: var(--folder-width);
-  height: 32px;
-  display: grid;
-  place-items: center;
-  flex: none;
-  padding: 0;
-  color: var(--muted);
-}
-.treeToggle .lucide-chevron-right,
-button.treeToggle:is(:hover, :focus-visible) > svg:first-child {
-  display: none;
-}
-button.treeToggle:is(:hover, :focus-visible) .lucide-chevron-right {
-  display: block;
-}
-.treeToggle[aria-expanded='true'] .lucide-chevron-right,
+.projectsToggle[aria-expanded='true'] svg,
 .branch[aria-expanded='true'] svg {
   transform: rotate(90deg);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .projectsToggle svg,
+  .branch svg {
+    transition: transform 120ms ease-out;
+  }
 }
 .item .treeName {
   flex: 1;
   min-width: 0;
   justify-content: flex-start;
-  height: 34px;
-  padding: 0 6px 0 0;
+  height: 36px;
+  padding: 0 8px 0 10px;
   gap: 8px;
-  font-weight: 600;
+  font-weight: 550;
 }
 .item .treeName:not(:disabled):hover,
 .sessionRow .sessionLink:not(:disabled):hover {
   background: none;
 }
-.treeName span,
+.treeName > span,
 .treeName small,
 .sessionLink span {
   min-width: 0;
@@ -172,27 +163,22 @@ button.treeToggle:is(:hover, :focus-visible) .lucide-chevron-right {
   font-weight: 400;
   max-width: 60%;
 }
-.activeProject :is(.treeName, .treeToggle) {
-  color: var(--text);
+.treeName > svg:first-child {
+  color: var(--muted);
 }
 .projectGroup:not(:has(.sessionRow.selected)) .activeProject {
   background: var(--select);
 }
-.item > :is(.summary, .spin, .attention) {
-  margin-right: 8px;
-}
-.summary.waiting {
-  color: var(--danger);
-}
-.summary.unread {
-  color: var(--accent);
+.treeName > .attention {
+  margin-left: auto;
+  flex: none;
 }
 .projectActions,
 .sessionMenu {
   display: none;
 }
-.item:is(:hover, :focus-within) .projectActions,
-.sessionRow:is(:hover, :focus-within) .sessionMenu {
+.item:is(:hover, :has(:focus-visible)) .projectActions,
+.sessionRow:is(:hover, :has(:focus-visible)) .sessionMenu {
   display: flex;
 }
 .projectActions .icon,
@@ -203,14 +189,16 @@ button.treeToggle:is(:hover, :focus-visible) .lucide-chevron-right {
   padding: 0;
   flex: none;
 }
-.sessions {
-  margin-left: calc(var(--folder-width) / 2);
-  padding-left: var(--indent);
-  border-left: 1px solid var(--border);
+.sessions,
+.openProject {
+  margin-left: 4px;
 }
-.sessions > small {
+.sessions > small,
+.openProject {
   display: block;
-  padding: 6px 10px;
+  padding: 6px 10px 6px var(--branch-width);
+  color: var(--muted);
+  font-size: 12px;
 }
 .sessions ul {
   list-style: none;
@@ -218,7 +206,8 @@ button.treeToggle:is(:hover, :focus-visible) .lucide-chevron-right {
   padding: 0;
 }
 .sessions ul ul {
-  padding-left: var(--indent);
+  margin-left: calc(var(--branch-width) / 2);
+  padding-left: 4px;
   border-left: 1px solid var(--border);
 }
 .sessions ul ul ul ul {
@@ -227,7 +216,6 @@ button.treeToggle:is(:hover, :focus-visible) .lucide-chevron-right {
   border: none;
 }
 .sessionRow {
-  position: relative;
   display: flex;
   align-items: center;
   border-radius: 7px;
@@ -239,8 +227,14 @@ button.treeToggle:is(:hover, :focus-visible) .lucide-chevron-right {
   min-width: 0;
   text-align: left;
   height: calc(var(--session-step) - 1px);
-  padding: 0 10px;
+  padding: 0 10px 0 0;
   gap: 6px;
+}
+.sessionLink:first-child {
+  padding-left: var(--branch-width);
+}
+.branch + .sessionLink:focus-visible {
+  outline-offset: 0;
 }
 .sessionLink span {
   flex: 1;
@@ -260,34 +254,34 @@ button.treeToggle:is(:hover, :focus-visible) .lucide-chevron-right {
   flex: none;
   white-space: nowrap;
 }
-.selected .sessionLink,
-.sessionLink:has(.new) {
+.selected .sessionLink {
   font-weight: 520;
 }
-.dot.new {
-  background: var(--accent);
-}
-.sessionRow:is(:hover, :focus-within):has(.sessionMenu) time {
+.sessionRow:is(:hover, :has(:focus-visible)):has(.sessionMenu) time {
   display: none;
 }
 .sessionMenu {
   margin-right: 4px;
 }
 .branch {
-  position: absolute;
-  right: calc(100% + var(--indent) - 12px);
-  width: 24px;
-  height: 24px;
+  flex: 0 0 var(--branch-width);
+  height: 28px;
   padding: 0;
-  background: var(--panel);
+}
+.branch:disabled {
+  opacity: 1;
 }
 .sessionPages {
   display: flex;
   flex-wrap: wrap;
   gap: 2px;
+  padding-left: calc(var(--branch-width) - 10px);
 }
 .sessionPages button {
   padding: 6px 10px;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 .foot {
   margin-top: auto;
@@ -296,10 +290,9 @@ button.treeToggle:is(:hover, :focus-visible) .lucide-chevron-right {
 }
 @media (max-width: 1020px) {
   .sidebar {
-    flex-basis: 224px;
     --gutter: 7px;
   }
   .sessionLink {
-    padding-inline: 8px;
+    padding-right: 8px;
   }
 }

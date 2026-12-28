@@ -268,7 +268,8 @@ module.exports = async ({ app, page, button, option, input, send, visible, outpu
   await send('不要切错会话')
   await page.locator('.queueItems').getByText('不要切错会话').waitFor()
   await button('示例会话').click()
-  await button(prompt).getByLabel('未读').waitFor()
+  await button(prompt).and(page.locator('[aria-description*="未读"]')).waitFor()
+  assert.equal(await button(prompt).locator('.dot, [aria-label="未读"]').count(), 0)
   for (let tries = 0; tries < 50; tries++) {
     if (await app.evaluate(({ app }) => !!app.lastNotification)) break
     await page.waitForTimeout(50)
