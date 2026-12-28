@@ -2,8 +2,10 @@
 const assert = require('node:assert/strict')
 const path = require('node:path')
 const { setting, waitForDesktop } = require('./navigation.cjs')
+const { modelPicker, narrowPickers } = require('./model-picker-ui.cjs')
 
-module.exports = async ({ app, page, button, option, input, send, visible, output }) => {
+module.exports = async (fixture) => {
+  const { app, page, button, option, input, send, visible, output } = fixture
   const screenshot = (name) =>
     page.screenshot({ path: path.join(output, 'cursor-' + name + '.png'), scale: 'css' })
   const calls = () => app.evaluate(({ app }) => app.agentCalls || [])
@@ -12,18 +14,31 @@ module.exports = async ({ app, page, button, option, input, send, visible, outpu
       app.cursorProfile = value
     }, name)
   const mode = button('Cursor 模式')
-  const model = button('Cursor 模型')
-  const search = page.getByLabel('搜索模型', { exact: true })
+  const {
+    model,
+    panel: popup,
+    query: search,
+    strength,
+    slider,
+    selectModel,
+    clickEdge,
+    captureCard,
+    captureFlyout,
+    showList,
+    closeList,
+    checkLevel,
+  } = modelPicker(fixture, 'Cursor')
   const stop = button('停止生成')
   const idle = () => stop.waitFor({ state: 'hidden' })
   const transcript = page.locator('.transcript')
   const activity = transcript.locator('details.turnActivity > summary')
-  const popup = page.locator('.modelPopup:popover-open')
   const open = async () => {
     await button('新建会话').and(page.locator('.newChat')).click()
     await button('会话引擎').click()
     await option('Cursor').click()
     await mode.waitFor()
+    await model.and(page.locator('[value="auto"]')).waitFor()
+    assert.equal(await model.innerText(), 'Auto')
   }
   const setMode = async (label) => {
     await mode.click()
@@ -32,7 +47,7 @@ module.exports = async ({ app, page, button, option, input, send, visible, outpu
   }
   const refresh = async (profile) => {
     await profiles(profile)
-    await model.click()
+    await model.press('ArrowDown')
     await button('刷新模型列表').click()
     await page.locator('button[aria-label="刷新模型列表"]:enabled').waitFor()
   }
@@ -52,11 +67,51 @@ module.exports = async ({ app, page, button, option, input, send, visible, outpu
   await screenshot('modes')
   await option('Plan').click()
   await model.click()
-  await button('Composer 2').waitFor()
+  await option('Composer 2').waitFor()
+  assert.equal(await selectModel.innerText(), 'Auto')
+  assert.equal(await option('Auto').getAttribute('aria-selected'), 'true')
+  assert.equal(await option('跟随 CLI 默认').getAttribute('aria-selected'), 'false')
+  assert.equal(await popup.getByRole('option', { name: /^GPT-5\.4/ }).count(), 1)
+  assert.equal(await slider.count(), 0)
+  await captureFlyout('-auto')
   await screenshot('models')
+  await option('GPT-5.4').click()
+  assert.equal(await model.getAttribute('value'), 'gpt-5.4')
+  await slider.and(page.locator(':focus')).waitFor()
+  await checkLevel('默认')
+  assert.equal(await selectModel.innerText(), 'GPT-5.4')
+  assert.equal(await slider.getAttribute('max'), '2')
+  await slider.click()
+  await checkLevel('低')
+  assert.equal(await model.getAttribute('value'), 'gpt-5.4-low')
+  await captureCard('-blue')
+  await clickEdge('right')
+  await checkLevel('高')
+  assert.equal(await model.getAttribute('value'), 'gpt-5.4-high')
+  await captureCard()
+  await screenshot('effort-light')
+  await slider.press('Enter')
+  await popup.waitFor({ state: 'hidden' })
+  assert.ok(await input.evaluate((el) => document.activeElement === el))
+  await model.click()
+  await slider.and(page.locator(':focus')).waitFor()
+  await checkLevel('高')
+  await showList()
+  await captureFlyout()
+  await screenshot('models-high')
+  await search.press('Tab')
+  assert.ok(await button('刷新模型列表').evaluate((el) => document.activeElement === el))
+  await closeList()
+  await showList()
+  assert.equal(await option('GPT-5.4').getAttribute('aria-selected'), 'true')
+  await option('GPT-5.4').click()
+  await checkLevel('高')
+  await showList()
   await search.fill('sonnet')
   await search.press('Enter')
+  await popup.waitFor({ state: 'hidden' })
   assert.equal(await model.getAttribute('value'), 'sonnet-4.6')
+  assert.equal(await strength.count(), 0)
   assert.equal(await mode.getAttribute('value'), 'plan')
   assert.equal(await input.inputValue(), '保留草稿')
   assert.ok(await input.evaluate((el) => document.activeElement === el))
@@ -153,11 +208,10 @@ module.exports = async ({ app, page, button, option, input, send, visible, outpu
     async () => (await window.desktop.read()).agentSessions[0]?.mode === 'plan',
   )
   await button('示例会话').click()
-  await button('模型与思考强度').waitFor()
+  await button('OpenCode 模型').waitFor()
   assert.equal(await mode.count(), 0)
   await open()
   assert.equal(await mode.getAttribute('value'), 'agent')
-  assert.equal(await model.getAttribute('value'), '')
   await button(prompt).click()
   assert.equal(await mode.getAttribute('value'), 'plan')
   assert.equal(await model.getAttribute('value'), 'sonnet-4.6')
@@ -179,35 +233,15 @@ module.exports = async ({ app, page, button, option, input, send, visible, outpu
   assert.doesNotMatch(await popup.innerText(), /private credentials/)
   await search.fill('--resume=wrong')
   await visible('未找到模型')
+  assert.equal(await popup.getByRole('option').count(), 0)
   const custom = 'custom-name[context=1m,effort=high,fast=false]'
   await search.fill(custom)
   await search.press('Enter')
+  await popup.waitFor({ state: 'hidden' })
+  assert.ok(await input.evaluate((el) => document.activeElement === el))
   assert.equal(await model.getAttribute('value'), custom)
-  const size = await app.evaluate(({ BrowserWindow }) => {
-    const win = BrowserWindow.getAllWindows()[0]
-    const old = win.getSize()
-    win.setSize(880, 600)
-    return old
-  })
-  await button('终端').click()
-  await button('新建终端').waitFor()
   await input.fill('第一条是什么')
-  await screenshot('narrow')
-  assert.ok(await page.locator('.toolbar').evaluate((el) => el.scrollWidth <= el.clientWidth))
-  await model.click()
-  await search.waitFor()
-  assert.ok(
-    await popup.evaluate((el) => {
-      const rect = el.getBoundingClientRect()
-      return rect.top >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight
-    }),
-  )
-  await page.keyboard.press('Escape')
-  await button('关闭面板').click()
-  await app.evaluate(
-    ({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setSize(...size),
-    size,
-  )
+  await narrowPickers(fixture, 'Cursor', true)
   await send('第一条是什么')
   await visible('第2轮 · ' + prompt)
   await idle()
@@ -219,7 +253,7 @@ module.exports = async ({ app, page, button, option, input, send, visible, outpu
   await screenshot('dark')
   await refresh('legacy')
   await visible('当前 CLI 不支持切换模型')
-  await button('跟随 CLI 默认').click()
+  await option('跟随 CLI 默认').click()
   await mode.click()
   assert.equal(await option('Ask').getAttribute('aria-disabled'), 'true')
   await option('Agent').click()
@@ -228,6 +262,7 @@ module.exports = async ({ app, page, button, option, input, send, visible, outpu
   await idle()
   const third = (await calls()).at(-1).argv
   assert.ok(third.includes(resume) && third.includes('--force'))
+  assert.ok(!third.includes('--model'))
   assert.ok(!third.some((arg) => arg.startsWith('--mode') || arg === '--stream-partial-output'))
   assert.equal((await calls()).length, 3)
   console.log(
@@ -235,16 +270,36 @@ module.exports = async ({ app, page, button, option, input, send, visible, outpu
   )
 
   await refresh('')
-  await button('GPT-5.4').click()
-  await page.getByRole('group', { name: '思考强度' }).waitFor()
-  await screenshot('effort')
-  await button('高').click()
+  await option('GPT-5.4').waitFor()
+  await screenshot('models-dark')
+  await option('GPT-5.4').click()
+  await slider.press('End')
+  await checkLevel('高')
   assert.equal(await model.getAttribute('value'), 'gpt-5.4-high')
+  await screenshot('effort')
+  await slider.press('Escape')
+  await popup.waitFor({ state: 'hidden' })
+  assert.ok(await model.evaluate((el) => document.activeElement === el))
   await model.click()
-  assert.equal(await button('高').getAttribute('aria-pressed'), 'true')
+  await checkLevel('高')
+  await clickEdge('left')
+  await checkLevel('默认')
+  assert.equal(await model.getAttribute('value'), 'gpt-5.4')
+  await showList()
   await search.fill('gpt-5.4-low')
   await search.press('Enter')
+  await popup.waitFor({ state: 'hidden' })
+  assert.ok(await input.evaluate((el) => document.activeElement === el))
   assert.equal(await model.getAttribute('value'), 'gpt-5.4-low')
+  assert.equal(await strength.innerText(), '低')
+  await input.fill('/models')
+  await input.press('Enter')
+  await search.and(page.locator(':focus')).waitFor()
+  assert.equal(await input.inputValue(), '')
+  await search.press('Escape')
+  await popup.waitFor({ state: 'hidden' })
+  assert.equal(await model.getAttribute('value'), 'gpt-5.4-low')
+  await narrowPickers(fixture, 'Cursor')
   await input.fill('/pl')
   await page.locator('.suggestions button').filter({ hasText: '/plan' }).waitFor()
   await input.press('Tab')
@@ -256,8 +311,10 @@ module.exports = async ({ app, page, button, option, input, send, visible, outpu
   await input.press('Alt+Enter')
   await visible('列出风险')
   await setMode('Agent')
-  await model.click()
-  await button('Auto').click()
+  await model.press('ArrowDown')
+  await option('Auto').click()
+  await popup.waitFor({ state: 'hidden' })
+  assert.equal(await strength.count(), 0)
   await send('再总结')
   await page.locator('.queueItems').getByText('再总结').waitFor()
   await input.fill('不能清空我的新草稿')
@@ -359,7 +416,7 @@ module.exports = async ({ app, page, button, option, input, send, visible, outpu
   await page.getByLabel('目标会话').selectOption('ses_demo')
   await screenshot('handoff')
   await button('写入草稿').click()
-  await button('模型与思考强度').waitFor()
+  await button('OpenCode 模型').waitFor()
   assert.match(await input.inputValue(), /核对原会话 ID/)
   await button('会话操作').click()
   await button('交接给 Cursor').click()
@@ -387,4 +444,23 @@ module.exports = async ({ app, page, button, option, input, send, visible, outpu
   console.log(
     '✓ In-project handoff between engines preserves drafts, local rename and resume survive reload',
   )
+
+  // Explicit CLI defaults survive model discovery and follow-up turns.
+  await open()
+  await model.click()
+  await option('跟随 CLI 默认').click()
+  await popup.waitFor({ state: 'hidden' })
+  assert.equal(await model.getAttribute('value'), '')
+  await refresh('')
+  assert.equal(await option('跟随 CLI 默认').getAttribute('aria-selected'), 'true')
+  await search.press('Escape')
+  await popup.waitFor({ state: 'hidden' })
+  for (const turn of [1, 2]) {
+    await send('使用 CLI 设置')
+    await visible('第' + turn + '轮 · 使用 CLI 设置')
+    await idle()
+    assert.ok(!(await calls()).at(-1).argv.includes('--model'))
+    assert.equal(await model.getAttribute('value'), '')
+  }
+  console.log('✓ Cursor preserves an explicit CLI default across discovery and follow-up turns')
 }

@@ -44,6 +44,7 @@ module.exports = async ({ app, page, button, option, input, send, visible, outpu
   await engine.click()
   await option('Cursor').click()
   await draft('Cursor 未发送')
+  await button('Cursor 模型').and(page.locator('[value="auto"]')).waitFor()
   const first = '慢回复 检查工作区'
   const second = '说明一下目录结构'
   await send(first)
@@ -134,6 +135,7 @@ module.exports = async ({ app, page, button, option, input, send, visible, outpu
   const turns = await calls()
   assert.equal(turns.length, 3)
   assert.ok(turns.every(({ directory }) => directory === '/work/demo'))
+  for (const { argv } of turns) assert.equal(argv[argv.indexOf('--model') + 1], 'auto')
   assert.equal(
     turns[1].argv.some((s) => s.startsWith('--resume=')),
     false,
@@ -347,10 +349,10 @@ module.exports = async ({ app, page, button, option, input, send, visible, outpu
   await pick(engine, 'Cursor')
   await draft('主机二的 Cursor 草稿')
   assert.equal((await calls()).length, initialCount)
-  await button('Cursor 模型').click()
-  await button('Second Model').waitFor()
-  assert.equal(await button('Composer 2').count(), 0)
-  await button('Second Model').click()
+  await button('Cursor 模型').press('ArrowDown')
+  await option('Second Model').waitFor()
+  assert.equal(await option('Composer 2').count(), 0)
+  await option('Second Model').click()
   await send('核对主机')
   await visible('第1轮 · 核对主机')
   await idle()

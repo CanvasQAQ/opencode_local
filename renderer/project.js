@@ -308,6 +308,7 @@ export function createProject(host, directory) {
                     ...m,
                     id: m.id || id,
                     providerID: p.id,
+                    providerName: typeof p.name === 'string' ? p.name.trim() : '',
                     key: p.id + '/' + (m.id || id),
                   })),
                 )

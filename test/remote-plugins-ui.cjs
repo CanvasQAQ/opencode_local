@@ -86,7 +86,7 @@ module.exports = async function checkRemotePlugins({ app, page, button, input, o
       ['one.png', 'two.png'].map((name) => ({ name, mimeType: 'image/png', buffer: png })),
     )
   await button('two.png').waitFor()
-  assert.equal(await button('模型与思考强度').getAttribute('value'), 'demo/code')
+  assert.equal(await button('OpenCode 模型').getAttribute('value'), 'demo/code')
   await input.press('Enter')
   await page.getByRole('alert').filter({ hasText: '最多发送 1 张图片' }).waitFor()
   assert.equal(await input.inputValue(), draft)

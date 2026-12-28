@@ -1,84 +1,68 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react'
-import { Check, ChevronDown, Search, RefreshCw } from 'lucide-react'
+import { useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Check, ChevronDown, RefreshCw, Search } from 'lucide-react'
 import { getModelDisplayName } from '@/lib/modelDisplay'
-import { modelVariantNames } from '@/lib/modelVariants'
+import { effortOptions, modelGroups } from './model-options.mjs'
+import EffortCard from './EffortCard'
 import './model-picker.css'
 
-const levels = {
-  '': '默认',
-  none: '关闭',
-  minimal: '最低',
-  low: '低',
-  medium: '中',
-  high: '高',
-  xhigh: '极高',
-  max: '最高',
-}
-const levelName = (key) => (Object.hasOwn(levels, key) ? levels[key] : key)
-
-function ModelList({ models, selected, variant, change, done, discovery }) {
+function ModelList({ id, models, selected, model, choose, discovery }) {
+  const flyout = useRef(null)
+  const input = useRef(null)
+  const [searchHeight, setSearchHeight] = useState()
   const [query, search] = useState('')
-  const list = useRef(null)
-  const current = useRef(null)
-  const terms = query.toLowerCase().trim().split(/\s+/)
-  const groups = new Map()
-  const manual = query.trim()
-  for (const model of models) {
-    // Grouped CLI variants remain searchable by their exact ID or name.
-    if (discovery && model.base && !manual) continue
-    const name = getModelDisplayName(model)
-    const text = (name + ' ' + model.key).toLowerCase()
-    if (!terms.every((word) => text.includes(word))) continue
-    if (!groups.has(model.providerID)) groups.set(model.providerID, [])
-    groups.get(model.providerID).push({ model, name })
-  }
-  const custom = !groups.size && discovery?.valid?.(manual)
-
+  const [cursor, highlight] = useState()
+  const catalog = useMemo(
+    () => models.map((item) => ({ ...item, name: getModelDisplayName(item) })),
+    [models],
+  )
+  const groups = useMemo(() => modelGroups(catalog, query, discovery), [catalog, query, discovery])
+  const rows = groups.flatMap((group) => group.items)
+  const current =
+    rows.find((r) => r.model.key === model) || rows.find((r) => r.model.key === selected?.key)
+  const active = rows.find((r) => r.model.key === cursor) || (!query.trim() && current) || rows[0]
+  const activeId = active && id + '-' + rows.indexOf(active)
   useLayoutEffect(() => {
-    if (current.current) current.current.scrollIntoView({ block: 'nearest' })
-    else list.current.scrollTop = 0
-  }, [query, selected?.key])
+    input.current.focus({ preventScroll: true })
+  }, [])
+  useLayoutEffect(() => {
+    if (activeId) document.getElementById(activeId)?.scrollIntoView({ block: 'nearest' })
+  }, [activeId, query])
 
   function navigate(e) {
     if (e.nativeEvent.isComposing || e.keyCode === 229) return
-    const typing = e.target.tagName === 'INPUT'
-    const row = e.target.closest('.modelRow')
-    if (!typing && !row) return
-    if (!typing && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
-      const buttons = Array.from(row.querySelectorAll('button'))
-      const step = e.key === 'ArrowRight' ? 1 : -1
-      buttons[buttons.indexOf(e.target) + step]?.focus()
+    if (e.key === 'Enter') {
       e.preventDefault()
-      return
-    }
-    if (typing && e.key === 'Enter') {
+      if (active && !e.repeat) choose(active.model)
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
-      const target = !query.trim() && current.current ? current.current : list.current
-      const choice = target.querySelector('.modelChoice')
-      choice?.focus()
-      choice?.click()
-      return
+      if (!active) return
+      const next = rows.indexOf(active) + (e.key === 'ArrowDown' ? 1 : -1)
+      highlight(rows[(next + rows.length) % rows.length].model.key)
     }
-    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
-    e.preventDefault()
-    const rows = [
-      e.currentTarget.querySelector('input'),
-      ...list.current.querySelectorAll('.modelChoice'),
-    ]
-    const index = typing ? 0 : rows.indexOf(row.querySelector('.modelChoice'))
-    rows[(index + (e.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length].focus()
   }
 
+  let rowIndex = 0
   return (
-    <div onKeyDown={navigate}>
+    <div className="modelFlyout" ref={flyout} style={{ height: query ? searchHeight : undefined }}>
       <div className="modelSearch">
-        <Search size={15} aria-hidden="true" />
+        <Search size={16} aria-hidden="true" />
         <input
-          autoFocus
+          ref={input}
+          role="combobox"
           aria-label="搜索模型"
+          aria-expanded="true"
+          aria-controls={id}
+          aria-activedescendant={activeId}
+          aria-autocomplete="list"
           placeholder={discovery?.valid ? '搜索模型或输入模型 ID' : '搜索模型'}
           value={query}
-          onChange={(e) => search(e.target.value)}
+          onChange={(e) => {
+            // Keep the search box under the pointer while the results shrink.
+            if (!query) setSearchHeight(flyout.current.getBoundingClientRect().height)
+            search(e.target.value)
+            highlight(undefined)
+          }}
+          onKeyDown={navigate}
           spellCheck={false}
           autoComplete="off"
         />
@@ -89,87 +73,58 @@ function ModelList({ models, selected, variant, change, done, discovery }) {
             aria-label="刷新模型列表"
             title="刷新模型列表"
             disabled={discovery.loading || !discovery.refresh}
-            onClick={discovery.refresh}
+            onClick={() => {
+              input.current.focus()
+              discovery.refresh()
+            }}
           >
             <RefreshCw size={14} className={discovery.loading ? 'spin' : ''} />
           </button>
         )}
       </div>
-      <div className="modelList" ref={list}>
-        {!groups.size && !custom && (
-          <div role="status">{models.length ? '未找到模型' : '暂无可用模型'}</div>
-        )}
-        {Array.from(groups, ([provider, items]) => (
-          <div key={provider} role="group" aria-label={provider}>
-            <div className="modelProvider">{provider}</div>
-            {items.map(({ model, name }) => {
-              const active = model.key === selected?.key
-              const variants = active ? modelVariantNames(model) : []
-              return (
-                <div className="modelRow" key={model.key} ref={active ? current : null}>
-                  <button
-                    type="button"
-                    className="modelChoice"
-                    title={model.key}
-                    aria-pressed={active}
-                    onClick={(e) => {
-                      if (active && variants.length && e.detail === 0) {
-                        current.current.querySelector('.modelEffort [aria-pressed="true"]')?.focus()
-                        return
-                      }
-                      if (!active) change({ model: model.key, variant: '' })
-                      if (!modelVariantNames(model).length || active) done()
-                    }}
+      <div className="ui-select-list" id={id} role="listbox" aria-label="模型">
+        {groups.map(({ provider, items }) => {
+          const label = items[0].model.providerName || provider
+          return (
+            <div key={provider} role="group" aria-label={label}>
+              {groups.length > 1 && (
+                <div className="modelProvider" title={provider}>
+                  {label}
+                </div>
+              )}
+              {items.map((item) => {
+                const { model: candidate, name } = item
+                return (
+                  <div
+                    key={candidate.key}
+                    id={id + '-' + rowIndex++}
+                    role="option"
+                    title={candidate.key || name}
+                    aria-description={candidate.key || undefined}
+                    aria-selected={current === item}
+                    data-active={active === item || undefined}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onPointerMove={() => highlight(candidate.key)}
+                    onClick={() => choose(candidate)}
                   >
                     <span>{name}</span>
-                    {active && <Check size={15} aria-hidden="true" />}
-                  </button>
-                  {!!variants.length && (
-                    <div className="modelEffort" role="group" aria-label="思考强度">
-                      {['', ...variants].map((key) => (
-                        <button
-                          key={key}
-                          type="button"
-                          title={key || '跟随模型默认设置'}
-                          aria-pressed={key === variant}
-                          onClick={() => {
-                            change({ model: model.key, variant: key })
-                            done()
-                          }}
-                        >
-                          {levelName(key)}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )
-            })}
-          </div>
-        ))}
-        {custom && (
-          <div className="modelRow">
-            <button
-              className="modelChoice"
-              type="button"
-              onClick={() => {
-                change({ model: manual, variant: '' })
-                done()
-              }}
-            >
-              <span>使用模型 ID「{manual}」</span>
-            </button>
-          </div>
-        )}
-        {!manual && discovery && (discovery.loading || discovery.unavailable) && (
-          <div role="status">
-            {discovery.loading
-              ? '正在读取模型…'
-              : discovery.issue ||
-                (discovery.valid ? '列表暂不可用，可输入模型 ID' : '当前 CLI 不支持切换模型')}
-          </div>
-        )}
+                    {current === item && <Check size={15} aria-hidden="true" />}
+                  </div>
+                )
+              })}
+            </div>
+          )
+        })}
       </div>
+      {!rows.length && <div role="status">{models.length ? '未找到模型' : '暂无可用模型'}</div>}
+      {!query.trim() && discovery && (discovery.loading || discovery.unavailable) && (
+        <div role="status">
+          {discovery.loading
+            ? '正在读取模型…'
+            : discovery.issue ||
+              (discovery.valid ? '列表暂不可用，可输入模型 ID' : '当前 CLI 不支持切换模型')}
+        </div>
+      )}
     </div>
   )
 }
@@ -185,8 +140,11 @@ export default function ModelPicker({
   discovery,
 }) {
   const id = useId()
+  const listId = useId()
+  const trigger = useRef(null)
   const popup = useRef(null)
   const [open, setOpen] = useState(false)
+  const [listing, setListing] = useState(null)
   const name = selected
     ? getModelDisplayName(selected)
     : model
@@ -194,7 +152,28 @@ export default function ModelPicker({
       : ready
         ? '选择模型'
         : '加载模型…'
-  const effort = modelVariantNames(selected).length ? levelName(variant) : ''
+  const options = effortOptions(selected)
+  const index = Math.max(
+    0,
+    options.findIndex((option) => option.value === (variant || '')),
+  )
+  const strength = options[index]?.label
+
+  function showModels() {
+    const inside = popup.current.matches(':popover-open')
+    setListing(inside ? 'nested' : 'direct')
+    if (!inside) trigger.current.click()
+  }
+  useImperativeHandle(discovery?.trigger, () => ({ showModels }), [])
+
+  function choose(candidate) {
+    // Cursor can have both an effort-specific ID and a visible base model.
+    if (!candidate.key || (candidate.key !== selected?.key && candidate.key !== model))
+      change({ model: candidate.key, variant: '' })
+    if (effortOptions(candidate).length) setListing(null)
+    else done()
+  }
+
   function done() {
     popup.current.hidePopover()
     focus()
@@ -204,15 +183,24 @@ export default function ModelPicker({
       <button
         type="button"
         className="modelTrigger"
-        ref={discovery?.trigger}
+        ref={trigger}
         value={model}
-        aria-label={discovery?.label || '模型与思考强度'}
-        aria-description={[name, effort, model].filter(Boolean).join('，')}
-        title={[model || name, effort && '思考强度 · ' + effort].filter(Boolean).join('\n')}
+        aria-label={discovery?.label || 'OpenCode 模型'}
+        aria-description={[name, strength, model].filter(Boolean).join('，')}
+        title={[model || name, strength && '思考强度 · ' + strength].filter(Boolean).join('\n')}
         popoverTarget={id}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-controls={id}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+            e.preventDefault()
+            showModels()
+          }
+        }}
       >
         <span>{selected?.shortName || name}</span>
-        {effort && <span className="dim">{effort}</span>}
+        {strength && <span className="modelStrength">{strength}</span>}
         <ChevronDown size={13} aria-hidden="true" />
       </button>
       <section
@@ -220,10 +208,49 @@ export default function ModelPicker({
         id={id}
         className="modelPopup"
         popover="auto"
+        role="dialog"
         aria-label="模型选择"
-        onToggle={(e) => setOpen(e.newState === 'open')}
+        onBeforeToggle={(e) => {
+          // Clear the search even when a quick reopen coalesces the two toggle events.
+          if (e.newState === 'closed') {
+            setOpen(false)
+            setListing(null)
+          }
+        }}
+        onToggle={(e) => {
+          setOpen(e.newState === 'open')
+          if (e.newState === 'open' && !options.length) setListing('direct')
+        }}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing || e.keyCode === 229) return
+          const back = listing === 'nested' && options.length
+          if (e.key !== 'Escape' && !(back && e.key === 'ArrowLeft' && e.target.value === ''))
+            return
+          e.stopPropagation()
+          e.preventDefault()
+          if (back) return setListing(null)
+          popup.current.hidePopover()
+          trigger.current.focus({ preventScroll: true })
+        }}
+        onBlur={(e) => {
+          if (!e.relatedTarget || e.currentTarget.contains(e.relatedTarget)) return
+          // A click on the trigger will toggle the popover itself after blur.
+          if (e.relatedTarget === trigger.current && trigger.current.matches(':active')) return
+          e.currentTarget.hidePopover()
+        }}
       >
-        {open && <ModelList {...{ models, selected, variant, change, done, discovery }} />}
+        {open && (
+          <>
+            <EffortCard
+              {...{ name, options, index, listId, listing, showModels, done }}
+              closeModels={() => setListing(null)}
+              select={(variant) => change({ model: selected.key, variant })}
+            />
+            {listing && (
+              <ModelList id={listId} {...{ models, selected, model, choose, discovery }} />
+            )}
+          </>
+        )}
       </section>
     </>
   )

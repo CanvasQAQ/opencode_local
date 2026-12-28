@@ -29,16 +29,32 @@ export function createCliSessions(project) {
     unread: new Set(),
     failed: new Set(),
   }
+  function setCatalog(engine, catalog) {
+    // Discovery can finish after a model was picked or a new chat was sent.
+    // Only seed untouched new drafts, including when reusing a cached catalog.
+    const draft = drafts[prefix + engine.draft]
+    const previous = draft?.model
+    if (engine.value === 'cursor' && draft && !draft.modelChosen) {
+      const auto =
+        catalog.model !== false &&
+        !catalog.unavailable &&
+        catalog.models?.some((m) => m.key === 'auto')
+      draft.model = auto ? 'auto' : ''
+    }
+    if (d.catalog === catalog && draft?.model === previous) return
+    d.catalog = catalog
+    project.changed()
+  }
   async function loadModels(sessionID, refresh = false) {
     const engine = cliEngine(sessionID)
     const route = project.api.route
     if (!engine || !project.online || !route) return
     const prior = d.catalog
     const same = prior?.route === route && prior.engine === engine.value
-    if (same && (prior.loading || (!refresh && prior.expires > Date.now()))) return
+    if (same && (prior.loading || (!refresh && prior.expires > Date.now())))
+      return setCatalog(engine, prior)
     const request = { ...(same && prior), route, engine: engine.value, loading: true }
-    d.catalog = request
-    project.changed()
+    setCatalog(engine, request)
     const result = await desk.desktop
       .agent({
         action: 'models',
@@ -51,7 +67,7 @@ export function createCliSessions(project) {
       .catch(() => null)
     if (project.closed || d.catalog !== request || project.api.route !== route) return
     const models = result?.models || []
-    d.catalog = {
+    setCatalog(engine, {
       route,
       engine: engine.value,
       models: models.length ? models : request.models || [],
@@ -60,8 +76,7 @@ export function createCliSessions(project) {
       modes: result?.modes,
       model: result?.model,
       expires: Date.now() + (models.length ? 300000 : 15000),
-    }
-    project.changed()
+    })
   }
   function restore({ sessionID: id, updated, model, mode }) {
     const engine = cliEngine(id)

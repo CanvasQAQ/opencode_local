@@ -256,7 +256,7 @@ export default function Composer({
     else if (at) mention(row.relativePath)
     else if (engine && row.models) {
       set({ text: '' })
-      modelTrigger.current?.click()
+      modelTrigger.current?.showModels()
       return
     } else if (engine && row.mode) set({ text: '', agent: row.mode })
     else if (row.skill) set({ text: '使用技能 ' + row.name + ' ' })

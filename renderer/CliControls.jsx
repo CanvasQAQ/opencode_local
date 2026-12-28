@@ -8,18 +8,15 @@ import './cli-controls.css'
 export function CliChoices({ engine, catalog, draft, change, focus, refresh, modelTrigger }) {
   const models = useMemo(() => {
     const choices = catalog?.model === false ? [] : catalog?.models || []
-    const current = choices.find((item) => item.current) || choices.find((item) => item.default)
-    const rows = [
-      {
-        key: '',
-        name: '跟随 CLI 默认' + (current ? ' · ' + current.name : ''),
-        shortName: current ? '默认 · ' + current.name : '默认模型',
-      },
-      ...choices,
-    ]
+    const rows = [...choices, { key: '', name: '跟随 CLI 默认', shortName: 'CLI 默认' }]
     if (draft.model && !choices.some((item) => item.key === draft.model))
       rows.push({ key: draft.model, name: draft.model })
-    return rows.map((item) => ({ ...item, id: item.key, providerID: engine.label }))
+    return rows.map((item) => ({
+      ...item,
+      name: item.key === 'auto' && item.name === 'auto' ? 'Auto' : item.name,
+      id: item.key,
+      providerID: engine.label,
+    }))
   }, [engine, catalog, draft.model])
   const selected = models.find((m) => m.key === draft.model) || models[0]
   const group = selected.base && models.find((m) => m.key === selected.base)
@@ -47,7 +44,7 @@ export function CliChoices({ engine, catalog, draft, change, focus, refresh, mod
         variant={selected.effort || ''}
         change={({ model, variant }) => {
           const id = variant ? models.find((m) => m.key === model)?.variants?.[variant] : model
-          if (id !== undefined) change({ model: id })
+          if (id !== undefined) change({ model: id, modelChosen: true })
         }}
         focus={focus}
         discovery={{

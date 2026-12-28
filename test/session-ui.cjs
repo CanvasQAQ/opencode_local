@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict')
 
-module.exports = async function checkSessionUI({ page, input, button, output }) {
+module.exports = async function checkSessionUI({ page, input, button, option, output }) {
   const child = await page.evaluate(async () => {
     const res = await fetch(
       '/api/session?directory=/work/demo&__oc=' + (await window.desktop.read()).state.route,
@@ -108,8 +108,8 @@ module.exports = async function checkSessionUI({ page, input, button, output }) 
     }, yes)
   await input.fill('保留当前草稿')
   await target.click()
-  await button('模型与思考强度').click()
-  await button('Fast').click()
+  await button('OpenCode 模型').press('ArrowDown')
+  await option('Fast').click()
   await input.fill('长任务')
   await input.press('Enter')
   await button('停止生成').waitFor()

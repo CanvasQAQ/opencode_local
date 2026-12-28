@@ -7,7 +7,7 @@ const { commandName } = require('../desktop/remote-metadata.cjs')
 
 const home = '/work/demo'
 const model = { providerID: 'demo', modelID: 'code' }
-const providers = {
+const defaultProviders = {
   providers: [
     {
       id: 'demo',
@@ -53,6 +53,7 @@ const png = () =>
   require('node:fs').readFileSync(require('node:path').join(__dirname, '../assets/icon.png'))
 
 async function startFixture({ pauseDownload, chunkedDownload, skill, pauseHistory } = {}) {
+  const providers = structuredClone(defaultProviders)
   const requests = [],
     projects = new Map(),
     streams = new Map(),
@@ -705,6 +706,10 @@ async function startFixture({ pauseDownload, chunkedDownload, skill, pauseHistor
   return {
     origin: 'http://127.0.0.1:' + server.address().port,
     requests,
+    addProvider(directory, provider) {
+      providers.providers.push(provider)
+      emit(directory, 'server.instance.disposed', {})
+    },
     addSession(directory, params, updated) {
       return session(directory, params, false, updated).info.id
     },

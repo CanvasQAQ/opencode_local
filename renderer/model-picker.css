@@ -1,10 +1,9 @@
 .modelTrigger {
-  anchor-name: --model-trigger;
   max-width: 50%;
   min-width: 0;
   font-size: 12px;
-  gap: 5px;
-  padding: 6px 7px;
+  gap: 4px;
+  padding: 5px 6px;
 }
 .modelTrigger span,
 .modelProvider {
@@ -12,37 +11,71 @@
   text-overflow: ellipsis;
   overflow: hidden;
 }
-.modelTrigger .dim {
-  max-width: 40%;
+.modelStrength {
   flex-shrink: 0;
+  max-width: 40%;
+  margin-left: 2px;
 }
+.modelStrength,
 .modelTrigger svg {
   color: var(--muted);
 }
-.modelTrigger:has(+ :popover-open) {
+.modelTrigger[aria-expanded='true'] {
   background: var(--hover);
 }
 .modelPopup {
+  --menu-width: 302px;
+  anchor-name: --model-panel;
   position: fixed;
-  position-anchor: --model-trigger;
+  position-anchor: auto;
   inset: auto;
-  left: clamp(10px, anchor(left), 100vw - 318px);
   bottom: calc(anchor(top) + 8px);
-  width: min(308px, 95vw);
+  left: clamp(10px, anchor(center) - var(--menu-width) / 2, 100vw - var(--menu-width) - 10px);
+  width: min(var(--menu-width), 95vw);
   margin: 0;
   padding: 0;
-  background: var(--bg);
+  overflow: visible;
+}
+.modelPopup,
+.modelFlyout {
+  background: var(--elevated);
   color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: 13px;
+  border: 0.5px solid color-mix(in srgb, var(--text) 11%, transparent);
+  border-radius: 17px;
   box-shadow: var(--shadow);
-  font-size: 13px;
+}
+:root:not([data-theme='dark']) :is(.modelPopup, .modelFlyout) {
+  box-shadow:
+    0 8px 22px -5px #1714321a,
+    0 1px 3px #17143208;
+}
+.modelFlyout {
+  position: fixed;
+  position-anchor: --model-panel;
+  left: calc(anchor(right) + 10px);
+  right: 12px;
+  min-width: 238px;
+  max-width: 305px;
+  position-try-fallbacks: --model-left;
+  inset-block: 16px;
+  align-self: anchor-center;
+  max-height: min(380px, 100vh - 32px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  font-size: 14px;
+}
+@position-try --model-left {
+  left: 12px;
+  right: calc(anchor(left) + 10px);
+  margin-left: auto;
 }
 .modelSearch {
   display: flex;
   align-items: center;
-  padding: 0 14px;
-  gap: 9px;
+  padding: 0 15px;
+  min-height: 46px;
+  gap: 8px;
   color: var(--muted);
   border-bottom: 1px solid var(--border);
 }
@@ -55,60 +88,58 @@
   flex: 1;
   color: var(--text);
 }
-.modelSearch:focus-within svg {
+.modelSearch:focus-within > svg {
   color: var(--text);
 }
-.modelList {
-  max-height: min(356px, 58vh);
-  overflow: auto;
-  overscroll-behavior: contain;
-  padding: 5px;
-  scroll-padding-block: 6px;
+.modelFlyout .ui-select-list {
+  padding: 5px 6px;
 }
-.composing .modelList {
-  max-height: min(356px, 39vh);
+.modelFlyout [role='option'] {
+  padding: 7px 10px;
+  min-height: 36px;
+  border-radius: 9px;
 }
-.modelList [role='status'] {
-  padding: 16px;
+.modelFlyout [aria-selected='true'] {
+  font-weight: 500;
+}
+.modelFlyout .ui-select-list:empty {
+  display: none;
+}
+.modelPopup [role='status'] {
+  padding: 14px;
   text-align: center;
   color: var(--muted);
+  overflow-wrap: anywhere;
 }
 .modelProvider {
   font-size: 12px;
   color: var(--muted);
-  margin: 6px 9px 3px;
+  margin: 8px 10px 3px;
+  font-weight: 500;
 }
-.modelChoice {
-  justify-content: space-between;
-  width: 100%;
-  padding: 7px 9px;
-  text-align: left;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.modelChoice[aria-pressed='true'] {
-  font-weight: 600;
-}
-.modelEffort {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px;
-  background: var(--hover);
-  border-radius: 9px;
-  margin: 1px 7px 7px;
-  padding: 3px;
-}
-.modelEffort button {
-  flex: 1 0 auto;
-  max-width: 100%;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  padding: 4px 8px;
-  font-size: 12px;
-  color: var(--muted);
-}
-.modelEffort button[aria-pressed='true'] {
-  color: var(--text);
-  background: var(--bg);
-  box-shadow: 0 1px 3px #0002;
+@container (max-width: 430px) {
+  .composer {
+    anchor-name: --composer;
+  }
+  .modelPopup {
+    left: clamp(
+      anchor(--composer left),
+      anchor(center) - var(--menu-width) / 2,
+      anchor(--composer right) - var(--menu-width)
+    );
+    width: min(var(--menu-width), anchor-size(--composer width));
+  }
+  .toolbar .toolbarChoices {
+    flex-basis: 216px;
+    gap: 1px;
+  }
+  .toolbarChoices .ui-select,
+  .modelTrigger {
+    padding-inline: 3px;
+    gap: 2px;
+  }
+  .toolbar .toolbarChoices .ui-select {
+    max-width: 25%;
+    min-width: 0;
+  }
 }

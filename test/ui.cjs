@@ -31,6 +31,7 @@ const checks = {
   'plugin-manager': ['plugin-manager', 'remote-plugins', 'plugin-safety', 'plugin-events'],
   'chat-files': ['chat-files'],
   'message-copy': ['message-copy'],
+  'model-picker': ['model-picker', 'model-picker-long'],
 }
 const profile = {
   id: 'mock',
@@ -131,9 +132,9 @@ async function run() {
     await page.waitForFunction(
       () =>
         document.querySelector('button[aria-label="Agent"]')?.value === 'build' &&
-        document.querySelector('button[aria-label="模型与思考强度"]')?.value === 'demo/code',
+        document.querySelector('button[aria-label="OpenCode 模型"]')?.value === 'demo/code',
     )
-    const picker = button('模型与思考强度')
+    const picker = button('OpenCode 模型')
     async function renameDemo() {
       await button('会话操作').click()
       await button('重命名').click()
@@ -172,8 +173,7 @@ async function run() {
     const details = page.getByLabel('用量详情')
     const hint = page.getByRole('tooltip', { name: '上下文已用 37%' })
     assert.equal(await trigger.innerText(), '')
-    await picker.focus()
-    await page.keyboard.press('Tab')
+    await picker.press('Tab')
     await hint.waitFor()
     await page.screenshot({ path: path.join(output, 'usage-hover.png'), scale: 'css' })
     await trigger.click()
@@ -194,8 +194,7 @@ async function run() {
     await details.waitFor({ state: 'hidden' })
     await input.fill('用量面板测试草稿')
     await page.mouse.move(20, 20)
-    await picker.focus()
-    await page.keyboard.press('Tab')
+    await picker.press('Tab')
     await page.keyboard.press('Enter')
     await details.waitFor()
     await page.keyboard.press('Tab')
@@ -256,54 +255,7 @@ async function run() {
     assert.equal(await page.evaluate(() => typeof window.require), 'undefined')
     console.log('✓ Blocked other origins and unauthenticated access')
     await visible('你好')
-    const panel = page.getByLabel('模型选择', exact)
-    const query = page.getByLabel('搜索模型', exact)
-    const effort = page.getByRole('group', { name: '思考强度', exact: true })
-    await input.fill('保留模型选择前的草稿')
-    await picker.click()
-    await panel.waitFor()
-    assert.equal(await query.evaluate((el) => el === document.activeElement), true)
-    assert.equal(await effort.getByRole('button', { pressed: true }).innerText(), '默认')
-    await page.screenshot({ path: path.join(output, 'model-picker.png'), scale: 'css' })
-    await query.fill('local preview')
-    await page.keyboard.press('Enter')
-    await button('最低').waitFor()
-    assert.equal(await button('极高').count(), 0)
-    await button('高').click()
-    await panel.waitFor({ state: 'hidden' })
-    assert.match(await picker.innerText(), /Preview.*高/s)
-    await picker.click()
-    await button('Extra').click()
-    assert.equal(await effort.getByRole('button', { pressed: true }).innerText(), '默认')
-    await button('custom').click()
-    assert.match(await picker.innerText(), /custom/)
-    await picker.click()
-    await button('Fast').click()
-    await panel.waitFor({ state: 'hidden' })
-    assert.equal(await picker.innerText(), 'Fast')
-    await picker.click()
-    await query.fill('not-a-model')
-    await visible('未找到模型')
-    await page.keyboard.press('Escape')
-    await panel.waitFor({ state: 'hidden' })
-    assert.equal(await picker.innerText(), 'Fast')
-    await picker.click()
-    await query.fill('demo/code')
-    await page.keyboard.press('ArrowDown')
-    await page.keyboard.press('Enter')
-    await button('默认').waitFor()
-    await page.keyboard.press('ArrowRight')
-    await page.keyboard.press('ArrowRight')
-    await page.keyboard.press('Enter')
-    await panel.waitFor({ state: 'hidden' })
-    assert.match(await picker.innerText(), /示例模型.*低/s)
-    await picker.click()
-    await button('默认').click()
-    assert.equal(await input.inputValue(), '保留模型选择前的草稿')
-    await input.fill('')
-    console.log(
-      '✓ Combined model and reasoning selection, search, keyboard, custom and absent variants',
-    )
+    await runChecks(['model-picker'])
     await input.fill('选择 Agent 时保留草稿')
     await button('Agent').press('ArrowDown')
     await option('build').waitFor()
@@ -768,7 +720,10 @@ async function run() {
     await button('引用文件').click()
     await button('关闭面板').click()
     await picker.click()
-    await button('高').click()
+    const slider = page.getByRole('slider', { name: '思考强度' })
+    await slider.press('End')
+    await slider.press('ArrowLeft')
+    await slider.press('Enter')
     const sent = page.waitForRequest(
       (r) => r.url().includes('/prompt_async') && r.method() === 'POST',
     )
@@ -900,7 +855,7 @@ async function run() {
     await page.screenshot({ path: path.join(output, 'message-copy.png'), scale: 'css' })
     await require('./chat-files-ui.cjs')({ page, app, data, input, button, output, send })
     assert.equal(hits, 0)
-    await require('./session-ui.cjs')({ page, input, button, output })
+    await require('./session-ui.cjs')(fixture)
     // The parallel runner schedules these independent checks in its second profile.
     if (scope !== 'core') await runChecks(checks.tools)
     assert.deepEqual(await unexpectedResources(), [])
