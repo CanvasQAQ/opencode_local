@@ -26,7 +26,7 @@ import {
 import { defaultsFor, post, useDirectory } from './sync'
 import { Approval, Icon, Transcript } from './Messages'
 import Composer from './Composer'
-import { CliActivity } from './CliControls'
+import { cliPhase } from './CliControls'
 import { draftOf, hasUnsentWork } from './outbox.mjs'
 import Sidebar from './Sidebar'
 import { usePanelSizes } from './ResizablePanel'
@@ -776,6 +776,11 @@ function Project({
             route={api.route}
             emptyLabel={engine && current?.linked ? '本机没有这段会话的聊天记录' : undefined}
             localHistory={!!engine}
+            busy={busy}
+            taskRunning={taskRunning}
+            waiting={!!(requests.length || childRequest)}
+            hint={stopping ? '正在停止' : status === 'retry' ? '服务端正在重试' : ''}
+            phase={engine && busy ? cliPhase(cli.runs.get(id).turn, engine) : ''}
             onUsePlan={
               engine && !busy && draft.agent !== 'agent'
                 ? () => {
@@ -854,27 +859,11 @@ function Project({
             <Approval
               key={item.id}
               responses={d.answers}
+              toolParts={item.tool && d.part[item.tool.messageID]}
               {...{ item, api, report, reconcile, directory, attempts }}
               renderAction={plugins.renderAction}
             />
           ))}
-          {engine && busy && (
-            <CliActivity
-              key={'cli-' + id}
-              turn={cli.runs.get(id).turn}
-              stopping={stopping}
-              engine={engine}
-            />
-          )}
-          {!engine &&
-            busy &&
-            !taskRunning &&
-            (!requests.length || stopping || status === 'retry') && (
-              <div className="running row">
-                <LoaderCircle size={14} className="spin" />
-                {stopping ? '正在停止' : status === 'retry' ? '服务端正在重试' : '正在执行'}
-              </div>
-            )}
           <Composer
             engine={engine}
             refreshModels={engine && online ? () => cli.loadModels(id, true) : undefined}

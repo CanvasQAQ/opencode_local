@@ -300,7 +300,11 @@ export function useProjectPlugins(ctx) {
         title="消息插件"
         className="icon"
         onClick={(e) =>
-          openMenu(e, 'message.context', messageTarget(m, e.currentTarget.closest('article')))
+          openMenu(
+            e,
+            'message.context',
+            messageTarget(m, e.currentTarget.closest('[data-entry], article')),
+          )
         }
       >
         <Puzzle size={14} />

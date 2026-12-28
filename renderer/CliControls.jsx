@@ -1,5 +1,6 @@
-import { useEffect, useId, useMemo, useState } from 'react'
-import { ChartNoAxesColumn, LoaderCircle } from 'lucide-react'
+import { useId, useMemo } from 'react'
+import { ChartNoAxesColumn } from 'lucide-react'
+import { formatDuration } from './turn-activity.mjs'
 import ModelPicker from './ModelPicker'
 import Select from './Select'
 import './cli-controls.css'
@@ -70,48 +71,9 @@ const phaseLabels = {
   writing: '正在生成回复',
 }
 
-function toolLabel(tool) {
-  const name = tool.tool
-  if (/^(read|ls|list|view)/i.test(name)) return '正在读取'
-  if (/^(edit|write|delete|apply|replace|multiEdit)/i.test(name)) return '正在修改'
-  if (/grep|glob|search|find/i.test(name)) return '正在搜索'
-  if (/todo/i.test(name)) return '正在更新任务'
-  if (/^create_?plan$/i.test(name)) return '正在制定计划'
-  if (/^(task|subagent)$/i.test(name)) return '正在处理子任务'
-  if (/^mcp/i.test(name)) return '正在调用 MCP 工具'
-  if (/^(shell|bash|terminal|runTerminalCommand|run_terminal_cmd|exec)$/i.test(name))
-    return '正在执行'
-  return '正在调用 ' + name
-}
-
-function duration(ms) {
-  const seconds = Math.floor(ms / 1000)
-  if (seconds < 60) return seconds + ' 秒'
-  return Math.floor(seconds / 60) + ' 分 ' + (seconds % 60) + ' 秒'
-}
-
-export function CliActivity({ turn, stopping, engine }) {
-  const [now, tick] = useState(Date.now)
-  useEffect(() => {
-    const timer = setInterval(() => tick(Date.now()), 1000)
-    return () => clearInterval(timer)
-  }, [])
-  const { phase, tool, count } = turn.activity()
-  const title = stopping
-    ? '正在停止'
-    : tool
-      ? [toolLabel(tool), tool.state.title].filter(Boolean).join(' ')
-      : phaseLabels[phase] + (phase === 'starting' ? ' ' + engine.label : '')
-  return (
-    <div className="running row cliActivity">
-      <LoaderCircle size={14} className="spin" />
-      <span role="status" title={title}>
-        {title}
-      </span>
-      {!stopping && count > 1 && <small>{count} 项并行</small>}
-      <time>{duration(Math.max(0, now - turn.info.started))}</time>
-    </div>
-  )
+export function cliPhase(turn, engine) {
+  const { phase } = turn.activity()
+  return phaseLabels[phase] + (phase === 'starting' ? ' ' + engine.label : '')
 }
 
 export function CliUsage({ info, engine }) {
@@ -126,7 +88,7 @@ export function CliUsage({ info, engine }) {
       info.duration != null
         ? info.duration < 1000
           ? '< 1 秒'
-          : duration(info.duration)
+          : formatDuration(info.duration)
         : undefined,
     ],
     ['工具调用', info.toolCount],

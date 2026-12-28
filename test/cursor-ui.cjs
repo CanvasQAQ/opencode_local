@@ -17,7 +17,7 @@ module.exports = async ({ app, page, button, option, input, send, visible, outpu
   const stop = button('停止生成')
   const idle = () => stop.waitFor({ state: 'hidden' })
   const transcript = page.locator('.transcript')
-  const activity = page.locator('.cliActivity')
+  const activity = transcript.locator('details.turnActivity > summary')
   const popup = page.locator('.modelPopup:popover-open')
   const open = async () => {
     await button('新建会话').and(page.locator('.newChat')).click()
@@ -63,16 +63,21 @@ module.exports = async ({ app, page, button, option, input, send, visible, outpu
   assert.deepEqual(await calls(), [])
   const prompt = '检查会话恢复逻辑并运行测试'
   await send(prompt)
-  await activity.filter({ hasText: '正在读取 src/index.js' }).waitFor()
+  await activity.filter({ hasText: '正在读取文件' }).waitFor()
   await visible('我先看一下恢复会话时如何选择历史记录。')
-  await activity.filter({ hasText: 'npm test -- session' }).waitFor()
+  await activity.filter({ hasText: '正在执行命令' }).waitFor()
   await page.locator('.todos').filter({ hasText: '1/2' }).waitFor()
   await stop.waitFor()
-  assert.doesNotMatch(await transcript.innerText(), /12 项测试/)
+  const running = await page.locator('.workspace').innerText()
+  assert.doesNotMatch(running, /12 项测试|src\/index\.js|npm test/)
+  assert.equal(running.match(/正在执行命令/g)?.length, 1)
   await screenshot('running')
   await page.locator('.todos button').first().click()
   await visible('核对会话恢复逻辑')
   await page.locator('.todos button').first().click()
+  await activity.click()
+  const shell = transcript.locator('.tool').filter({ hasText: 'npm test' })
+  await shell.getByText('运行中').waitFor()
   await page.waitForFunction(
     () => {
       const text = document.querySelector('.transcript').innerText
@@ -86,15 +91,41 @@ module.exports = async ({ app, page, button, option, input, send, visible, outpu
   await visible('12 项测试全部通过')
   await page.locator('.todos').filter({ hasText: '2/2' }).waitFor()
   assert.equal(await page.locator('.todos').count(), 1)
+  // A user-opened trace stays open across deltas and the final reply.
+  assert.equal(await shell.getByText('已完成').isVisible(), true)
+  await activity.click()
   const body = await transcript.innerText()
-  assert.equal(body.match(/先看一下恢复会话/g)?.length, 1)
   assert.equal(body.match(/12 项测试全部通过/g)?.length, 1)
-  assert.ok(body.indexOf('先看一下恢复会话') < body.indexOf('read'))
-  assert.ok(body.indexOf('npm test') < body.indexOf('12 项测试'))
+  assert.doesNotMatch(body, /先看一下恢复会话|src\/index\.js|npm test|已思考|updateTodos/)
+  assert.match(await activity.innerText(), /执行过程.*4 次调用/s)
+  await screenshot('compact')
+  await page.evaluate(() => {
+    const { writeText } = navigator.clipboard
+    window.restoreCursorClipboard = () => (navigator.clipboard.writeText = writeText)
+    navigator.clipboard.writeText = async (value) => {
+      window.copiedCursorReply = value
+    }
+  })
+  try {
+    await transcript.locator('article.assistant').getByRole('button', { name: '复制消息' }).click()
+    assert.equal(
+      await page.evaluate(() => window.copiedCursorReply),
+      '恢复时使用了原会话 ID。**12 项测试全部通过**，没有串到其他会话。',
+    )
+  } finally {
+    await page.evaluate(() => {
+      window.restoreCursorClipboard()
+      delete window.restoreCursorClipboard
+      delete window.copiedCursorReply
+    })
+  }
+  await activity.click()
   assert.equal(await transcript.locator('.tool').count(), 4)
+  const trace = await transcript.innerText()
+  assert.equal(trace.match(/先看一下恢复会话/g)?.length, 1)
+  assert.match(trace, /先看一下恢复会话.*read.*npm test.*12 项测试/s)
   await transcript.locator('.reasoning summary').click()
   await visible('先定位恢复入口，再验证会话之间的隔离。')
-  const shell = transcript.locator('.tool').filter({ hasText: 'npm test' })
   await shell.locator('summary').click()
   await shell.getByText(/12 tests passed/).waitFor()
   assert.match(await shell.innerText(), /退出码 0/)
@@ -138,6 +169,8 @@ module.exports = async ({ app, page, button, option, input, send, visible, outpu
   await page.reload()
   await mode.waitFor()
   await visible('12 项测试全部通过')
+  assert.equal(await activity.count(), 0)
+  assert.doesNotMatch(await transcript.innerText(), /先看一下恢复会话/)
   assert.equal(await mode.getAttribute('value'), 'plan')
   assert.equal(await model.getAttribute('value'), 'sonnet-4.6')
   await setMode('Ask')
@@ -251,6 +284,8 @@ module.exports = async ({ app, page, button, option, input, send, visible, outpu
   assert.equal(await input.inputValue(), '再总结')
   await send('模拟等待')
   await visible('等待停止')
+  assert.equal(await activity.count(), 0)
+  assert.match(await transcript.locator('.running time').innerText(), /\d+ 秒/)
   await send('停止后保留')
   await page.locator('.queueItems').getByText('停止后保留').waitFor()
   await stop.click()
@@ -293,8 +328,11 @@ module.exports = async ({ app, page, button, option, input, send, visible, outpu
   await visible('实施计划')
   await idle()
   assert.equal(await transcript.getByText('本次分两步实施。', { exact: true }).count(), 1)
-  assert.equal(await transcript.locator('article.assistant').last().locator('.tool').count(), 1)
+  assert.match(await activity.last().innerText(), /1 次调用/)
+  assert.doesNotMatch(await transcript.innerText(), /createPlan/)
   await screenshot('plan')
+  await activity.last().click()
+  assert.equal(await transcript.locator('article.assistant').last().locator('.tool').count(), 1)
   await button('转到 Agent').click()
   assert.equal(await input.inputValue(), '请按上面的计划执行。')
   assert.equal(await mode.getAttribute('value'), 'agent')

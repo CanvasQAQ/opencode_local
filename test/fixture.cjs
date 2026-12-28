@@ -111,7 +111,7 @@ async function startFixture({ pauseDownload, chunkedDownload, skill, pauseHistor
     else
       Object.assign(info, {
         ...model,
-        parentID: s.history.at(-1)?.info.id,
+        parentID: s.history.findLast((row) => row.info.role === 'user')?.info.id,
         path: { cwd: directory, root: directory },
         mode: 'build',
         cost: 0,
@@ -142,8 +142,7 @@ async function startFixture({ pauseDownload, chunkedDownload, skill, pauseHistor
   }
   function finish(s, text) {
     const { directory, id: sessionID } = s.info
-    const { info, part: first } = add(s, 'assistant', '')
-    let part = first
+    let { info, part } = add(s, 'assistant', '')
     const explain = text === '这个项目的入口文件导出了什么？'
     if (explain) {
       const start = Date.now()
@@ -190,26 +189,31 @@ async function startFixture({ pauseDownload, chunkedDownload, skill, pauseHistor
       }
     }
     if (explain || text.startsWith('复制片段测试 ')) {
-      const tool = {
-        id: id('prt'),
-        type: 'tool',
-        tool: 'read',
-        sessionID,
-        messageID: info.id,
-        state: {
-          status: 'completed',
-          input: { filePath: 'src/index.js' },
-          output: files['src/index.js'],
-        },
+      const call = (tool, input, output) => {
+        const part = {
+          id: id('prt'),
+          type: 'tool',
+          tool,
+          sessionID,
+          messageID: info.id,
+          state: { status: 'completed', input, output },
+        }
+        s.history.at(-1).parts.push(part)
+        emit(directory, 'message.part.updated', { sessionID, part, time: Date.now() })
       }
-      s.history.at(-1).parts.push(tool)
-      emit(directory, 'message.part.updated', { sessionID, part: tool, time: Date.now() })
-    }
-    if (explain) {
-      // Stream the answer after the tool, preserving part order on history reload.
-      part = { id: id('prt'), type: 'text', sessionID, messageID: info.id, text: '' }
-      s.history.at(-1).parts.push(part)
-      emit(directory, 'message.part.updated', { sessionID, part, time: Date.now() })
+      call('read', { filePath: 'src/index.js' }, files['src/index.js'])
+      if (explain) {
+        // Each assistant step and the final answer refer to the same user request.
+        const nextStep = (note) => {
+          info.time.completed = Date.now()
+          info.finish = 'tool-calls'
+          emit(directory, 'message.updated', { sessionID, info })
+          ;({ info, part } = add(s, 'assistant', note))
+        }
+        nextStep('我再核对一下导出的名称。')
+        call('bash', { command: 'rg -n export src/index.js' }, '1:' + files['src/index.js'])
+        nextStep('')
+      }
     }
     const pieces = explain
       ? [

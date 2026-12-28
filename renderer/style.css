@@ -567,7 +567,7 @@ article .summaryOnly {
 article summary:is(:hover, :focus-visible) {
   color: var(--text);
 }
-article :is(.reasoning, .tool) > summary,
+article :is(.turnActivity, .reasoning, .tool) > summary,
 article .summaryOnly {
   display: flex;
   gap: 7px;
@@ -585,6 +585,35 @@ details[open] > summary > .disclosureArrow,
   padding-left: 13px;
   font-size: 13px;
   color: var(--muted);
+}
+.turnActivity > summary {
+  font-variant-numeric: tabular-nums;
+}
+.turnActivity > summary > :is(svg, time) {
+  flex-shrink: 0;
+}
+.turnActivity > summary > time {
+  white-space: nowrap;
+}
+.turnActivity:not(:last-child) {
+  margin-bottom: 10px;
+}
+.turnSteps {
+  margin: 5px 0 14px 7px;
+  border-left: 1px solid var(--border);
+  padding-left: 14px;
+}
+.turnSteps .chat-text {
+  font-size: 13px;
+  color: var(--muted);
+}
+.turnSteps .messageActions {
+  margin-block: 0 8px;
+}
+.turnSteps .reasoning > .chat-text {
+  margin-left: 0;
+  padding-left: 0;
+  border: none;
 }
 .tool summary small,
 .tool.summaryOnly small {

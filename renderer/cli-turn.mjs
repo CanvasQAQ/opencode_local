@@ -99,6 +99,9 @@ export function createCliTurn({ mode, model }, started = Date.now()) {
       }
       tail = value.slice(prior.length)
     }
+    // A plan can start with prose before createPlan. When the CLI includes
+    // that prefix in its final answer it belongs with the result, too.
+    if (tail !== answer) info.includesEarlierText = true
     if (last?.type === 'text') {
       if (tail.trim() !== last.text.trim()) last.text = tail
     } else if (tail.trim()) parts.push({ type: 'text', text: tail })

@@ -447,6 +447,15 @@ async function run() {
     await visible('收到：once')
     await button('停止生成').waitFor({ state: 'hidden' })
     assert.equal(await button('自动批准设置').count(), 0)
+    // Only the referenced tool carries the full command, including the joiner.
+    await send('组合请求')
+    const command = 'env CI=1 sample-tool check --file a &&\n  git status --short'
+    await page.getByRole('region', { name: '权限请求内容' }).getByText(command, exact).waitFor()
+    await page.locator('.transcript details.turnActivity:not([open]) > summary').last().waitFor()
+    assert.doesNotMatch(await page.locator('.transcript').innerText(), /sample-tool check/)
+    await page.screenshot({ path: path.join(output, 'opencode-approval.png'), scale: 'css' })
+    await button('拒绝').click()
+    await button('停止生成').waitFor({ state: 'hidden' })
     if (scope === 'plugin') {
       const pluginVersion = require('../modules/auto-approval/manifest.json').version
       await app.evaluate(
@@ -887,7 +896,7 @@ async function run() {
     console.log(
       '✓ Sent a configured slash command and queued prompt, blocked remote Markdown images',
     )
-    await require('./message-copy-ui.cjs')({ page, button, input, send })
+    await require('./message-copy-ui.cjs')(fixture)
     await page.screenshot({ path: path.join(output, 'message-copy.png'), scale: 'css' })
     await require('./chat-files-ui.cjs')({ page, app, data, input, button, output, send })
     assert.equal(hits, 0)

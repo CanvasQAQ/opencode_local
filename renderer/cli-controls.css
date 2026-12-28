@@ -1,18 +1,3 @@
-.cliActivity > span,
-[data-cli] .tool summary > span,
-[data-cli] .tool.summaryOnly > span {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.cliActivity time,
-.cliActivity small {
-  flex-shrink: 0;
-  font-variant-numeric: tabular-nums;
-}
-.cliActivity time {
-  margin-left: auto;
-}
 .messageActions .usePlan {
   padding: 4px 7px;
   font-size: 12px;

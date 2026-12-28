@@ -1,11 +1,28 @@
 const assert = require('node:assert/strict')
+const path = require('node:path')
 
-module.exports = async function checkMessageCopy({ page, button, input, send }) {
+module.exports = async function checkMessageCopy({ page, button, input, send, output }) {
   await send('这个项目的入口文件导出了什么？')
   const reply = page.locator('article.assistant').filter({ hasText: '文件中没有默认导出' })
+  await reply.waitFor()
+  await button('停止生成').waitFor({ state: 'hidden' })
+  const activity = reply.locator('details.turnActivity > summary')
+  assert.match(await activity.innerText(), /执行过程.*2 次调用/s)
+  assert.doesNotMatch(
+    await page.locator('.transcript').innerText(),
+    /已思考|我再核对|rg -n export|read src/,
+  )
+  assert.equal(await reply.getByRole('button', { name: '管理消息' }).count(), 1)
+  await page.screenshot({ path: path.join(output, 'opencode-compact.png'), scale: 'css' })
+  await activity.press('Enter')
+  await reply.getByText('我再核对一下导出的名称。').waitFor()
+  const calls = reply.locator('.turnActivity .tool')
+  assert.equal(await calls.count(), 2)
+  assert.match(await calls.first().innerText(), /read.*src\/index\.js/)
+  assert.match(await calls.last().innerText(), /rg -n export/)
+  await page.screenshot({ path: path.join(output, 'opencode-trace.png'), scale: 'css' })
   const summary = reply.locator('details.reasoning > summary')
   await summary.waitFor()
-  await button('停止生成').waitFor({ state: 'hidden' })
   assert.equal(await summary.innerText(), '已思考')
   const arrow = summary.locator('.disclosureArrow')
   const direction = () => arrow.evaluate((el) => getComputedStyle(el).transform)
@@ -16,6 +33,9 @@ module.exports = async function checkMessageCopy({ page, button, input, send }) 
   await summary.press('Space')
   assert.equal(await summary.evaluate((el) => document.activeElement === el), true)
   assert.equal(await direction(), 'none')
+  await activity.press('Space')
+  assert.equal(await summary.isVisible(), false)
+  assert.equal(await reply.getByText(/文件中没有默认导出/).isVisible(), true)
   const js = 'const text = "<tag> & 中文"\nif (text) {\n  console.log(text)\n}'
   const sample = [
     '复制片段测试 `git status --short`',
@@ -107,6 +127,8 @@ module.exports = async function checkMessageCopy({ page, button, input, send }) 
     assert.equal(await page.evaluate(() => window.fragment.value), 'git status --short')
     await message.locator('table').getByRole('button', { name: '复制行内代码' }).click()
     assert.equal(await page.evaluate(() => window.fragment.value), 'a & b')
+    const tools = message.locator('details.turnActivity > summary')
+    await tools.click()
     await message.locator('details.tool summary').click()
     await copy('复制工具输入').click()
     assert.equal(
@@ -119,6 +141,7 @@ module.exports = async function checkMessageCopy({ page, button, input, send }) 
       'export const hello = "Hello, world!"\n',
     )
     await message.locator('details.tool summary').click()
+    await tools.click()
     await copy('复制消息').click()
     assert.equal(await page.evaluate(() => window.fragment.value), '收到：' + sample)
     await page.evaluate(() => {

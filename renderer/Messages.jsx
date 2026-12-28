@@ -1,7 +1,7 @@
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import lockManager from './permission-lock.cjs'
-import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   Brain,
   CircleAlert,
@@ -15,6 +15,7 @@ import {
   ShieldCheck,
   Terminal,
   LoaderCircle,
+  ListChecks,
 } from 'lucide-react'
 import ChatFiles, { ChatText, ChatAttachment, ToolFile } from './ChatFiles'
 import { messagesBefore } from '@/sync/message-ordering'
@@ -24,7 +25,7 @@ import { post } from './sync'
 import { LocalRows } from './LocalRows'
 import { initialHistorySize } from './history.mjs'
 import { copyContent } from './message-copy'
-import { messageParts } from './message-parts.mjs'
+import { formatDuration, groupTurns, hasLiveActivity, turnSummary } from './turn-activity.mjs'
 import { ConsultationRecord } from './Consultation'
 import { readRecord } from './consultation-api.mjs'
 export function Icon({ icon: Glyph, title, active, ...rest }) {
@@ -73,10 +74,11 @@ const toolStatus = {
   ended: '已结束',
   stopped: '已停止',
 }
-function Part({ part, user, navigate, turn, complete, last }) {
+function Part({ part, user, navigate, turn, complete, last, onlyThought }) {
   if (part.type === 'text' && part.text)
     return <ChatText text={part.text} user={user} turn={turn} preview={!user && complete} />
   if (part.type === 'reasoning' && !user) {
+    if (onlyThought) return <ChatText text={part.text} turn={turn} />
     const live = last && !complete && !part.closed && !part.time?.end
     const seconds = Math.round((part.time?.end - part.time?.start) / 1000)
     const label = live ? '思考中' : seconds > 0 ? '已思考 ' + seconds + ' 秒' : '已思考'
@@ -108,68 +110,57 @@ function Part({ part, user, navigate, turn, complete, last }) {
   if (part.type === 'tool') {
     const s = part.state || {},
       sub = s.metadata?.sessionId || s.metadata?.sessionID
+    const status = complete && ['running', 'pending'].includes(s.status) ? 'ended' : s.status
     const title = [part.tool, s.title || s.input?.command || s.input?.filePath]
       .filter(Boolean)
       .join('  ')
     return (
-      <>
-        <DeferredDetails
-          className="tool"
-          summaryOnly={part.summaryOnly}
-          summary={
-            <>
-              {s.status === 'running' ? (
-                <LoaderCircle size={14} className="spin" />
-              ) : (
-                <Terminal size={15} />
-              )}
-              <span title={title}>{title}</span>
-              <small className={s.status === 'error' ? 'error' : undefined}>
-                {toolStatus[s.status] || s.status}
-              </small>
-            </>
-          }
-        >
-          {sub && (
-            <button onClick={() => navigate(sub)}>
-              打开子会话 <ChevronRight size={13} />
-            </button>
-          )}
-          {part.file && <ToolFile path={part.file} turn={turn} />}
-          <ToolBlock label="复制工具输入" value={s.input} json />
-          {(s.output || s.error) && (
-            <ToolBlock
-              label={s.error ? '复制工具错误' : '复制工具输出'}
-              value={s.error || s.output}
-            />
-          )}
-        </DeferredDetails>
-        {Array.isArray(s.attachments) &&
-          s.attachments.map((file, i) =>
-            file?.url || file?.source?.path ? (
-              <ChatAttachment key={file.id || i} part={file} turn={turn} />
-            ) : null,
-          )}
-      </>
+      <DeferredDetails
+        className="tool"
+        summaryOnly={part.summaryOnly}
+        summary={
+          <>
+            {status === 'running' ? (
+              <LoaderCircle size={14} className="spin" />
+            ) : (
+              <Terminal size={15} />
+            )}
+            <span title={title}>{title}</span>
+            <small className={status === 'error' ? 'error' : undefined}>
+              {toolStatus[status] || status}
+            </small>
+          </>
+        }
+      >
+        {sub && (
+          <button onClick={() => navigate(sub)}>
+            打开子会话 <ChevronRight size={13} />
+          </button>
+        )}
+        {part.file && <ToolFile path={part.file} turn={turn} />}
+        <ToolBlock label="复制工具输入" value={s.input} json />
+        {(s.output || s.error) && (
+          <ToolBlock
+            label={s.error ? '复制工具错误' : '复制工具输出'}
+            value={s.error || s.output}
+          />
+        )}
+      </DeferredDetails>
     )
   }
   return null
 }
-function Message({
-  m,
-  parts,
-  complete,
+function MessageActions({
+  item: { m, parts, complete },
+  visible,
+  record,
   action,
   edit,
-  navigate,
   manage,
   messageButton,
-  messageContext,
   onUsePlan,
 }) {
   const user = m.role === 'user'
-  const record = user && readRecord(parts)
-  const visible = useMemo(() => messageParts(parts, user, complete), [parts, user, complete])
   const text = record
     ? record.rounds.map(({ question, answer }) => question + '\n' + answer).join('\n\n')
     : visible
@@ -187,81 +178,176 @@ function Message({
     />
   )
   return (
-    <article
-      data-message={m.id}
-      data-cli={m.cli ? true : undefined}
-      aria-label={author}
-      onContextMenu={(e) => messageContext?.(e, m)}
-      className={user ? 'user' : 'assistant'}
-    >
+    <footer className="row messageActions">
+      {!user && copy}
+      {onUsePlan && complete && !m.error && (m.cli?.hasPlan || m.cli?.mode === 'plan') && (
+        <button
+          type="button"
+          className="usePlan"
+          onClick={onUsePlan}
+          title="切换到 Agent 并准备执行指令"
+        >
+          转到 Agent
+        </button>
+      )}
+      {user && !record && edit && (
+        <>
+          <Icon title="编辑并重新发送" icon={Pencil} onClick={() => edit(text, parts)} />
+          <Icon title="重试此消息" icon={RotateCcw} onClick={() => edit(text, parts, true)} />
+        </>
+      )}
+      {action && <Icon title="从此处分叉" icon={GitFork} onClick={() => action('fork', m.id)} />}
+      {user && action && (
+        <Icon title="撤销至此消息" icon={Undo2} onClick={() => action('revert', m.id)} />
+      )}
+      {messageButton?.(m)}
+      {manage && (
+        <Icon
+          title="管理消息"
+          icon={Ellipsis}
+          onClick={() => manage({ action: '修改消息片段', messageID: m.id, parts })}
+        />
+      )}
+      {user && copy}
+      <span className={m.cli ? 'cliMeta' : undefined}>
+        {!user && author}
+        {m.cli &&
+          [m.cli.mode, m.cli.actualModel || m.cli.model]
+            .filter(Boolean)
+            .map((name, i) => <span key={i}> · {name}</span>)}
+        {m.time?.created && (
+          <time>
+            {new Date(m.time.created).toLocaleTimeString([], {
+              hour: '2-digit',
+              minute: '2-digit',
+            })}
+          </time>
+        )}
+      </span>
+    </footer>
+  )
+}
+
+// A turn can contain several server messages. Keep each message's actions
+// with its visible body, or inside the disclosure for process-only steps.
+function Message({ item, trace, grouped, actions, onUsePlan }) {
+  const { m, parts, complete, body, activity, visible } = item
+  const user = m.role === 'user'
+  const record = user && readRecord(parts)
+  const processOnly = !user && !body.length && !m.error && activity.length > 0
+  const shown = trace ? activity : body
+  if (trace ? !activity.length : processOnly) return null
+  if (!user && !trace && !shown.length && !m.error && !complete) return null
+  const content = (
+    <>
       {record ? (
         <ConsultationRecord {...record} />
       ) : (
-        visible.map((p, i) => (
+        shown.map((p, i) => (
           <Part
             key={p.id || i}
             part={p}
             user={user}
-            navigate={navigate}
+            navigate={actions.navigate}
             turn={m.id}
             complete={complete}
-            last={i === visible.length - 1}
+            last={p === visible.at(-1)}
+            onlyThought={!grouped && activity.length === 1}
           />
         ))
       )}
-      {m.error && (
+      {!trace && m.error && (
         <p className="row error">
           <CircleAlert size={15} />
           {m.error.data?.message || m.error.name}
         </p>
       )}
-      <footer className="row messageActions">
-        {!user && copy}
-        {onUsePlan && complete && !m.error && (m.cli?.hasPlan || m.cli?.mode === 'plan') && (
-          <button
-            type="button"
-            className="usePlan"
-            onClick={onUsePlan}
-            title="切换到 Agent 并准备执行指令"
-          >
-            转到 Agent
-          </button>
-        )}
-        {user && !record && edit && (
-          <>
-            <Icon title="编辑并重新发送" icon={Pencil} onClick={() => edit(text, parts)} />
-            <Icon title="重试此消息" icon={RotateCcw} onClick={() => edit(text, parts, true)} />
-          </>
-        )}
-        {action && <Icon title="从此处分叉" icon={GitFork} onClick={() => action('fork', m.id)} />}
-        {user && action && (
-          <Icon title="撤销至此消息" icon={Undo2} onClick={() => action('revert', m.id)} />
-        )}
-        {messageButton?.(m)}
-        {manage && (
-          <Icon
-            title="管理消息"
-            icon={Ellipsis}
-            onClick={() => manage({ action: '修改消息片段', messageID: m.id, parts })}
-          />
-        )}
-        {user && copy}
-        <span className={m.cli ? 'cliMeta' : undefined}>
-          {!user && author}
-          {m.cli &&
-            [m.cli.mode, m.cli.actualModel || m.cli.model]
-              .filter(Boolean)
-              .map((name, i) => <span key={i}> · {name}</span>)}
-          {m.time?.created && (
-            <time>
-              {new Date(m.time.created).toLocaleTimeString([], {
-                hour: '2-digit',
-                minute: '2-digit',
-              })}
-            </time>
-          )}
-        </span>
-      </footer>
+      {trace === processOnly && (
+        <MessageActions
+          item={item}
+          visible={user ? visible : shown}
+          record={record}
+          {...actions}
+          onUsePlan={onUsePlan}
+        />
+      )}
+    </>
+  )
+  // Keep the same trace wrapper when a second OpenCode step arrives. Replacing
+  // it would close any inner details the user opened while the first step ran.
+  if (!grouped && !trace) return content
+  return (
+    <div
+      data-entry={m.id}
+      onContextMenu={grouped ? (e) => actions.messageContext?.(e, m) : undefined}
+    >
+      {content}
+    </div>
+  )
+}
+
+function ActivityLabel({ turn, running, hint, started }) {
+  // Before the first tool or thought there is no detail to open yet.
+  const summary = turn
+    ? turnSummary(turn, Date.now(), running)
+    : { live: true, duration: formatDuration(Date.now() - started) }
+  const { label, count, changedFiles, failed, stopped, parallel, live, duration } = summary
+  // Tick just this label. Streaming and elapsed time must not remount an
+  // expanded tool or re-render a long transcript every second.
+  const [, tick] = useState(0)
+  useEffect(() => {
+    if (!live) return
+    const timer = setInterval(() => tick((n) => n + 1), 1000)
+    return () => clearInterval(timer)
+  }, [live])
+  const Icon = live ? LoaderCircle : failed ? CircleAlert : ListChecks
+  return (
+    <>
+      <Icon size={15} className={live ? 'spin' : undefined} aria-hidden="true" />
+      <span role={live ? 'status' : undefined}>
+        {(live && hint) || label}
+        {live && !hint && parallel > 1 && ' · ' + parallel + ' 项并行'}
+        {!live && count > 0 && ' · ' + count + ' 次调用'}
+        {!live && changedFiles > 0 && ' · 修改了 ' + changedFiles + ' 个文件'}
+        {failed > 0 && <span className="error"> · {failed} 次失败</span>}
+        {stopped && !turn.items.at(-1).m.error && ' · 已停止'}
+      </span>
+      {duration && <time>· {duration}</time>}
+    </>
+  )
+}
+
+function Turn({ turn, running, hint, onUsePlan, ...actions }) {
+  const { items } = turn
+  const { m } = items[0]
+  const user = m.role === 'user'
+  const grouped = items.length > 1
+  const messages = (trace) =>
+    items.map((item) => (
+      <Message
+        key={item.m.id}
+        {...{ item, trace, grouped, actions }}
+        onUsePlan={item === items.at(-1) ? onUsePlan : undefined}
+      />
+    ))
+  return (
+    <article
+      data-message={m.id}
+      data-turn={turn.key}
+      data-cli={m.cli ? true : undefined}
+      aria-label={user ? '你' : m.agent || 'OpenCode'}
+      onContextMenu={grouped ? undefined : (e) => actions.messageContext?.(e, m)}
+      className={user ? 'user' : 'assistant'}
+    >
+      {turn.hasActivity && (
+        <DeferredDetails
+          className="turnActivity"
+          summary={<ActivityLabel {...{ turn, running, hint }} />}
+        >
+          <div className="turnSteps">{messages(true)}</div>
+        </DeferredDetails>
+      )}
+      {messages(false)}
     </article>
   )
 }
@@ -293,7 +379,7 @@ function OlderMessage({ viewport, ...props }) {
   }, [viewport])
   return (
     <div ref={ref} className="olderMessage" style={{ height: height ?? 'auto' }}>
-      {height === null && <Message {...props} />}
+      {height === null && <Turn {...props} />}
     </div>
   )
 }
@@ -308,6 +394,11 @@ export function Transcript({
   localHistory,
   onUsePlan,
   onMention,
+  busy,
+  hint,
+  taskRunning,
+  waiting,
+  phase,
   history,
   disk,
   route,
@@ -326,6 +417,17 @@ export function Transcript({
     sticky = useRef(saved?.sticky ?? true),
     anchor = useRef()
   const [limit, setLimit] = useState(saved?.limit || initialHistorySize)
+  const [partsCache] = useState(() => new WeakMap())
+  const turns = groupTurns(
+    rows.slice(-limit).map((m) => ({
+      m,
+      parts: d.part[m.id] || [],
+      complete: d.session_status[id]?.type === 'idle',
+    })),
+    partsCache,
+  )
+  const tail = turns.at(-1)
+  const running = busy && !waiting && hasLiveActivity(tail)
   const canPage = online || localHistory
   const expandable = rows.length > limit || (canPage && page && !page.complete) || preview?.more
   const lastTop = useRef(0)
@@ -350,7 +452,7 @@ export function Transcript({
     const item = anchor.current
     if (item && !loading) {
       const old = Array.from(el.querySelectorAll('[data-message]')).find(
-        (node) => node.dataset.message === item.id,
+        (node) => (node.dataset.turn || node.dataset.message) === item.id,
       )
       el.scrollTop += old
         ? old.getBoundingClientRect().top - item.top
@@ -366,7 +468,7 @@ export function Transcript({
     anchor.current = {
       height: el.scrollHeight,
       limit,
-      id: old?.dataset.message,
+      id: old?.dataset.turn || old?.dataset.message,
       top: old?.getBoundingClientRect().top,
     }
     if (preview?.more) await disk.read(id, true)
@@ -430,27 +532,63 @@ export function Transcript({
               </div>
             )
           )}
-          {rows.slice(-limit).map((m, index, visible) => {
-            const Row = visible.length - index > initialHistorySize ? OlderMessage : Message
+          {turns.map((turn, index) => {
+            const Row = turns.length - index > initialHistorySize ? OlderMessage : Turn
             return (
               <Row
                 viewport={ref}
-                key={m.id}
-                m={m}
-                onUsePlan={index === visible.length - 1 ? onUsePlan : undefined}
-                parts={d.part[m.id] || []}
-                complete={!!m.time?.completed || !!m.error || d.session_status[id]?.type === 'idle'}
+                key={turn.key}
+                turn={turn}
+                running={turn.last && !!running}
+                hint={hint}
+                onUsePlan={turn.last ? onUsePlan : undefined}
                 {...actions}
               />
             )
           })}
+          {busy && !running && (!waiting || hint) && !taskRunning && (
+            <div className="running row">
+              <ActivityLabel
+                hint={hint || phase || '正在执行'}
+                started={
+                  tail?.live
+                    ? (tail.items[0].m.cli?.started ?? tail.items[0].m.time?.created)
+                    : undefined
+                }
+              />
+            </div>
+          )}
         </div>
       </ChatFiles>
     </div>
   )
 }
+// Some OpenCode versions send only patterns and a tool reference. Keep the
+// original command in the approval even when the trace has never been opened.
+function approvalText(item, toolParts) {
+  let command = item.metadata?.command
+  if (!command && item.permission === 'bash' && item.tool?.callID) {
+    const tool = toolParts?.find(
+      (p) =>
+        p.type === 'tool' &&
+        p.sessionID === item.sessionID &&
+        p.messageID === item.tool.messageID &&
+        p.callID === item.tool.callID,
+    )
+    if (typeof tool?.state?.input?.command === 'string') command = tool.state.input.command
+  }
+  const patterns = getVisiblePermissionPatterns(item.patterns || [], command)
+  // Avoid echoing the same chain line by line. Distinct scope patterns stay visible.
+  if (patterns.length > 1 && typeof command === 'string') {
+    const steps = command.split('&&').map((s) => s.trim())
+    if (steps.length === patterns.length && steps.every((s, i) => s === patterns[i])) return command
+  }
+  return [command, ...patterns].filter(Boolean).join('\n') || JSON.stringify(item.metadata, null, 2)
+}
+
 export function Approval({
   item,
+  toolParts,
   responses,
   api,
   report,
@@ -471,7 +609,6 @@ export function Approval({
   const key = lockManager.keyOf(directory, item)
   const lock = attempts.get(key)
   const busy = sending || (!ask && (lock?.posting || lock?.done))
-  const command = item.metadata?.command
   const submit = async (mode) => {
     if (!ask && !lockManager.claimManual(attempts, key)) return
     setBusy(true)
@@ -548,11 +685,7 @@ export function Approval({
             </div>
           ))
         ) : (
-          <pre>
-            {[command, ...getVisiblePermissionPatterns(item.patterns || [], command)]
-              .filter(Boolean)
-              .join('\n') || JSON.stringify(item.metadata, null, 2)}
-          </pre>
+          <pre>{approvalText(item, toolParts)}</pre>
         )}
       </div>
       <div className="row end approval-actions">

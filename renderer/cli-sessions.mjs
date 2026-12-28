@@ -1,7 +1,6 @@
 import { cliEngine } from '../desktop/engines.cjs'
 import { draftOf, hasUnsentWork } from './outbox.mjs'
 import { clearMessages } from './history.mjs'
-import { textRecord } from './local-history.mjs'
 import { createCliTurn } from './cli-turn.mjs'
 
 // One controller per host + canonical directory, independent of the active
@@ -337,7 +336,9 @@ export function createCliSessions(project) {
         reply.error = { name: result.stopped ? '已停止' : result.error || '未收到执行结果' }
       } else {
         session.time.updated = reply.time.completed = Date.now()
-        cache(session, reply, textRecord(d, reply.id))
+        // A reloaded CLI conversation has no tool boundaries. Save the
+        // confirmed answer so progress notes won't reappear as its preface.
+        cache(session, reply, result.text)
         project.d.reminders?.completeLocal(id)
       }
       if (!result.stopped && project.current() !== id) {
