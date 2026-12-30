@@ -22,6 +22,7 @@ const { createConnectionTests } = require('./connection-test.cjs')
 const { ConnectionError } = require('./ssh.cjs')
 const { createAgentRuns } = require('./agent-runs.cjs')
 const { pluginData } = require('./plugin-data.cjs')
+const { createPluginHost } = require('./plugin-host.cjs')
 const { createPlugins } = require('./plugins.cjs')
 const { createLocalCache } = require('./local-cache.cjs')
 const { createStore } = require('./store.cjs')
@@ -68,6 +69,8 @@ async function start() {
     log: connectionLog,
   })
   const plugins = createPlugins(app.getPath('userData'), require('../build/bundled-plugins.json'))
+  const confirm = (options) => dialog.showMessageBox(win, options)
+  const pluginHost = createPluginHost(confirm)
   connections = createConnections({
     store,
     record: connectionLog.record,
@@ -75,9 +78,10 @@ async function start() {
     plugins,
     status: (state) => {
       agents.invalidate(state.id, state.route)
+      pluginHost.invalidate()
       if (!win?.isDestroyed()) win?.webContents.send('status', state)
     },
-    confirm: (options) => dialog.showMessageBox(win, options),
+    confirm,
     prune: () => cache?.prune(),
   })
   cache = createLocalCache({ dir: app.getPath('userData'), store, connections })
@@ -221,10 +225,11 @@ async function start() {
     note.show()
   }
   wc.setWindowOpenHandler(() => ({ action: 'deny' }))
-  // A CLI turn has one renderer subscriber. Never orphan it on a reload/crash.
-  wc.on('render-process-gone', agents.cancelAll)
-  wc.on('did-navigate', agents.cancelAll)
-  wc.on('destroyed', agents.cancelAll)
+  // Neither a CLI turn nor a Worker grant can survive the owning renderer.
+  for (const event of ['render-process-gone', 'did-navigate', 'destroyed']) {
+    wc.on(event, agents.cancelAll)
+    wc.on(event, pluginHost.cancelAll)
+  }
   wc.on('will-prevent-unload', (event) => {
     const choice = dialog.showMessageBoxSync(win, {
       type: 'warning',
@@ -362,6 +367,7 @@ async function start() {
           )
             throw Error('请先连接该主机')
           store.workspace(data.id, data)
+          pluginHost.invalidate()
           if (previous.some((p) => !data.projects.includes(p))) {
             agents.invalidate(data.id, connections.get(data.id)?.state.route, data.projects)
             await cache.prune()
@@ -418,23 +424,28 @@ async function start() {
               valid: () => host.gateway === active && currentGateway(data) === active,
             })
           }
-          if (data.action === 'settings' || data.action === 'data') {
+          if (data.action === 'host-stop') return pluginHost.stop(data.instanceID)
+          if (['settings', 'data', 'host'].includes(data.action)) {
             const lookup = () =>
               plugins.status().find((p) => p.enabled && p.digest && p.digest === data.digest)
             const plugin = lookup()
             const host = connections.get(data.id)
             const gateway = host?.gateway
-            const valid = () =>
-              !!lookup() &&
-              !!gateway &&
-              host.gateway === gateway &&
-              ((data.action === 'settings' && !data.route) || data.route === host.state.route) &&
-              store.read().profiles.find((p) => p.id === data.id)?.workspace.directory ===
-                data.directory
-            if (!plugin || !valid()) throw Error('插件或连接已变化，请重新打开设置')
-            return await pluginData(plugin, data, store, destination, valid)
+            const activeProfile = () => {
+              if (!gateway || host.gateway !== gateway || !lookup()) return
+              if ((data.action !== 'settings' || data.route) && data.route !== host.state.route)
+                return
+              const profile = store.read().profiles.find((p) => p.id === data.id)
+              if (profile?.workspace.directory === data.directory) return profile
+            }
+            if (plugin && data.action === 'host')
+              return await pluginHost.handle(plugin, data, host, activeProfile)
+            if (!plugin || !activeProfile()) throw Error('插件、项目或连接已变化，请重试')
+            return await pluginData(plugin, data, store, destination, () => !!activeProfile())
           }
-          return await plugins.manage(data, dialog, win)
+          const result = await plugins.manage(data, dialog, win)
+          pluginHost.invalidate()
+          return result
         }
         case 'forget':
           if (connections.get(data)) throw Error('请先断开该主机')
@@ -462,6 +473,8 @@ async function start() {
         }
       if (action === 'plugin' && data?.action === 'remote')
         return { error: '远端插件操作失败，请检查连接后重新检测' }
+      if (action === 'plugin' && data?.action === 'host')
+        return { error: '主机请求失败，请检查 SSH 连接和远端 Python 3 环境' }
       if (action === 'previewImage' || action === 'checkImage')
         return { error: '图片读取失败，请检查连接和文件' }
       if (action === 'saveImage') return { error: '保存图片失败，请检查本地保存位置' }

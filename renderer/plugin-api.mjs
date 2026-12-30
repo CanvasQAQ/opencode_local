@@ -1,4 +1,5 @@
 import lock from './permission-lock.cjs'
+import { validateHostRequest } from '../desktop/plugin-manifest.cjs'
 import { replyPermission } from './permission-reply.mjs'
 
 // Nothing from the workspace crosses into a worker except these explicit projections.
@@ -70,6 +71,8 @@ const eventReads = new Map([
   ['settings.changed', null],
 ])
 export function allowedEvent(p, name) {
+  if (name === 'host.changed')
+    return !!p.host && p.permissions.some((key) => key.startsWith('host.'))
   const key = eventReads.get(name)
   return p.permissions.includes('events') && (key === null || p.permissions.includes(key))
 }
@@ -149,6 +152,15 @@ export function request(plugin, host, method, args, consume) {
     if (!plugin.permissions.includes(key)) throw Error('插件未获得权限 ' + key)
   }
   switch (method) {
+    case 'host.current':
+    case 'host.authorize':
+    case 'host.readText':
+    case 'host.stat':
+    case 'host.exec':
+    case 'host.fetch':
+      validateHostRequest(plugin, method, args)
+      if (method === 'host.authorize') consume()
+      return host.queryHost(method, args)
     case 'projects.current':
       requirePermission('project.read')
       return { directory }

@@ -36,6 +36,18 @@ function workerMain(start) {
     })
   }
   const api = {
+    host: {
+      onChange(callback) {
+        if (typeof callback !== 'function') throw Error('主机回调无效')
+        return api.events.on('host.changed', callback)
+      },
+      exec(program, args = []) {
+        return request('host.exec', program, args)
+      },
+      fetch(url, options = {}) {
+        return request('host.fetch', url, options)
+      },
+    },
     status: {
       create(options) {
         const id = options?.id
@@ -77,6 +89,10 @@ function workerMain(start) {
     },
   }
   for (const method of [
+    'host.current',
+    'host.authorize',
+    'host.readText',
+    'host.stat',
     'projects.current',
     'sessions.current',
     'sessions.list',

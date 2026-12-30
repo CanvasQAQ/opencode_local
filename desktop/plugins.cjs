@@ -111,6 +111,8 @@ function confirmation(info, { old, directory, enable = false }) {
       directory && '开发目录：' + directory,
       enable && info.runtime === 'native' && info.description,
       risk,
+      info.host &&
+        '插件可获知当前主机和 SSH 用户名。允许后台访问文件、运行命令或发起网络请求前将另行确认。',
       '请只安装你信任的插件。',
       info.server && '含服务端脚本。部署到远端项目时将单独确认。停用或移除本地包不会卸载远端脚本。',
       old && '将替换已安装的「' + old.info.name + '」' + old.info.version,

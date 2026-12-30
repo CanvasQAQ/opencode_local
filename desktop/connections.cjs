@@ -538,6 +538,10 @@ function createHost(
     },
     retryProfile,
     manage,
+    hostRequest(request, signal) {
+      if (!gateway || disposed || serviceBusy) throw Error('主机连接暂不可用')
+      return ssh.hostRequest(request, signal)
+    },
     async runAgent(request, onLine, signal) {
       try {
         return await ssh.runAgent(request, onLine, signal)

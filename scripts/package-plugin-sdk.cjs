@@ -15,6 +15,8 @@ const files = [
   'plugin-sdk/examples/session-summary/index.js',
   'plugin-sdk/examples/status-demo/manifest.json',
   'plugin-sdk/examples/status-demo/index.js',
+  'plugin-sdk/examples/host-status/manifest.json',
+  'plugin-sdk/examples/host-status/index.js',
   'modules/context-images/manifest.json',
   'modules/context-images/index.js',
   'modules/context-images/server.js',

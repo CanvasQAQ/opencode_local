@@ -13,6 +13,7 @@ const { waitSeconds } = require('./connection-timeout.cjs')
 const { diagnosis, requestInfo, causeName } = require('./gateway-diagnostics.cjs')
 const { observeError } = require('./http-diagnostics.cjs')
 const { runAgentProcess } = require('./agent-process.cjs')
+const { HostChannel } = require('./host-channel.cjs')
 const { diagnoseSession } = require('./ssh-diagnostics.cjs')
 
 const SSH =
@@ -351,7 +352,7 @@ function ssh(
   session,
   flags,
   command,
-  { onOutput, onDiagnostic, outputLimit, user = session.profile.user } = {},
+  { onOutput, onDiagnostic, outputLimit, lineLimit, user = session.profile.user } = {},
 ) {
   const { host, sshPort } = session.profile
   const { stage } = session
@@ -419,7 +420,13 @@ function ssh(
         }
       }
       const lines = (tail + chunk).split(/\r?\n/)
-      tail = lines.pop().slice(-(outputLimit || 2048))
+      // Persistent channels have a limit per reply, not across all requests.
+      if (lineLimit && lines.some((line) => line.length > lineLimit)) {
+        diagnostic = fail('SSH_OUTPUT_LIMIT', '远端响应过大，请检查 SSH 环境。', stage)
+        child.kill('SIGKILL')
+        return
+      }
+      tail = lines.pop().slice(-(lineLimit || outputLimit || 2048))
       for (const line of lines) reader(line)
     })
     stream.once('end', () => {
@@ -970,6 +977,16 @@ class SshConnection extends EventEmitter {
       onLine,
       AbortSignal.any([session.signal, signal]),
     )
+  }
+  async hostRequest(request, signal) {
+    const session = this.#session
+    if (!session?.online || session.signal.aborted)
+      throw fail('OFFLINE', '请先连接远端服务', 'tunnel')
+    session.hostChannel ??= new HostChannel(
+      (command, options) => ssh(session, ['-o', 'ClearAllForwardings=yes'], command, options),
+      session.signal,
+    )
+    return session.hostChannel.request(request, signal)
   }
   async pluginFile(request) {
     const session = this.#session

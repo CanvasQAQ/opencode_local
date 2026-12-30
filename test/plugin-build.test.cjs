@@ -62,6 +62,7 @@ test('project CLI and SDK produce identical packages for examples and external d
   for (const [target, folder] of [
     ['session-summary', example],
     ['status-demo', path.join(sdk, 'examples/status-demo')],
+    ['host-status', path.join(sdk, 'examples/host-status')],
     [external, external],
   ]) {
     execFileSync(process.execPath, [cli, target], { cwd })
@@ -73,6 +74,7 @@ test('project CLI and SDK produce identical packages for examples and external d
     assert.equal(info.id, plugin.id)
     assert.equal(info.runtime, 'worker')
     assert.deepEqual(info.permissions, plugin.permissions)
+    if (target === 'host-status') assert.deepEqual(info.host.files, ['/proc/meminfo'])
   }
 })
 
@@ -125,7 +127,62 @@ test('packing detects syntax errors, never runs source, blocks native slots and 
   assert.throws(() => write(Buffer.alloc(0), '../outside', '1.0.0', folder), /version/)
 })
 
-// Exercise the two trusted samples with mock callbacks. The packer never executes user code.
+// Exercise the trusted samples with mock callbacks. The packer never executes user code.
+test('host status waits for consent, skips overlapping polls and recovers after a failed read', async () => {
+  const plugin = readWorker(path.join(sdk, 'examples/host-status'))
+  let poll, change, item, result
+  let reads = 0
+  const commands = new Map()
+  const host = { authorized: false }
+  const activate = vm.runInNewContext(plugin.script + '\nactivate', {
+    setInterval(callback, ms) {
+      assert.equal(ms, 60000)
+      poll = callback
+    },
+  })
+  await activate({
+    commands: { register: (id, command) => commands.set(id, command) },
+    status: {
+      create: () => ({
+        ready: Promise.resolve(),
+        update: (patch) => {
+          item = patch
+        },
+      }),
+    },
+    host: {
+      onChange: (fn) => {
+        change = fn
+      },
+      current: async () => host,
+      readText: async (file) => {
+        assert.equal(file, '/proc/meminfo')
+        reads++
+        return result
+      },
+    },
+  })
+  await change(host)
+  await poll()
+  assert.equal(reads, 0)
+  assert.equal(item.onClick.content.at(-1).command, 'authorize')
+  let finish
+  result = new Promise((resolve) => (finish = resolve))
+  host.authorized = true
+  const pending = change(host)
+  await poll()
+  await commands.get('refresh')()
+  assert.equal(reads, 1)
+  finish('MemTotal: 1024 kB\n')
+  await pending
+  assert.equal(item.icon.type, 'text')
+  result = 'MemTotal: 1024 kB\nMemAvailable: 512 kB\n'
+  await poll()
+  assert.equal(reads, 2)
+  assert.equal(item.icon.value, 50)
+  assert.equal(item.onClick.content.at(-1).command, 'refresh')
+})
+
 function sample(folder, methods) {
   const plugin = readWorker(folder)
   const commands = new Map()

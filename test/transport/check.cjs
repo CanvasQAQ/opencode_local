@@ -15,6 +15,7 @@ const { createStore } = require('../../desktop/store.cjs')
 const { createConnectionTests } = require('../../desktop/connection-test.cjs')
 const { SshConnection } = require('../../desktop/ssh.cjs')
 const { command: agentCommand } = require('../../desktop/agent-process.cjs')
+const { command: hostCommand } = require('../../desktop/host-channel.cjs')
 const { inspectCursor } = require('../../desktop/cursor-models.cjs')
 const { cursorTurn } = require('../../desktop/cursor-agent.cjs')
 const { buildConfig } = require('../../scripts/build-config.cjs')
@@ -55,6 +56,7 @@ async function test() {
   let syntheticLinux = false
   let stopCheck
   let agentShell = '/bin/sh'
+  let hostChannels = 0
   const connections = new Set()
   const shells = new Set()
   const servicePids = new Set()
@@ -105,7 +107,8 @@ async function test() {
       const session = accept()
       session.on('exec', (acceptExec, rejectExec, info) => {
         const plugin = info.command === 'python3 -I -'
-        const agent = info.command === agentCommand
+        if (info.command === hostCommand) hostChannels++
+        const agent = info.command === agentCommand || info.command === hostCommand
         if (!agent && !plugin && info.command !== 'sh -s') return rejectExec()
         const stream = acceptExec()
         const shell = agent ? agentShell : '/bin/sh'
@@ -319,6 +322,31 @@ async function test() {
       first,
     )
     console.log('✓ SSH plugin check, install, long header, conflict and removal')
+    // Exercise the same helper over the system SSH client. All reads, command
+    // output and HTTP traffic stay inside this temporary loopback fixture.
+    const call = (request) => ssh.hostRequest({ directory: cwd, ...request }, signal)
+    const sample = '状态.json'
+    fs.writeFileSync(path.join(cwd, sample), prompt)
+    assert.equal(hostChannels, 0)
+    const [text, stat, output, http] = await Promise.all([
+      call({ op: 'readText', path: sample }),
+      call({ op: 'stat', path: sample }),
+      call({ op: 'exec', program: 'pwd', args: [] }),
+      call({ op: 'fetch', method: 'GET', url: fixture.origin + '/global/health', headers: {} }),
+    ])
+    assert.equal(text, prompt)
+    assert.equal(stat.size, Buffer.byteLength(prompt))
+    assert.deepEqual(output, { code: 0, stdout: cwd + '\n', stderr: '' })
+    assert.equal(http.status, 200)
+    const loginCount = logins.length
+    for (let i = 0; i < 4; i++) {
+      fs.writeFileSync(path.join(cwd, sample), String(i))
+      assert.equal(await call({ op: 'readText', path: sample }), String(i))
+    }
+    assert.equal(hostChannels, 1)
+    assert.equal(logins.length, loginCount)
+    assert.equal((await fetch(origin + '/global/health')).status, 200)
+    console.log('✓ Host reads, stat, exec, HTTP and repeated polls reused one OpenSSH channel')
     let started = false
     const interrupted = assert.rejects(
       cli('模拟等待', new AbortController(), () => {

@@ -41,14 +41,15 @@ const icons = new Map(
 
 function useWorkers(host, plugins, reloads, source) {
   const workers = useRef(new Map())
-  const { d, id } = host.current
+  const { d, id, profileID, directory, api } = host.current
+  const route = api?.route
   useLayoutEffect(() => {
     const running = workers.current
     return () => {
       for (const w of running.values()) w.stop()
       running.clear()
     }
-  }, [])
+  }, [profileID, directory, route])
   useLayoutEffect(() => {
     const running = workers.current
     for (const [digest, worker] of running) {
@@ -65,7 +66,7 @@ function useWorkers(host, plugins, reloads, source) {
         host.current.report(p.name + ' · ' + e.message)
       }
     }
-  }, [plugins, reloads])
+  }, [plugins, reloads, profileID, directory, route])
   useLayoutEffect(() => {
     for (const w of workers.current.values()) w.sessionChanged(sessionInfo(host.current.current))
   }, [id, !!host.current.current])

@@ -236,6 +236,14 @@ Agent 回复中的图片路径滚动到附近时自动预览，支持项目相�
 
 试用时，在 **插件管理 → 从目录加载** 中选择 [status-demo](plugin-sdk/examples/status-demo)。点击进度环的 **自动演示**，可同时看到进度和趋势更新。所有数据由插件模拟，停用或卸载后停止更新。
 
+### 通过 SSH 读取主机信息
+
+普通插件可以通过 Align 的 `api.host` 读取指定文件、运行固定参数的命令，或从当前主机向指定地址发起 HTTP 请求。首次授权时请核对主机、项目和操作范围。授权后插件可以在后台重复执行这些操作。命令使用 SSH 账号的权限，可能修改文件或访问其他资源。请只授权可信插件。停用或重新加载插件、断开连接后，原授权失效。
+
+打开已连接的 Linux 项目，在 **插件管理 → 从目录加载** 选择 [host-status](plugin-sdk/examples/host-status)。点击左下角的 **主机内存 → 授权并刷新**，确认读取 `/proc/meminfo`。进度环每分钟更新一次，悬停可查看摘要，点击可查看详情或立即刷新。
+
+插件随在线的 OpenCode 项目启动。首次远端操作时，Align 为该连接建立一条专用 SSH 通道，同一连接的多个插件和后续刷新共用这条通道。远端需要 Python 3.7 或更新版本。整个过程无需部署服务端插件或重新加载 OpenCode。开发者可参考 [主机 API 与授权范围](plugin-sdk/README.md#从当前主机读取数据)。
+
 ### 服务端插件与上下文图片限制
 
 1. 连接服务器并打开项目，进入「插件管理 → 服务端」。如果尚未预装「上下文图片限制」，点击「从文件安装」并选择 `context-images-1.0.0.chamber-plugin`。导入本地包不会写入远端。
@@ -383,7 +391,7 @@ npm run test:transport
 | 设置和侧栏，共用一次启动 | `npm run test:ui -- navigation` |
 | 常规桌面回归，含多主机、长历史和离线恢复 | `npm run test:ui` |
 
-也可以在 `--` 后指定一个范围，如 `session`、`composer`、`connect`、`service`、`workbench`、`restore`、`reminders`、`todos`、`consultation`、`terminal`、`inspector`、`chat-files` 或 `message-copy`。可直接运行 `npm run test:ui -- plugin-status` 验证示例插件的状态项。已有测试插件包时可单独运行 `npm run test:ui -- plugin-manager`。
+也可以在 `--` 后指定一个范围，如 `session`、`composer`、`connect`、`service`、`workbench`、`restore`、`reminders`、`todos`、`consultation`、`terminal`、`inspector`、`chat-files` 或 `message-copy`。可运行 `npm run test:ui -- plugin-status` 验证状态项，或运行 `npm run test:ui -- plugin-host` 验证模拟主机的授权与刷新。已有测试插件包时可单独运行 `npm run test:ui -- plugin-manager`。
 
 使用[预装示例](#构建时预装插件)中的三个插件时，可运行 `npm run test:ui -- bundled-plugins`，验证首次启用确认、手动审批、远端部署状态和卸载。其他桌面测试会忽略本机的预装清单。
 
@@ -414,6 +422,7 @@ node test/packaged-mac.cjs
 npm run plugin:sdk                      # 生成独立开发包 plugin-sdk.zip，需要 Python 3
 npm run plugin:build -- session-summary  # 打包「会话速览」示例
 npm run plugin:build -- status-demo      # 打包「状态栏演示」示例
+npm run plugin:build -- host-status      # 打包「主机内存」示例
 npm run plugin:build -- context-images   # 打包「上下文图片限制」，含服务端脚本
 npm run plugin:build -- ./my-plugin      # 打包指定目录中的普通插件
 npm run plugin:build                     # 默认打包「快速批准」

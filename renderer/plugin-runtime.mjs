@@ -21,6 +21,52 @@ export function startWorker(plugin, host, source) {
   const worker = new Worker('/plugin-worker/' + plugin.digest + '.js')
   const queue = []
   const statuses = new Map()
+  // Bind all host requests to this worker's original connection. The worker
+  // supplies only method arguments, never a route, identity or directory.
+  const instanceID = crypto.randomUUID()
+  const { profileID, directory } = host.current
+  const route = host.current.api?.route
+  let usedHost = false
+  let hostRevision = 0
+  let authorized
+  function sameHost() {
+    return (
+      !stopped &&
+      profileID === host.current.profileID &&
+      directory === host.current.directory &&
+      route === host.current.api?.route
+    )
+  }
+  async function queryHost(method, args) {
+    if (!sameHost() || !route) throw Error('主机连接已变化')
+    usedHost = true
+    const result = await window.desktop.plugin({
+      action: 'host',
+      instanceID,
+      id: profileID,
+      route,
+      directory,
+      digest: plugin.digest,
+      method,
+      args,
+    })
+    if (!sameHost()) throw Error('主机连接已变化')
+    if (result?.error) throw Error(result.error)
+    if (method === 'host.authorize' && result.value) void notifyHost()
+    return result.value
+  }
+  async function notifyHost() {
+    const revision = ++hostRevision
+    try {
+      const current = await queryHost('host.current', [])
+      if (revision !== hostRevision || current.authorized === authorized) return
+      authorized = current.authorized
+      event('host.changed', current)
+    } catch (error) {
+      if (sameHost() && revision === hostRevision)
+        host.current.report(plugin.name + ' · ' + error.message)
+    }
+  }
   let pendingStatus
   function publish() {
     pendingStatus = null
@@ -37,12 +83,14 @@ export function startWorker(plugin, host, source) {
     gesture = null
   const timer = setTimeout(() => fail('启动超时'), 10000)
   function stop() {
+    if (stopped) return
     stopped = true
     clearTimeout(timer)
     clearTimeout(pendingStatus)
     statuses.clear()
     source.publish(plugin.digest, [])
     worker.terminate()
+    if (usedHost) void window.desktop.plugin({ action: 'host-stop', instanceID }).catch(() => {})
   }
   function fail(message) {
     stop()
@@ -59,7 +107,8 @@ export function startWorker(plugin, host, source) {
       gesture = { ticket, id: host.current.id, until: Date.now() + 30000 }
     worker.postMessage({ ...task, ticket })
   }
-  // A command can prompt for a save, reply, or insert once, only in its original session.
+  // Saving, replying, inserting and prompting for host access share a single
+  // command gesture, valid only in the original session.
   function consume(field = 'write') {
     if (!gesture || gesture[field] || gesture.id !== host.current.id || gesture.until < Date.now())
       throw Error('此操作需要用户主动执行插件命令')
@@ -84,6 +133,7 @@ export function startWorker(plugin, host, source) {
       clearTimeout(timer)
       ready = true
       if (statuses.size) publish()
+      if (allowedEvent(plugin, 'host.changed')) void notifyHost()
       event('project.changed', { directory: host.current.directory })
       event('session.changed', sessionInfo(host.current.current))
       for (const task of queue.splice(0)) send(task)
@@ -98,7 +148,7 @@ export function startWorker(plugin, host, source) {
         if (data.method === 'ui.show') consume('view')
         const value = await request(
           plugin,
-          { ...host.current, status },
+          { ...host.current, status, queryHost },
           data.method,
           data.args,
           consume,

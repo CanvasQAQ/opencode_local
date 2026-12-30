@@ -82,10 +82,39 @@ export interface StatusItem {
   update(patch: StatusPatch): Promise<void>
   dispose(): Promise<void>
 }
+export interface HostInfo {
+  id: string
+  name: string
+  host: string
+  user: string
+  sshPort: number | null
+  authorized: boolean
+}
+export type HostFetchOptions = { headers?: Record<string, string> } & (
+  | { method?: 'GET'; body?: never }
+  | { method: 'POST'; body?: string }
+)
 export interface PluginAPI {
   commands: { register(id: string, handler: Handler<Context>): Remove }
   events: { on<K extends keyof Events>(name: K, handler: Handler<Events[K]>): Remove }
   status: { create(options: StatusOptions): StatusItem }
+  host: {
+    current(): Promise<HostInfo>
+    onChange(handler: Handler<HostInfo>): Remove
+    authorize(): Promise<boolean>
+    readText(path: string): Promise<string>
+    stat(
+      path: string,
+    ): Promise<{ type: 'file' | 'directory' | 'other'; size: number; mtimeMs: number }>
+    exec(
+      program: string,
+      args?: string[],
+    ): Promise<{ code: number; stdout: string; stderr: string }>
+    fetch(
+      url: string,
+      options?: HostFetchOptions,
+    ): Promise<{ status: number; ok: boolean; body: string }>
+  }
   ui: {
     show(content: {
       title: string

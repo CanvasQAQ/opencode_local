@@ -176,6 +176,9 @@ class SshConnection extends EventEmitter {
   async pluginFile(request) {
     return this.fixture.pluginFile(request)
   }
+  async hostRequest(request, signal) {
+    return app.testHostRequest(this.host, request, signal)
+  }
   async connect(connection) {
     this.host = connection.host
     app.lastConnection = { ...connection }

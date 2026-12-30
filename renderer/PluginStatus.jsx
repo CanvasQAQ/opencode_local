@@ -134,7 +134,7 @@ function Details({ item, info, status }) {
     <>
       <header>
         <strong>{title}</strong>
-        <small>{item.plugin.name}</small>
+        {title !== item.plugin.name && <small>{item.plugin.name}</small>}
       </header>
       {text && <div className="statusBody">{text}</div>}
       {info?.content?.map((block, index) => {
@@ -190,7 +190,7 @@ function StatusButton({ item, status, closeMenu }) {
         type="button"
         className={closeMenu ? 'statusEntry' : 'statusTrigger'}
         aria-label={title}
-        aria-description={plugin.name}
+        aria-description={title === plugin.name ? undefined : plugin.name}
         disabled={direct && !status.canRun(plugin, onClick.command)}
         interestfor={open ? undefined : id + '-hint'}
         aria-haspopup={direct ? undefined : 'dialog'}

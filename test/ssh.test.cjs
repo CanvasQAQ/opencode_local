@@ -728,7 +728,7 @@ test('disconnect cancels pending connect without emitting offline', async (t) =>
 
 test(
   'POSIX server survives stdin EOF and SSH shell loss, with login PATH and fallback',
-  { skip: process.platform === 'win32', timeout: 7000 },
+  { skip: process.platform === 'win32', timeout: 14000 },
   async (t) => {
     const fs = require('node:fs')
     const os = require('node:os')
@@ -739,6 +739,24 @@ test(
     const wrapper = path.join(dir, 'xxx')
     const result = path.join(dir, 'received')
     const servicePIDs = []
+    // The wrapper writes its arguments before its PID. Wait for both writes
+    // and distinguish the fallback process from the previous invocation.
+    async function waitForService(shell) {
+      const marker = path.join(dir, 'service-pid')
+      const deadline = Date.now() + 5000
+      while (Date.now() < deadline) {
+        assert.equal(shell.exitCode, null, 'launcher exited before the service was ready')
+        if (fs.existsSync(marker)) {
+          const pid = Number(fs.readFileSync(marker, 'utf8'))
+          if (Number.isSafeInteger(pid) && pid > 1 && !servicePIDs.includes(pid)) {
+            servicePIDs.push(pid)
+            return pid
+          }
+        }
+        await pause(20)
+      }
+      assert.fail('timed out waiting for the mock service PID')
+    }
     t.after(() => {
       for (const pid of servicePIDs) {
         try {
@@ -781,7 +799,7 @@ test(
     t.after(() => shell.stdin.end())
     const closed = once(shell, 'close')
     shell.stdin.write(launcher.data)
-    for (let i = 0; i < 100 && !fs.existsSync(result); i++) await pause(20)
+    const servicePID = await waitForService(shell)
     assert.deepEqual(fs.readFileSync(result, 'utf8').trimEnd().split('\n'), [
       'opencode',
       'serve',
@@ -793,8 +811,6 @@ test(
     ])
     assert.match(fs.readFileSync(path.join(dir, 'login-args'), 'utf8'), /^-lc\nprintf/)
     assert.equal(shell.exitCode, null)
-    const servicePID = Number(fs.readFileSync(path.join(dir, 'service-pid'), 'utf8'))
-    servicePIDs.push(servicePID)
     shell.stdin.end()
     await pause(100)
     assert.equal(shell.exitCode, null)
@@ -814,11 +830,9 @@ test(
     t.after(() => fallback.stdin.end())
     const fallbackClosed = once(fallback, 'close')
     fallback.stdin.write(launcher.data)
-    for (let i = 0; i < 100 && !fs.existsSync(result); i++) await pause(20)
+    const fallbackPID = await waitForService(fallback)
     assert.ok(fs.existsSync(result))
     assert.equal(fallback.exitCode, null)
-    const fallbackPID = Number(fs.readFileSync(path.join(dir, 'service-pid'), 'utf8'))
-    servicePIDs.push(fallbackPID)
     fallback.stdin.end()
     await pause(100)
     assert.equal(fallback.exitCode, null)
@@ -1090,4 +1104,103 @@ test('HTTP 500 on health retains a safe cause without retries or startup', async
   })
   assert.equal(requests.length, 1)
   assert.equal(launches.length, 2)
+})
+
+const hostRead = { directory: '/project', op: 'readText', path: 'private.json' }
+const hostFrames = (proc) =>
+  proc.data
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line))
+
+test('host requests share a lazy SSH child, with bounded independent replies and slots', async (t) => {
+  const { connection, launches, requests } = harness(t)
+  await assert.rejects(connection.hostRequest(hostRead), /请先连接/)
+  await connection.connect({ ...target, user: 'me', sshPort: 2022 })
+  assert.equal(launches.length, 2)
+  const controller = new AbortController()
+  const cancelled = connection.hostRequest(hostRead, controller.signal)
+  controller.abort()
+  await assert.rejects(cancelled, /已取消/)
+  const pending = Array.from({ length: 4 }, () => connection.hostRequest(hostRead))
+  await assert.rejects(connection.hostRequest(hostRead), /请求过多/)
+  const proc = launches[2]
+  assert.ok(proc.args.includes('ClearAllForwardings=yes'))
+  assert.ok(proc.args.includes('StrictHostKeyChecking=yes'))
+  assert.deepEqual(proc.args.slice(-7, -1), ['-p', '2022', '-l', 'me', '--', target.host])
+  assert.match(proc.args.at(-1), /^exec python3 -I /)
+  assert.ok(!proc.args.at(-1).includes('private.json'))
+  assert.equal(proc.data, '')
+  proc.stdout.write('Welcome\nALIGN_HOST_READY\n')
+  const frames = hostFrames(proc)
+  assert.equal(frames.length, 4)
+  assert.ok(frames.every(({ request }) => request.path === hostRead.path))
+  for (const { id } of frames.toReversed())
+    proc.stdout.write(JSON.stringify({ id, result: String(id) }) + '\n')
+  assert.deepEqual(
+    await Promise.all(pending),
+    frames.map(({ id }) => String(id)),
+  )
+  // Exceed the per-line budget cumulatively with fragmented replies.
+  for (let i = 0; i < 7; i++) {
+    const next = connection.hostRequest(hostRead)
+    const { id } = hostFrames(proc).at(-1)
+    const result = 'x'.repeat(256 * 1024)
+    const line = JSON.stringify({ id, result }) + '\n'
+    for (let offset = 0; offset < line.length; offset += 16384)
+      proc.stdout.write(line.slice(offset, offset + 16384))
+    assert.equal(await next, result)
+  }
+  const pendingStop = connection.hostRequest(hostRead)
+  assert.equal(launches.length, 3)
+  assert.equal(requests.length, 1)
+  await connection.disconnect()
+  await assert.rejects(pendingStop, /已取消/)
+  assert.ok(proc.stopped)
+})
+
+test('host timeout cancels one job; channel failure backs off without replaying exec', async (t) => {
+  const { connection, launches } = harness(t)
+  await connection.connect(target)
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const first = connection.hostRequest(hostRead)
+  const proc = launches[2]
+  proc.stdout.write('ALIGN_HOST_READY\n')
+  const { id } = hostFrames(proc)[0]
+  t.mock.timers.tick(10000)
+  await assert.rejects(first, /超时/)
+  assert.deepEqual(hostFrames(proc).at(-1), { cancel: id })
+  proc.stdout.write(JSON.stringify({ id, error: 'cancelled' }) + '\n')
+  const exec = connection.hostRequest({
+    directory: '/project',
+    op: 'exec',
+    program: 'example',
+    args: [],
+  })
+  assert.equal(hostFrames(proc).at(-1).request.op, 'exec')
+  proc.kill(255)
+  await assert.rejects(exec, /通道已中断/)
+  await assert.rejects(connection.hostRequest(hostRead), /稍后重试/)
+  t.mock.timers.tick(3000)
+  assert.equal(launches.length, 3)
+  const next = connection.hostRequest(hostRead)
+  const replacement = launches[3]
+  replacement.stdout.write('ALIGN_HOST_READY\n')
+  const frames = hostFrames(replacement)
+  assert.equal(frames.length, 1)
+  assert.deepEqual(frames[0].request, hostRead)
+  replacement.stdout.write(JSON.stringify({ id: frames[0].id, result: 'ok' }) + '\n')
+  assert.equal(await next, 'ok')
+  assert.ok(!launches[1].stopped)
+})
+
+test('host channel rejects oversized unterminated replies without affecting the main tunnel', async (t) => {
+  const { connection, launches } = harness(t)
+  await connection.connect(target)
+  const pending = connection.hostRequest(hostRead)
+  launches[2].stdout.write('ALIGN_HOST_READY\n')
+  launches[2].stdout.write('X'.repeat(2 * 1024 * 1024))
+  await assert.rejects(pending, /响应过大/)
+  assert.ok(launches[2].stopped)
+  assert.ok(!launches[1].stopped)
 })

@@ -13,6 +13,7 @@
 node pack.cjs template
 node pack.cjs examples/session-summary
 node pack.cjs examples/status-demo
+node pack.cjs examples/host-status
 ```
 
 打包时可用第二个参数指定输出目录，默认为 `dist/`。只需发送对应的 `.chamber-plugin` 文件。接收者可拖入插件管理窗口，或选择「从文件安装」，核对权限后确认。同一 ID 代表同一插件，更新时保持 ID 不变。
@@ -20,6 +21,8 @@ node pack.cjs examples/status-demo
 [会话速览](examples/session-summary/index.js) 展示了会话菜单、消息菜单、侧面板、设置和事件。会话统计只包含客户端已经加载的消息。开发时可让编辑器加载 [api.d.ts](api.d.ts) 查看补全。复制模板到其他层级后相应调整注释中的相对路径。
 
 [状态栏演示](examples/status-demo/index.js) 使用模拟数据，无需额外权限。从目录加载 `examples/status-demo` 后，将指针停在左下角的进度环上查看完成度。点击后选「自动演示」可每秒更新进度和折线图，再点「暂停演示」停止。也可手动「推进一步」或「切换图标」。点击折线图，选「更新样本」可同时切换图表样式，选「查看详情」可查看完整数列。在命令面板执行「切换快捷入口」，可以添加或移除一个直接打开详情的图标。
+
+[主机内存](examples/host-status/index.js) 只申请读取 Linux 主机的 `/proc/meminfo`。从目录加载 `examples/host-status` 后，点击左下角的「主机内存」图标，选择「授权并刷新」。同意后，进度环每分钟更新一次。悬停查看使用率和更新时间，点击可立即刷新。示例根据 `MemTotal` 和 `MemAvailable` 估算整台主机的内存占用，缺少任一字段时显示暂不可用。
 
 ## 清单与入口
 
@@ -49,10 +52,79 @@ function activate(api) {
 ```
 
 - 插件、命令和设置 ID 以英文字母开头，后面可以包含数字、下划线、点、连字符，最多 64 个字符，避开原型属性和保留 ID `permission-review`。版本使用三段数字。
-- `permissions` 必填，按需申请。后台插件可以省略 `commands`。在 `activate(api)` 中为每条命令注册同名回调。命令注册和事件订阅同步返回取消函数，`status.create` 同步返回状态项，其余 API 返回 Promise，记得 `await` 并处理失败。
+- `permissions` 必填，按需申请。无需用户操作的后台插件可以省略 `commands`。在 `activate(api)` 中为每条命令注册同名回调。命令注册和事件订阅同步返回取消函数，`status.create` 同步返回状态项，其余 API 返回 Promise，记得 `await` 并处理失败。
 - `settings` 支持 `text`（最多 4096 个字符）和 `boolean`。宿主生成设置表单，按连接、项目和插件 ID 保存。插件可以读取自己声明的设置。
 - 客户端入口运行在独立 Worker 中，使用普通 JavaScript。不要写 `import`、`export` 或依赖 Node.js、DOM、React、客户端内部状态。多文件工程需自行构建成一个独立的 `index.js`，保留顶层 `function activate(api)`。打包器只读取清单、入口和显式声明的 `server.js`，整个文件不得超过 2 MB。
 - 代码和默认设置对安装者可见，切勿嵌入凭据。
+
+## 从当前主机读取数据
+
+普通 Worker 可以通过 `api.host` 访问当前在线项目的 SSH 主机。客户端通过独立的 SSH 通道转发请求，复用同一连接上的远端 `python3 -I` 进程。无需部署 `server.js`，请求也不经过 OpenCode API。远端需要 Python 3.7 或更新版本，并允许 SSH 执行命令。
+
+### 声明权限和访问范围
+
+在清单中按需选择权限，并列出插件要访问的具体资源。下面的片段演示三种声明。实际插件只保留要用的部分，修改请求地址后重新打包。
+
+```json
+{
+  "permissions": ["host.read", "host.exec", "host.network"],
+  "host": {
+    "files": ["/proc/meminfo"],
+    "commands": [{ "program": "uname", "args": ["-s"] }],
+    "requests": [{ "url": "https://example.com/status", "method": "GET" }]
+  }
+}
+```
+
+每类最多 16 项，不可重复。宿主会补全默认值，并将 `host` 序列化为 UTF-8 JSON，合计最多 4096 字节。调用时的路径、程序和参数、请求地址和方法必须与声明精确匹配。只申请必要的权限，勿在清单、设置和示例中写入密钥。
+
+| 权限 | 声明 | 可用方法 |
+| --- | --- | --- |
+| `host.read` | `files` 中的文件或目录路径。省略列表时只能获取连接信息和授权状态 | `readText(path)`、`stat(path)` |
+| `host.exec` | `commands` 中的程序和固定参数，至少一项 | `exec(program, args?)` |
+| `host.network` | `requests` 中的完整地址和方法，至少一项 | `fetch(url, options?)` |
+
+### 获取主机信息和授权
+
+声明任一 `host.*` 权限的插件启用后即可调用 `await api.host.current()`。它返回 `{ id, name, host, user, sshPort, authorized }`，包括连接标识、显示名称、SSH 主机、用户名、端口和本次远端授权状态。端口未指定时为 `null`，用户名可以为空。这些连接信息在 `authorized` 为 `false` 时也可见，插件不会收到 SSH 凭据。
+
+用户主动执行命令时，可在命令回调中调用 `await api.host.authorize()`。同意返回 `true`，取消返回 `false`。只使用连接信息时无需授权，未声明远端资源时调用此方法会报错。同意后，插件可以在后台反复访问已声明的资源。授权限于当前插件版本、Worker、项目和连接。Worker 停止后授权失效。切换项目或重新连接后，新的 Worker 需要重新检查授权。启动、后台事件和定时刷新都不能弹出授权请求。
+
+`api.host.onChange(callback)` 同步返回取消订阅函数，无需额外申请 `events`。Worker 就绪后会收到一次与 `current()` 同格式的快照，授权成功后会收到更新。下例需要在清单声明 `host.read`、`host.files` 中的 `/proc/meminfo` 和命令 `authorize`。
+
+```js
+function activate(api) {
+  api.host.onChange(async ({ authorized }) => {
+    if (!authorized) return
+    const text = await api.host.readText('/proc/meminfo')
+    // 在这里解析数据并更新状态项。
+  })
+  api.commands.register('authorize', async () => {
+    await api.host.authorize()
+  })
+}
+```
+
+### 操作和限制
+
+上方三种权限的清单示例还支持以下调用。请把清单和代码里的示例网址一起换成实际地址。程序退出码和 HTTP 状态码需要插件自行检查。
+
+```js
+async function readStatus(api) {
+  if (!(await api.host.current()).authorized) return
+  const system = await api.host.exec('uname', ['-s'])
+  if (system.code !== 0) throw Error('系统信息读取失败')
+  const response = await api.host.fetch('https://example.com/status')
+  if (!response.ok) throw Error('状态请求失败 HTTP ' + response.status)
+  return { system: system.stdout.trim(), status: response.body }
+}
+```
+
+- `await api.host.readText(path)` 读取普通 UTF-8 文本文件，拒绝符号链接。`await api.host.stat(path)` 返回 `{ type, size, mtimeMs }`，类型为 `file`、`directory` 或 `other`。符号链接归入 `other`。路径最长 512 个字符，支持绝对路径、`~/` 开头的路径和项目相对路径。禁止 `..` 路径段及控制字符。
+- `await api.host.exec(program, args)` 返回 `{ code, stdout, stderr }`。程序使用简单名称或路径，工作目录是远端项目目录。参数按数组传递，不经过 Shell 展开。`args` 默认为空数组，最多 32 个固定参数，每个最多 1024 个字符。检查退出码后再解析输出。命令以远端 SSH 账号权限执行，可能修改文件、读取敏感数据或访问网络。
+- `await api.host.fetch(url, { method, headers, body })` 从 SSH 主机发出请求，返回 `{ status, ok, body }`，正文为文本。选项可省略。地址必须是完整的 HTTP 或 HTTPS URL，最多 2048 个字符，不能包含凭据或片段。地址的大小写和末尾斜杠也要匹配。方法默认为 `GET`，只有 `POST` 可带 UTF-8 文本正文，最多 64 KiB。请求不跟随重定向。
+- 请求头最多 32 个，合计最多 16 KiB。名称为 1 至 128 个 ASCII 字母、数字或连字符，值为可打印的 ASCII 字符。禁止逐跳、路由、代理、来源伪造及 Cookie 相关头。
+- 远端操作每次限时 10 秒，同一连接最多并发 4 次，输出上限为 256 KiB。客户端不会自动重试，通道故障后至少等待 3 秒再请求。定时刷新应避免请求重叠，并为失败或取消授权提供可恢复的状态。
 
 ## 可选的服务端脚本
 
@@ -70,7 +142,7 @@ function activate(api) {
 
 `server.js` 使用顶层 `async function activateServer(input, settings)`，返回 OpenCode 服务端钩子对象。不要写静态导入或导出，宿主会创建模块入口。第一项参数是 OpenCode 提供的插件上下文，第二项是部署时保存的项目设置。上例中 `settings.limits` 是以完整 `providerID/modelID` 为键、1 至 9999 整数为值的对象。未设置的模型不在对象内。服务端支持零或一组 `modelLimits`。仅用于图片数量规则时填写 `imageLimitKey`，使客户端可在发送前提示本轮图片超限。没有服务端设置时只需声明 `entry`。
 
-用 `node pack.cjs examples/context-images` 打包。在客户端导入包后，到「服务端」执行检测和部署。用户单独确认每次部署，Worker 不会得到 SSH 或服务器 API 权限。不要在脚本顶层执行操作，初始化逻辑放在 `activateServer` 内。脚本和设置会保存到远端项目，勿嵌入密钥。服务端运行时拥有服务账号的系统权限。
+用 `node pack.cjs examples/context-images` 打包。在客户端导入包后，到「服务端」执行检测和部署。用户单独确认每次部署，部署本身不会授予 Worker 主机访问或服务器 API 权限。不要在脚本顶层执行操作，初始化逻辑放在 `activateServer` 内。脚本和设置会保存到远端项目，勿嵌入密钥。服务端运行时拥有服务账号的系统权限。
 
 宿主会在钩子初始化后注册 `chamber-managed-<插件 ID>` 命令用于核对加载的包与规则，插件请勿占用此前缀。「已加载」表示客户端核对了运行标记和远端文件，仍需单独验证具体模型与钩子的行为。宿主读取 `server.js` 时只进行语法检查，不在客户端运行服务端脚本。
 
@@ -167,12 +239,16 @@ async function activate(api) {
 
 ## 权限与事件
 
-插入草稿、保存文件、回复审批都需要用户主动执行命令。每次执行只能尝试其中一项一次，须在命令回调返回前调用，最长 30 秒，切换会话后失效。一次命令可额外调用一次 `ui.show`。需要连续操作时，可以用 `ui.show` 显示下一步按钮。后台事件回调可用于更新统计或发送通知，不能主动打开视图。
+插入草稿、保存文件、回复审批和请求主机授权都需要用户主动执行命令。每次执行只能尝试其中一项一次，须在命令回调返回前调用，最长 30 秒，切换会话后失效。一次命令可额外调用一次 `ui.show`。需要连续操作时，可以用 `ui.show` 显示下一步按钮。后台事件回调可用于更新统计或发送通知，不能主动打开视图。
 
 | 清单权限 | 对应方法 | 范围 |
 | --- | --- | --- |
 | 无需额外权限 | `commands.register`、`settings.get`、`ui.show`、`status.create` | 自己的命令、设置、视图和状态项 |
 | `project.read` | `projects.current()` | 当前项目目录 |
+| 任一 `host.*` | `host.current()`、`host.onChange(callback)`、`host.authorize()` | 当前 SSH 连接信息和本次授权 |
+| `host.read` | `host.readText(path)`、`host.stat(path)` | 授权后访问清单列出的远端路径 |
+| `host.exec` | `host.exec(program, args?)` | 授权后执行清单列出的远端程序和固定参数 |
+| `host.network` | `host.fetch(url, options?)` | 授权后从远端访问清单列出的地址和方法 |
 | `session.read` | `sessions.current()`、`sessions.list()` | 可见会话的 ID 和标题 |
 | `message.read` | `messages.list(sessionID?)` | 已加载消息的文本和角色 |
 | `composer.read`、`composer.write` | `composer.get()`、`composer.insert(text)` | 分别读取和插入草稿，单次插入最多 64000 个字符 |
