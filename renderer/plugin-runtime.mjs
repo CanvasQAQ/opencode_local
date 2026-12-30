@@ -28,7 +28,7 @@ export function startWorker(plugin, host, source) {
   const route = host.current.api?.route
   let usedHost = false
   let hostRevision = 0
-  let authorized
+  let authorization
   function sameHost() {
     return (
       !stopped &&
@@ -59,8 +59,8 @@ export function startWorker(plugin, host, source) {
     const revision = ++hostRevision
     try {
       const current = await queryHost('host.current', [])
-      if (revision !== hostRevision || current.authorized === authorized) return
-      authorized = current.authorized
+      if (revision !== hostRevision || current.authorization === authorization) return
+      authorization = current.authorization
       event('host.changed', current)
     } catch (error) {
       if (sameHost() && revision === hostRevision)
@@ -162,6 +162,9 @@ export function startWorker(plugin, host, source) {
   return {
     stop,
     event,
+    refreshHost() {
+      if (ready && !stopped && allowedEvent(plugin, 'host.changed')) void notifyHost()
+    },
     sessionChanged(value) {
       gesture = null
       queue.length = 0

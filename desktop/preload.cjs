@@ -90,6 +90,11 @@ contextBridge.exposeInMainWorld('desktop', {
   checkImage: (dataUrl) => invoke('checkImage', dataUrl),
   saveImage: (filename, dataUrl) => invoke('saveImage', { filename, dataUrl }),
   plugin: (data) => invoke('plugin', data),
+  onPluginAccess: (fn) => {
+    const listener = (_, event) => fn(event)
+    ipcRenderer.on('plugin-access', listener)
+    return () => ipcRenderer.removeListener('plugin-access', listener)
+  },
   theme: (value) => invoke('theme', value),
   status: (fn) => {
     const listener = (_, value) => fn(value)

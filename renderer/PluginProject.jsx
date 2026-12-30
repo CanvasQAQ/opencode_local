@@ -59,7 +59,11 @@ function useWorkers(host, plugins, reloads, source) {
       }
     }
     for (const p of plugins) {
-      if (p.runtime !== 'worker' || running.has(p.digest)) continue
+      if (p.runtime !== 'worker') continue
+      if (running.has(p.digest)) {
+        running.get(p.digest).refreshHost()
+        continue
+      }
       try {
         running.set(p.digest, { ...startWorker(p, host, source), reload: reloads[p.id] })
       } catch (e) {

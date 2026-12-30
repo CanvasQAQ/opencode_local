@@ -3,35 +3,45 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const { randomUUID } = require('node:crypto')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
 const { createPluginHost } = require('../desktop/plugin-host.cjs')
-const { validateManifest } = require('../desktop/plugin-manifest.cjs')
+const { createPlugins } = require('../desktop/plugins.cjs')
+const { archive } = require('../plugin-sdk/pack.cjs')
 
 const url = 'https://service.example/metrics'
 const file = '/proc/meminfo'
-const plugin = validateManifest({
+const manifest = {
   api: 2,
   id: 'example',
   name: '测试插件',
   version: '1.0.0',
+  script: 'function activate() {}',
   permissions: ['host.read', 'host.exec', 'host.network'],
   host: {
     files: [file],
     commands: [{ program: 'uptime', args: ['-p'] }],
     requests: [{ url, method: 'POST' }],
   },
-})
+}
+const accept = { showMessageBox: async () => ({ response: 1 }) }
 
-function fixture() {
+async function fixture(t, { bundled = false, spec = manifest } = {}) {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'align-grants-'))
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true }))
+  const bytes = archive(spec)
   const ctx = {
+    bytes,
     data: {
       instanceID: randomUUID(),
       directory: '/work/demo',
       id: 'profile',
-      digest: 'a'.repeat(64),
       route: randomUUID(),
     },
     host: {
       profile: {
+        id: 'profile',
         alias: '开发',
         user: 'dev',
         host: 'test.example',
@@ -44,25 +54,48 @@ function fixture() {
       },
     },
     active: true,
-    response: 1,
-    prompts: [],
+    events: [],
     calls: [],
     result: 'file content',
+    get plugin() {
+      return ctx.plugins.status()[0]
+    },
+    get prompts() {
+      return ctx.events.filter((event) => event.type === 'prompt').map((event) => event.prompt)
+    },
+    restart() {
+      ctx.service?.cancelAll()
+      ctx.plugins = createPlugins(folder, bundled ? [bytes.toString()] : [])
+      ctx.service = createPluginHost(ctx.plugins, (event) => ctx.events.push(event))
+      ctx.data.instanceID = randomUUID()
+      ctx.data.route = randomUUID()
+    },
+    async run(method, args = [], patch = {}) {
+      const data = {
+        ...ctx.data,
+        digest: ctx.plugin.digest,
+        method: 'host.' + method,
+        args,
+        ...patch,
+      }
+      return (
+        await ctx.service.handle(ctx.plugin, data, ctx.host, () => ctx.active && ctx.host.profile)
+      ).value
+    },
+    async approve(approved = true) {
+      const pending = ctx.run('authorize')
+      ctx.service.answer(ctx.prompts.at(-1).token, approved)
+      return pending
+    },
   }
-  ctx.service = createPluginHost((options) => {
-    ctx.prompts.push(options)
-    return ctx.prompt || { response: ctx.response }
-  })
-  ctx.run = async (method, args = [], patch = {}) => {
-    const data = { ...ctx.data, method: 'host.' + method, args, ...patch }
-    return (await ctx.service.handle(plugin, data, ctx.host, () => ctx.active && ctx.host.profile))
-      .value
-  }
+  ctx.restart()
+  if (bundled) await ctx.plugins.manage({ action: 'enable', id: spec.id, enabled: true }, accept)
+  else await ctx.plugins.manage({ action: 'install', bytes }, accept)
   return ctx
 }
 
-test('reading metadata and unauthorized polling never start SSH or open prompts', async () => {
-  const ctx = fixture()
+test('metadata and unauthorized polling never start SSH or open prompts; cancellation persists nothing', async (t) => {
+  const ctx = await fixture(t)
   assert.deepEqual(await ctx.run('current'), {
     id: 'profile',
     name: '开发',
@@ -70,29 +103,31 @@ test('reading metadata and unauthorized polling never start SSH or open prompts'
     user: 'dev',
     sshPort: 2222,
     authorized: false,
+    authorization: 'none',
   })
   await assert.rejects(ctx.run('readText', [file]), /授权/)
   assert.equal(ctx.prompts.length, 0)
-  ctx.response = 0
-  assert.equal(await ctx.run('authorize'), false)
+  assert.equal(await ctx.approve(false), false)
   await assert.rejects(ctx.run('stat', [file]), /授权/)
   assert.equal(ctx.prompts.length, 1)
   assert.equal(ctx.calls.length, 0)
+  assert.deepEqual(ctx.plugin.hostGrants, [])
 })
 
-test('a grant shows the precise scope and dispatches only matching requests for this Worker', async () => {
-  const ctx = fixture()
-  assert.equal(await ctx.run('authorize'), true)
+test('only the main-process scope is displayed and every request is revalidated after consent', async (t) => {
+  const ctx = await fixture(t)
+  assert.equal(await ctx.approve(), true)
   assert.equal(await ctx.run('authorize'), true)
   assert.equal(ctx.prompts.length, 1)
-  const [{ detail, message, defaultId, cancelId }] = ctx.prompts
-  assert.match(message, /测试插件.*dev@test.example/)
-  for (const text of ['2222', ctx.data.directory, file, '["uptime","-p"]', 'POST ' + url])
-    assert.ok(detail.includes(text))
-  assert.doesNotMatch(detail, /SECRET/)
-  assert.equal(defaultId, 0)
-  assert.equal(cancelId, 0)
-  assert.equal((await ctx.run('current')).authorized, true)
+  const [prompt] = ctx.prompts
+  assert.ok(!Object.hasOwn(prompt, 'projectBound'))
+  assert.equal(prompt.host, 'test.example')
+  assert.equal(prompt.user, 'dev')
+  assert.equal(prompt.sshPort, 2222)
+  assert.ok(!Object.hasOwn(prompt, 'directory'))
+  assert.deepEqual(prompt.plugin.host, manifest.host)
+  assert.doesNotMatch(JSON.stringify(prompt), /SECRET/)
+  assert.equal((await ctx.run('current')).authorization, 'host')
   assert.equal(await ctx.run('readText', [file]), 'file content')
   await ctx.run('stat', [file])
   await ctx.run('exec', ['uptime', ['-p']])
@@ -115,43 +150,117 @@ test('a grant shows the precise scope and dispatches only matching requests for 
     { directory: '/other' },
     { route: randomUUID() },
     { digest: 'b'.repeat(64) },
-    { instanceID: randomUUID() },
   ])
-    await assert.rejects(ctx.run('stat', [file], patch), /授权/)
+    await assert.rejects(ctx.run('stat', [file], patch), /授权|变化/)
   assert.equal(ctx.calls.length, 4)
 })
 
-test('a stopped Worker cannot revive a pending authorization or overwrite a new one', async () => {
-  const ctx = fixture()
-  let allow
-  ctx.prompt = new Promise((resolve) => (allow = resolve))
-  const result = ctx.run('authorize')
+test('commands and relative files use the new project directory without asking again', async (t) => {
+  const ctx = await fixture(t, {
+    spec: { ...manifest, host: { ...manifest.host, files: ['status.json'] } },
+  })
+  await ctx.approve()
+  for (const directory of ['/work/other', '/work/demo']) {
+    ctx.service.stop(ctx.data.instanceID)
+    ctx.data.instanceID = randomUUID()
+    ctx.data.directory = directory
+    assert.equal((await ctx.run('current')).authorization, 'host')
+    assert.equal(await ctx.run('authorize'), true)
+    await ctx.run('exec', ['uptime', ['-p']])
+    await ctx.run('readText', ['status.json'])
+    assert.equal(ctx.calls.at(-2).request.directory, directory)
+    assert.equal(ctx.calls.at(-1).request.directory, directory)
+    ctx.restart()
+  }
+  assert.equal(ctx.prompts.length, 1)
+  assert.equal(ctx.plugin.hostGrants.length, 1)
+  assert.ok(!Object.hasOwn(ctx.plugin.hostGrants[0], 'directory'))
+})
+
+test('fixed paths and HTTP access follow the configured SSH identity, not the project or route', async (t) => {
+  const ctx = await fixture(t, {
+    spec: {
+      ...manifest,
+      permissions: ['host.read', 'host.network'],
+      host: { files: [file, '~/info'], requests: [{ url }] },
+    },
+  })
+  await ctx.approve()
+  const initial = ctx.host.profile
+  ctx.restart()
+  ctx.data.directory = '/work/other'
+  for (const difference of [{ host: 'other.example' }, { user: 'other' }, { sshPort: 2223 }]) {
+    ctx.host.profile = { ...initial, ...difference }
+    assert.equal((await ctx.run('current')).authorized, false)
+    await assert.rejects(ctx.run('readText', [file]), /授权/)
+    ctx.service.stop(ctx.data.instanceID)
+  }
+  ctx.host.profile = { ...initial, alias: '新名称', port: 8000 }
+  assert.equal((await ctx.run('current')).authorization, 'host')
+  assert.equal(await ctx.run('readText', [file]), 'file content')
+  assert.equal(ctx.prompts.length, 1)
+})
+
+test('only packages from the current build bypass consent; replacing with identical manual bytes cancels work', async (t) => {
+  const ctx = await fixture(t, { bundled: true })
+  assert.equal((await ctx.run('current')).authorization, 'bundled')
+  assert.equal(await ctx.run('authorize'), true)
+  assert.equal(ctx.prompts.length, 0)
+  await assert.rejects(ctx.run('exec', ['uptime', ['-s']]), /未声明/)
+  const late = Promise.withResolvers()
+  ctx.result = late.promise
+  const reading = ctx.run('readText', [file])
+  await ctx.plugins.manage({ action: 'install', bytes: ctx.bytes }, accept)
+  ctx.service.invalidate()
+  assert.ok(ctx.calls[0].signal.aborted)
+  late.resolve('stale')
+  await assert.rejects(reading, /失效/)
+  assert.equal((await ctx.run('current')).authorized, false)
+  await assert.rejects(ctx.run('readText', [file]), /授权/)
+})
+
+test('a stale dialog cannot grant access to its stopped Worker or a newer request', async (t) => {
+  const ctx = await fixture(t)
+  const previous = ctx.run('authorize')
+  const [old] = ctx.prompts
   await assert.rejects(ctx.run('authorize'), /等待/)
   await assert.rejects(ctx.run('stat', [file]), /授权/)
   ctx.service.stop(ctx.data.instanceID)
-  ctx.prompt = null
-  assert.equal(await ctx.run('authorize'), true)
-  allow({ response: 1 })
-  await assert.rejects(result, /失效/)
-  assert.equal((await ctx.run('current')).authorized, true)
+  await assert.rejects(previous, /失效/)
+  assert.deepEqual(ctx.events.at(-1), { type: 'close', token: old.token })
+  const next = ctx.run('authorize')
+  ctx.service.answer(old.token, true)
+  ctx.service.answer(ctx.prompts.at(-1).token, false)
+  assert.equal(await next, false)
+  assert.equal((await ctx.run('current')).authorized, false)
+  const final = ctx.run('authorize')
+  ctx.service.answer(ctx.prompts.at(-1).token, true)
+  ctx.active = false
+  await assert.rejects(final, /失效/)
+  assert.equal(ctx.plugin.hostGrants.length, 0)
 })
 
-test('invalidation, renderer exit and Worker shutdown abort work and discard late replies', async () => {
-  for (const mode of ['invalidate', 'cancelAll', 'stop']) {
-    const ctx = fixture()
-    await ctx.run('authorize')
-    let finish
-    ctx.result = new Promise((resolve) => (finish = resolve))
+test('shutdown and revocation both cancel in-flight work; only revocation clears saved access', async (t) => {
+  for (const mode of ['invalidate', 'cancelAll', 'stop', 'revoke']) {
+    const ctx = await fixture(t)
+    await ctx.approve()
+    const late = Promise.withResolvers()
+    ctx.result = late.promise
     const result = ctx.run('readText', [file])
     const [{ signal }] = ctx.calls
     ctx.service.invalidate()
     assert.equal(signal.aborted, false)
     if (mode === 'invalidate') ctx.active = false
-    ctx.service[mode](ctx.data.instanceID)
+    if (mode === 'revoke') {
+      const { id, digest, hostGrants } = ctx.plugin
+      await ctx.plugins.manage({ action: 'revoke-host', id, digest, key: hostGrants[0].key })
+      ctx.service.invalidate()
+    } else ctx.service[mode](ctx.data.instanceID)
     assert.equal(signal.aborted, true)
     ctx.active = true
-    finish('stale content')
+    late.resolve('stale content')
     await assert.rejects(result, /失效/)
-    assert.equal((await ctx.run('current')).authorized, false)
+    ctx.restart()
+    assert.equal((await ctx.run('current')).authorized, mode !== 'revoke')
   }
 })

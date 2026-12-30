@@ -226,7 +226,13 @@ require.cache[file].exports = { SshConnection, ConnectionError }
 // Only the preinstall check should see the builder's selected plugins.
 if (process.env.CHAMBER_TEST_SCOPE !== 'bundled-plugins') {
   const bundle = require.resolve('../build/bundled-plugins.json')
-  require.cache[bundle] = { id: bundle, filename: bundle, loaded: true, exports: [] }
+  const packages = []
+  if (process.env.CHAMBER_TEST_SCOPE === 'plugin-host') {
+    const { archive, readWorker } = require('../plugin-sdk/pack.cjs')
+    const sample = readWorker(path.join(__dirname, '../plugin-sdk/examples/host-status'))
+    packages.push(archive(sample).toString())
+  }
+  require.cache[bundle] = { id: bundle, filename: bundle, loaded: true, exports: packages }
 }
 // Match packaged worker resolution while keeping the SSH fixture outside ASAR.
 if (process.env.CHAMBER_TEST_ASAR) {

@@ -10,6 +10,7 @@ import { createPortal } from 'react-dom'
 import { cliEngine } from '../desktop/engines.cjs'
 import { Button } from '@/components/ui/button'
 import Select from './Select'
+import { HostAccessDialog } from './HostAccess'
 import { X, ChevronRight, Plus, ShieldCheck, Shield, ChevronDown } from 'lucide-react'
 import './plugins.css'
 
@@ -128,6 +129,7 @@ export function ProjectApprovals({ desk }) {
 
 export function Plugins({ children }) {
   const [plugins, setPlugins] = useState([])
+  const [prompt, setPrompt] = useState(null)
   const [extension, setExtension] = useState(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -165,7 +167,14 @@ export function Plugins({ children }) {
     }
   }
   useEffect(() => {
+    const unsubscribe = window.desktop.onPluginAccess((event) => {
+      if (event.type === 'prompt') setPrompt(event.prompt)
+      if (event.type === 'close')
+        setPrompt((current) => (current?.token === event.token ? null : current))
+      if (event.type === 'grants') setPlugins(event.plugins)
+    })
     void manage({ action: 'status' })
+    return unsubscribe
   }, [])
   return (
     <PluginContext.Provider
@@ -182,6 +191,15 @@ export function Plugins({ children }) {
     >
       {extension && <link rel="stylesheet" href={'/plugin/' + extension.digest + '.css'} />}
       {children}
+      {prompt && (
+        <HostAccessDialog
+          key={prompt.token}
+          prompt={prompt}
+          answer={(approved) =>
+            window.desktop.plugin({ action: 'host-answer', token: prompt.token, approved })
+          }
+        />
+      )}
     </PluginContext.Provider>
   )
 }

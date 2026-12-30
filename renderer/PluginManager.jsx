@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { ChevronRight, FolderOpen, Pin, Plus, Search, Settings2, Trash2, X } from 'lucide-react'
 import { permissions as permissionNames } from '../desktop/plugin-manifest.cjs'
+import { hostLabel } from './sessions.mjs'
 import RemotePlugins from './RemotePlugins'
 import './plugins.css'
 
@@ -150,6 +151,27 @@ function PluginRow({ plugin, manage, busy, connected, openSettings, openServer, 
               : plugin.permissions.map((p) => permissionNames[p] || p).join('、') ||
                 '未申请额外权限'}
           </p>
+        )}
+        {plugin.trustedHost && <p>预装插件可在所有主机上使用已声明的权限。</p>}
+        {!!plugin.hostGrants?.length && (
+          <div className="hostGrants">
+            <small>主机授权</small>
+            {plugin.hostGrants.map((grant) => (
+              <div className="row hostGrant" key={grant.key}>
+                <bdi className="spacer" id={details + grant.key}>
+                  {hostLabel(grant)}
+                </bdi>
+                <button
+                  type="button"
+                  disabled={busy}
+                  aria-describedby={details + grant.key}
+                  onClick={() => modify('revoke-host', { digest: plugin.digest, key: grant.key })}
+                >
+                  撤销授权
+                </button>
+              </div>
+            ))}
+          </div>
         )}
         {!problem && !!commands.length && (
           <div className="pluginPins">

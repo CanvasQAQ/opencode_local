@@ -4,6 +4,7 @@ const path = require('node:path')
 const { createHash, randomUUID } = require('node:crypto')
 const { Script } = require('node:vm')
 const { validateManifest, validID, permissions } = require('./plugin-manifest.cjs')
+const { sameLogin } = require('./store.cjs')
 
 const maxBytes = 2 * 1024 * 1024
 const maxPins = 3
@@ -97,7 +98,11 @@ function toolbar(info) {
   return info.commands.filter((command) => command.menu.includes('composer.toolbar'))
 }
 
-function confirmation(info, { old, directory, enable = false }) {
+function hasHostResources({ host }) {
+  return host && (host.files.length || host.commands.length || host.requests.length)
+}
+
+function confirmation(info, { old, directory, enable = false, trustedHost = false }) {
   const risk =
     info.runtime === 'native'
       ? '原生插件拥有与客户端界面相同的权限，可读取项目和会话，也能代你批准请求。'
@@ -111,8 +116,11 @@ function confirmation(info, { old, directory, enable = false }) {
       directory && '开发目录：' + directory,
       enable && info.runtime === 'native' && info.description,
       risk,
-      info.host &&
-        '插件可获知当前主机和 SSH 用户名。允许后台访问文件、运行命令或发起网络请求前将另行确认。',
+      info.host && '插件可获知当前主机和 SSH 用户名。',
+      hasHostResources(info) &&
+        (trustedHost
+          ? '启用后可在所有 SSH 连接上访问声明的主机资源，无需单独授权。'
+          : '首次访问远端资源时将另行确认。可在插件管理中撤销授权。'),
       '请只安装你信任的插件。',
       info.server && '含服务端脚本。部署到远端项目时将单独确认。停用或移除本地包不会卸载远端脚本。',
       old && '将替换已安装的「' + old.info.name + '」' + old.info.version,
@@ -131,6 +139,49 @@ function isNewerVersion(version, installed) {
   return (a[0] - b[0] || a[1] - b[1] || a[2] - b[2]) > 0
 }
 
+// Never persist a connection profile wholesale. It also contains user settings
+// and launcher details that are not part of an SSH login.
+function hostGrant(value) {
+  // An older project-only grant must never become host-wide during restore.
+  if (value?.directory != null) return
+  const { key, host, user, sshPort } = value ?? {}
+  if (
+    typeof key !== 'string' ||
+    !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(key) ||
+    typeof host !== 'string' ||
+    !host ||
+    host.length > 255 ||
+    typeof user !== 'string' ||
+    user.length > 255 ||
+    /[\p{Cc}\p{Bidi_Control}]/u.test(host + user) ||
+    !(sshPort === null || (Number.isInteger(sshPort) && sshPort > 0 && sshPort <= 65535))
+  )
+    return
+  return { key, host, user, sshPort }
+}
+
+function restoreGrants(rows) {
+  const seen = new Set()
+  const grants = []
+  for (const row of rows) {
+    const grant = hostGrant(row)
+    if (!grant) continue
+    const login = JSON.stringify([grant.host, grant.user, grant.sshPort])
+    if (seen.has(login) || seen.has(grant.key)) continue
+    seen.add(login)
+    seen.add(grant.key)
+    grants.push(grant)
+  }
+  return grants
+}
+
+function withGrants(entry, grants) {
+  const record = { ...entry.record }
+  if (grants.length) record.hostAccess = { digest: entry.info.digest, grants }
+  else delete record.hostAccess
+  return { ...entry, record }
+}
+
 // Package bytes are immutable, separately hashed (including the envelope).
 // Only the index is replaced on activation. An interrupted write cannot
 // activate a partial package or authorize a dropped file on next startup.
@@ -142,6 +193,10 @@ function createPlugins(dir, bundledPackages = []) {
   let removed = new Set()
   let busy = false
   let damagedIndex = false
+  // A persisted bundled flag alone cannot authorize host operations. Verify
+  // the package (including its envelope) against the current build each run.
+  const bundledFiles = new Set()
+  const trustedHost = (record) => !!record.bundled && bundledFiles.has(record.file)
 
   function status() {
     return Array.from(entries.values(), ({ info, record }) => ({
@@ -149,8 +204,26 @@ function createPlugins(dir, bundledPackages = []) {
       enabled: !!record.enabled && !info.problem,
       developer: !!record.directory,
       bundled: !!record.bundled,
+      ...(info.host && {
+        trustedHost: trustedHost(record),
+        hostGrants: record.hostAccess?.grants.map((grant) => ({ ...grant })) ?? [],
+      }),
       pins: info.problem ? [] : record.pins,
     }))
+  }
+
+  function save(updated, skipped = removed) {
+    fs.mkdirSync(home, { recursive: true, mode: 0o700 })
+    // Keep opt-outs in the same atomic write. Older clients ignore rows without an id.
+    const rows = Array.from(updated.values(), (entry) => entry.record)
+    for (const id of skipped) rows.push({ removed: id })
+    const content = JSON.stringify(rows)
+    if (Buffer.byteLength(content) > maxBytes) throw Error('插件目录索引过大')
+    if (damagedIndex) fs.copyFileSync(index, index + '.' + randomUUID() + '.bak')
+    atomicWrite(index, content)
+    entries = updated
+    removed = skipped
+    damagedIndex = false
   }
 
   function commit(id, next) {
@@ -164,17 +237,7 @@ function createPlugins(dir, bundledPackages = []) {
       updated.delete(id)
       if (!damagedIndex) skipped.add(id)
     }
-    fs.mkdirSync(home, { recursive: true, mode: 0o700 })
-    // Keep opt-outs in the same atomic write. Older clients ignore rows without an id.
-    const rows = Array.from(updated.values(), (entry) => entry.record)
-    for (const id of skipped) rows.push({ removed: id })
-    const content = JSON.stringify(rows)
-    if (Buffer.byteLength(content) > maxBytes) throw Error('插件目录索引过大')
-    if (damagedIndex) fs.copyFileSync(index, index + '.' + randomUUID() + '.bak')
-    atomicWrite(index, content)
-    entries = updated
-    removed = skipped
-    damagedIndex = false
+    save(updated, skipped)
     // Cleanup happens after commit. If interrupted, unused files are inert.
     if (
       old?.record.file &&
@@ -184,6 +247,40 @@ function createPlugins(dir, bundledPackages = []) {
         fs.unlinkSync(path.join(home, old.record.file))
       } catch {}
     }
+  }
+
+  function grantHost(digest, profile) {
+    const entry = Array.from(entries.values()).find((entry) => entry.info.digest === digest)
+    if (
+      !entry?.record.enabled ||
+      entry.info.problem ||
+      entry.info.runtime !== 'worker' ||
+      !hasHostResources(entry.info) ||
+      trustedHost(entry.record)
+    )
+      throw Error('插件已变化，请重新授权')
+    const { host, user = '' } = profile
+    const sshPort =
+      profile.sshPort == null || profile.sshPort === '' ? null : Number(profile.sshPort)
+    const next = hostGrant({ key: randomUUID(), host, user, sshPort })
+    if (!next) throw Error('主机授权范围无效')
+    const grants = entry.record.hostAccess?.grants ?? []
+    const existing = grants.find((grant) => sameLogin(grant, next))
+    if (existing) return { ...existing }
+    commit(entry.info.id, withGrants(entry, [...grants, next]))
+    return { ...next }
+  }
+
+  function forgetHost(profile) {
+    const updated = new Map()
+    for (const [id, entry] of entries) {
+      const grants = entry.record.hostAccess?.grants
+      if (!grants) continue
+      const keep = grants.filter((grant) => !sameLogin(grant, profile))
+      if (keep.length !== grants.length) updated.set(id, withGrants(entry, keep))
+    }
+    if (updated.size) save(new Map([...entries, ...updated]))
+    return updated.size > 0
   }
 
   function install(bytes, pkg, { directory, bundled = false }) {
@@ -215,6 +312,14 @@ function createPlugins(dir, bundledPackages = []) {
         record.needsConsent = true
         record.enabled = false
       }
+    } else if (
+      old?.record.hostAccess &&
+      !old.record.bundled &&
+      old.record.directory === directory &&
+      old.info.digest === info.digest
+    ) {
+      // Repacking identical code and declarations can change just the envelope.
+      record.hostAccess = old.record.hostAccess
     }
     fs.mkdirSync(home, { recursive: true, mode: 0o700 })
     atomicWrite(path.join(home, record.file), bytes)
@@ -290,6 +395,16 @@ function createPlugins(dir, bundledPackages = []) {
         const pkg = verifyPackage(bytes)
         if (pkg.info.id !== record.id || (record.directory && pkg.info.runtime !== 'worker'))
           throw Error('插件信息不匹配')
+        const access = row.hostAccess
+        if (
+          hasHostResources(pkg.info) &&
+          !record.needsConsent &&
+          access?.digest === pkg.info.digest &&
+          Array.isArray(access.grants)
+        ) {
+          const grants = restoreGrants(access.grants)
+          if (grants.length) record.hostAccess = { digest: pkg.info.digest, grants }
+        }
         const choices = toolbar(pkg.info)
         record.pins = [...new Set(record.pins)]
           .filter((id) => choices.some((c) => c.id === id))
@@ -310,6 +425,7 @@ function createPlugins(dir, bundledPackages = []) {
         const bytes = Buffer.from(source, 'utf8')
         const pkg = verifyPackage(bytes)
         const { info } = pkg
+        if (info.host) bundledFiles.add(filename(bytes))
         const old = entries.get(info.id)
         if (removed.has(info.id)) continue
         if (old) {
@@ -398,11 +514,23 @@ function createPlugins(dir, bundledPackages = []) {
         } else {
           if (old.info.problem) throw Error('请先重新安装插件')
           const record = { ...old.record }
-          if (data.action === 'enable' && typeof data.enabled === 'boolean') {
+          if (data.action === 'revoke-host') {
+            const grants = record.hostAccess?.grants
+            if (data.digest !== old.info.digest || !grants?.some((grant) => grant.key === data.key))
+              throw Error('主机授权已变化，请重试')
+            commit(
+              data.id,
+              withGrants(
+                old,
+                grants.filter((grant) => grant.key !== data.key),
+              ),
+            )
+            return status()
+          } else if (data.action === 'enable' && typeof data.enabled === 'boolean') {
             if (data.enabled && record.needsConsent) {
               const result = await dialog.showMessageBox(
                 win,
-                confirmation(old.info, { enable: true }),
+                confirmation(old.info, { enable: true, trustedHost: trustedHost(record) }),
               )
               if (result.response !== 1) return status()
               delete record.needsConsent
@@ -433,6 +561,8 @@ function createPlugins(dir, bundledPackages = []) {
   return {
     status,
     manage,
+    grantHost,
+    forgetHost,
     // Only the main process can read deployment code. Never send it to the Worker.
     serverPackage(digest) {
       for (const entry of entries.values()) {

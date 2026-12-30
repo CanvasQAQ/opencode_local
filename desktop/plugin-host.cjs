@@ -1,45 +1,76 @@
 'use strict'
 
+const { randomUUID } = require('node:crypto')
 const { validateHostRequest } = require('./plugin-manifest.cjs')
+const { sameLogin } = require('./store.cjs')
 
-function confirmation(plugin, profile, directory) {
+function access(plugin, profile) {
   const { files, commands, requests } = plugin.host
-  const target = (profile.user ? profile.user + '@' : '') + profile.host
-  return {
-    type: 'warning',
-    message: '允许「' + plugin.name + '」在 ' + target + ' 上运行以下操作？',
-    detail: [
-      plugin.id + ' · ' + plugin.version + (profile.sshPort ? ' · SSH ' + profile.sshPort : ''),
-      '项目 ' + JSON.stringify(directory),
-      '允许后插件可在后台重复操作。停用插件或断开连接可撤销授权。',
-      commands.length && '命令以 SSH 账号运行，可修改文件、读取敏感信息和访问网络。',
-      requests.length && '插件可从主机向以下地址发送数据。',
-      ...files.map((file) => '读取 ' + JSON.stringify(file)),
-      ...commands.map(({ program, args }) => '执行 ' + JSON.stringify([program, ...args])),
-      ...requests.map(({ method, url }) => method + ' ' + new URL(url).href),
-    ]
-      .filter(Boolean)
-      .join('\n'),
-    buttons: ['取消', '允许'],
-    defaultId: 0,
-    cancelId: 0,
-  }
+  if (!files.length && !commands.length && !requests.length) return { authorization: 'none' }
+  if (plugin.trustedHost) return { authorization: 'bundled', key: 'bundled' }
+  const grant = plugin.hostGrants?.find((item) => sameLogin(item, profile))
+  if (!grant) return { authorization: 'none' }
+  return { key: grant.key, authorization: 'host' }
 }
 
-// Grants belong to one live Worker. They never travel with the SSH connection
-// or get stored in the plugin's settings. Pending prompts are revocable too.
-function createPluginHost(confirm) {
-  const grants = new Map()
+// A Worker owns its requests, never the saved authorization. Only the registry
+// can supply approved grants and identify packages shipped in this build.
+function createPluginHost(plugins, send) {
+  const workers = new Map()
+  let pending
+
+  function answer(token, approved) {
+    if (!pending || pending.token !== token) return
+    pending.resolve(approved === true)
+    pending = null
+    send({ type: 'close', token })
+  }
   function stop(instanceID) {
-    const grant = grants.get(instanceID)
-    grants.delete(instanceID)
-    grant?.controller.abort()
+    const worker = workers.get(instanceID)
+    workers.delete(instanceID)
+    worker?.controller.abort()
+    if (worker && pending?.worker === worker) answer(pending.token, false)
   }
   function invalidate() {
-    for (const [id, grant] of grants) if (!grant.activeProfile()) stop(id)
+    if (!workers.size) return
+    const list = plugins.status()
+    for (const [id, worker] of workers) {
+      const profile = worker.activeProfile()
+      const plugin = list.find((item) => item.enabled && item.digest === worker.digest)
+      if (!profile || !plugin || (worker.key && access(plugin, profile).key !== worker.key))
+        stop(id)
+    }
   }
   function cancelAll() {
-    for (const id of grants.keys()) stop(id)
+    for (const id of workers.keys()) stop(id)
+  }
+
+  async function authorize(worker, plugin, profile) {
+    if (pending) throw Error('正在等待主机授权')
+    const { id, name, version, host } = plugin
+    const token = randomUUID()
+    const approved = await new Promise((resolve) => {
+      pending = { worker, token, resolve }
+      send({
+        type: 'prompt',
+        prompt: {
+          token,
+          plugin: { id, name, version, host },
+          host: profile.host,
+          user: profile.user || '',
+          sshPort: profile.sshPort ?? null,
+        },
+      })
+    })
+    const current = worker.activeProfile()
+    if (worker.controller.signal.aborted || !current || !sameLogin(current, profile))
+      throw Error('主机授权已失效')
+    if (!approved) return false
+    const grant = plugins.grantHost(worker.digest, profile)
+    worker.key = grant.key
+    invalidate()
+    send({ type: 'grants', plugins: plugins.status() })
+    return true
   }
 
   async function handle(plugin, data, host, activeProfile) {
@@ -47,18 +78,24 @@ function createPluginHost(confirm) {
     const profile = activeProfile()
     if (
       plugin.runtime !== 'worker' ||
+      !plugin.enabled ||
+      plugin.digest !== digest ||
       typeof instanceID !== 'string' ||
       !/^[a-f0-9-]{36}$/.test(instanceID) ||
       !route ||
       !directory ||
-      !profile
+      !profile ||
+      profile.id !== id
     )
       throw Error('主机、项目或插件已变化')
     const request = validateHostRequest(plugin, data.method, data.args)
+    // Keep live requests bound to their original working directory even
+    // though the saved permission follows the SSH login across projects.
     const scope = JSON.stringify([id, route, directory, digest])
-    let grant = grants.get(instanceID)
-    if (grant && grant.scope !== scope) throw Error('主机授权已失效')
-    const authorized = !!grant?.approved
+    let worker = workers.get(instanceID)
+    if (worker && worker.scope !== scope) throw Error('主机授权已失效')
+    const { authorization, key } = access(plugin, profile)
+    const authorized = authorization !== 'none'
     if (request.op === 'current')
       return {
         value: {
@@ -68,29 +105,24 @@ function createPluginHost(confirm) {
           user: profile.user || '',
           sshPort: profile.sshPort ?? null,
           authorized,
+          authorization,
         },
       }
-    if (request.op === 'authorize') {
-      if (authorized) return { value: true }
-      if (grant) throw Error('正在等待主机授权')
-      grant = { scope, activeProfile, controller: new AbortController() }
-      grants.set(instanceID, grant)
-      try {
-        const { response } = await confirm(confirmation(plugin, profile, directory))
-        if (grant.controller.signal.aborted || !activeProfile()) throw Error('主机授权已失效')
-        grant.approved = response === 1
-        return { value: grant.approved }
-      } finally {
-        if (!grant.approved && grants.get(instanceID) === grant) stop(instanceID)
-      }
+    if (request.op !== 'authorize' && !authorized) throw Error('请先通过插件命令授权访问此主机')
+    if (!worker) {
+      worker = { scope, digest, activeProfile, controller: new AbortController() }
+      workers.set(instanceID, worker)
     }
-    if (!authorized) throw Error('请先通过插件命令授权访问此主机')
-    const { signal } = grant.controller
+    if (request.op === 'authorize') {
+      return { value: authorized || (await authorize(worker, plugin, profile)) }
+    }
+    worker.key = key
+    const { signal } = worker.controller
     const value = await host.hostRequest({ ...request, directory }, signal)
     if (signal.aborted || !activeProfile()) throw Error('主机授权已失效')
     return { value }
   }
-  return { handle, stop, invalidate, cancelAll }
+  return { handle, answer, stop, invalidate, cancelAll }
 }
 
 module.exports = { createPluginHost }

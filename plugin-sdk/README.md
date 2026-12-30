@@ -22,7 +22,7 @@ node pack.cjs examples/host-status
 
 [状态栏演示](examples/status-demo/index.js) 使用模拟数据，无需额外权限。从目录加载 `examples/status-demo` 后，将指针停在左下角的进度环上查看完成度。点击后选「自动演示」可每秒更新进度和折线图，再点「暂停演示」停止。也可手动「推进一步」或「切换图标」。点击折线图，选「更新样本」可同时切换图表样式，选「查看详情」可查看完整数列。在命令面板执行「切换快捷入口」，可以添加或移除一个直接打开详情的图标。
 
-[主机内存](examples/host-status/index.js) 只申请读取 Linux 主机的 `/proc/meminfo`。从目录加载 `examples/host-status` 后，点击左下角的「主机内存」图标，选择「授权并刷新」。同意后，进度环每分钟更新一次。悬停查看使用率和更新时间，点击可立即刷新。示例根据 `MemTotal` 和 `MemAvailable` 估算整台主机的内存占用，缺少任一字段时显示暂不可用。
+[主机内存](examples/host-status/index.js) 只申请读取 Linux 主机的 `/proc/meminfo`。从目录加载 `examples/host-status` 后，首次点击左下角的「主机内存」图标，选择「授权并刷新」。同一 SSH 账号下切换项目或重连时会自动恢复。进度环每分钟更新一次，悬停查看使用率和更新时间，点击可立即刷新。在插件管理中撤销授权后，图标回到未授权状态。示例根据 `MemTotal` 和 `MemAvailable` 估算整台主机的内存占用，缺少任一字段时显示暂不可用。
 
 ## 清单与入口
 
@@ -86,18 +86,42 @@ function activate(api) {
 
 ### 获取主机信息和授权
 
-声明任一 `host.*` 权限的插件启用后即可调用 `await api.host.current()`。它返回 `{ id, name, host, user, sshPort, authorized }`，包括连接标识、显示名称、SSH 主机、用户名、端口和本次远端授权状态。端口未指定时为 `null`，用户名可以为空。这些连接信息在 `authorized` 为 `false` 时也可见，插件不会收到 SSH 凭据。
+声明任一 `host.*` 权限后，调用 `await api.host.current()` 即可获取 `HostInfo`。其中 `id`、`name`、`host`、`user`、`sshPort` 分别为连接标识、显示名称、SSH 主机、用户名和端口。用户名可以为空，未指定端口时返回 `null`。读取这些信息无需额外授权，插件不会收到 SSH 凭据。
 
-用户主动执行命令时，可在命令回调中调用 `await api.host.authorize()`。同意返回 `true`，取消返回 `false`。只使用连接信息时无需授权，未声明远端资源时调用此方法会报错。同意后，插件可以在后台反复访问已声明的资源。授权限于当前插件版本、Worker、项目和连接。Worker 停止后授权失效。切换项目或重新连接后，新的 Worker 需要重新检查授权。启动、后台事件和定时刷新都不能弹出授权请求。
+用 `authorized` 判断插件能否在当前主机上访问声明的资源。`authorization` 表示授权来源，兼容旧客户端时可继续只检查 `authorized`。
 
-`api.host.onChange(callback)` 同步返回取消订阅函数，无需额外申请 `events`。Worker 就绪后会收到一次与 `current()` 同格式的快照，授权成功后会收到更新。下例需要在清单声明 `host.read`、`host.files` 中的 `/proc/meminfo` 和命令 `authorize`。
+| `authorization` | `authorized` | 适用范围 |
+| --- | --- | --- |
+| `none` | `false` | 当前没有可用授权 |
+| `host` | `true` | 当前 SSH 账号下的所有项目 |
+| `bundled` | `true` | 当前构建的可信预装插件，启用后可在所有连接上使用已声明的资源 |
+
+在用户主动执行的命令回调中调用 `await api.host.authorize()`。已有授权时直接返回 `true`。首次申请时，用户在 Align 内查看文件、命令和网络请求的分组摘要，可展开核对完整参数。允许返回 `true`，取消返回 `false`。未声明远端资源时调用会报错。启动、事件回调和定时器都不能主动申请授权。
+
+- **普通插件**在同一 SSH 账号下只需授权一次。切换项目后，命令的工作目录与项目相对路径会跟随当前项目变化。建议主机级工具使用绝对路径，避免无意中运行项目目录下的同名程序。
+- **授权保存在本机**，按插件包内容摘要及配置中的 SSH 主机、用户名、端口匹配。重连、切换回来、重启、重新启用或重新加载相同内容时，适用的授权会自动恢复。插件内容变化后需重新授权，即使版本号未变。
+- **撤销授权**可在「插件管理」展开插件后逐条操作。卸载插件或删除同一 SSH 账号的最后一条连接记录也会清除对应授权。撤销后应停止刷新并清空已显示的数据，避免旧请求的迟到结果覆盖新状态。
+- **可信预装插件**沿用客户端的启用确认，启用后无需单独申请主机授权。客户端核对预装来源及包内容是否与当前构建完全一致。手动安装、从文件替换或从开发目录加载的副本均按普通插件处理。所有插件仍须遵守清单中的资源范围和请求限制。
+
+`api.host.onChange(callback)` 同步返回取消订阅函数，无需额外申请 `events`。Worker 就绪时会收到一次与 `current()` 同格式的快照，其中已包含恢复的授权。授权或撤销后会再次收到更新。下例需要在清单声明 `host.read`、`host.files` 中的 `/proc/meminfo` 和命令 `authorize`。完整交互见[主机内存示例](examples/host-status/index.js)。
 
 ```js
 function activate(api) {
-  api.host.onChange(async ({ authorized }) => {
-    if (!authorized) return
-    const text = await api.host.readText('/proc/meminfo')
-    // 在这里解析数据并更新状态项。
+  let current
+  api.host.onChange(async (host) => {
+    current = host
+    if (!host.authorized) {
+      // 清空旧数据，显示授权入口。
+      return
+    }
+    try {
+      const text = await api.host.readText('/proc/meminfo')
+      if (host !== current) return
+      // 在这里解析 text 并更新状态项。
+    } catch {
+      if (host !== current) return
+      // 显示读取失败和重试入口。
+    }
   })
   api.commands.register('authorize', async () => {
     await api.host.authorize()
@@ -245,7 +269,7 @@ async function activate(api) {
 | --- | --- | --- |
 | 无需额外权限 | `commands.register`、`settings.get`、`ui.show`、`status.create` | 自己的命令、设置、视图和状态项 |
 | `project.read` | `projects.current()` | 当前项目目录 |
-| 任一 `host.*` | `host.current()`、`host.onChange(callback)`、`host.authorize()` | 当前 SSH 连接信息和本次授权 |
+| 任一 `host.*` | `host.current()`、`host.onChange(callback)`、`host.authorize()` | 当前 SSH 连接信息与适用的授权 |
 | `host.read` | `host.readText(path)`、`host.stat(path)` | 授权后访问清单列出的远端路径 |
 | `host.exec` | `host.exec(program, args?)` | 授权后执行清单列出的远端程序和固定参数 |
 | `host.network` | `host.fetch(url, options?)` | 授权后从远端访问清单列出的地址和方法 |

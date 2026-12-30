@@ -57,46 +57,43 @@ async function activate(api) {
     ])
   }
 
+  /** @type {import('../../api').HostInfo | undefined} */
+  let current
   let reading = false
-  /** @param {import('../../api').HostInfo} host */
-  async function refresh(host) {
-    if (!host.authorized) {
-      return show(
-        { type: 'icon', name: 'chart', color: 'muted' },
-        [{ type: 'text', text: '未授权读取 /proc/meminfo' }],
-        false,
-      )
-    }
-    if (reading) return
+  async function refresh() {
+    const host = current
+    if (!host?.authorized || reading) return
     reading = true
     try {
       const { percent, used, total } = memoryUsage(await api.host.readText('/proc/meminfo'))
+      if (host !== current) return
       return show({ type: 'ring', value: percent, max: 100 }, [
         { type: 'row', label: '使用率', value: percent + '%' },
         { type: 'row', label: '已用 / 总计', value: used + ' / ' + total },
         { type: 'row', label: '更新于', value: new Date().toLocaleTimeString('zh-CN') },
       ])
     } catch {
-      return unavailable()
+      if (host === current) return unavailable()
     } finally {
-      reading = false
+      if (host === current) reading = false
     }
   }
 
-  // The host sends an initial snapshot and another one after authorization.
-  api.host.onChange(refresh)
+  // A late reply from an earlier grant must not overwrite the revoked state.
+  api.host.onChange((host) => {
+    current = { ...host }
+    reading = false
+    if (host.authorized) return refresh()
+    return show(
+      { type: 'icon', name: 'chart', color: 'muted' },
+      [{ type: 'text', text: '未授权读取 /proc/meminfo' }],
+      false,
+    )
+  })
   api.commands.register('authorize', async () => {
-    const host = await api.host.current()
-    if (host.authorized) await refresh(host)
+    if (current?.authorized) await refresh()
     else await api.host.authorize()
   })
-  const refreshCurrent = async () => {
-    try {
-      return refresh(await api.host.current())
-    } catch {
-      return unavailable()
-    }
-  }
-  api.commands.register('refresh', refreshCurrent)
-  setInterval(refreshCurrent, 60_000)
+  api.commands.register('refresh', refresh)
+  setInterval(refresh, 60_000)
 }

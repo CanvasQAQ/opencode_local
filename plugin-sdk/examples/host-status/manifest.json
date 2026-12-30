@@ -3,7 +3,7 @@
   "id": "host-status",
   "name": "主机内存",
   "description": "读取当前 Linux 主机的 /proc/meminfo，每分钟更新内存使用率。",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "permissions": ["host.read"],
   "host": { "files": ["/proc/meminfo"] },
   "commands": [

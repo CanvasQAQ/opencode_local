@@ -35,6 +35,172 @@ function temp(t) {
   return dir
 }
 const install = (bytes) => ({ action: 'install', bytes })
+const hostPlugin = { permissions: ['host.read'], host: { files: ['/proc/meminfo'] } }
+const login = { host: 'test.example', user: 'dev', sshPort: 2200 }
+
+test('host grants survive restarts and toggle, stay scoped to SSH logins and can be revoked offline', async (t) => {
+  const dir = temp(t)
+  const registry = createPlugins(dir)
+  const [installed] = await registry.manage(install(pack(hostPlugin)), accept)
+  const { id, digest } = installed
+  assert.equal(installed.trustedHost, false)
+  assert.deepEqual(installed.hostGrants, [])
+  const grant = registry.grantHost(digest, {
+    ...login,
+    prefix: 'secret',
+    port: 1234,
+    workspace: { directory: '/a' },
+  })
+  assert.deepEqual(grant, { key: grant.key, ...login })
+  assert.deepEqual(
+    registry.grantHost(digest, { ...login, port: 5678, workspace: { directory: '/b' } }),
+    grant,
+  )
+  const other = [
+    registry.grantHost(digest, { ...login, user: 'other' }),
+    registry.grantHost(digest, { ...login, host: 'other.example' }),
+    registry.grantHost(digest, { ...login, sshPort: 22 }),
+    registry.grantHost(digest, { host: login.host }),
+  ]
+  assert.equal(other.at(-1).sshPort, null)
+  assert.equal(other.at(-1).user, '')
+  assert.deepEqual(registry.status()[0].hostGrants, [grant, ...other])
+  await registry.manage({ action: 'enable', enabled: false, id })
+  assert.throws(() => registry.grantHost(digest, login))
+  assert.ok(!fs.readFileSync(path.join(dir, 'plugins', 'index.json'), 'utf8').includes('secret'))
+  const restored = createPlugins(dir)
+  assert.deepEqual(restored.status()[0].hostGrants, [grant, ...other])
+  await restored.manage({ action: 'enable', id, enabled: true })
+  assert.deepEqual(restored.status()[0].hostGrants, [grant, ...other])
+  const [repacked] = await restored.manage(install(pack(hostPlugin, { revision: 2 })), accept)
+  assert.deepEqual(repacked.hostGrants, [grant, ...other])
+  const revoke = { action: 'revoke-host', id, digest, key: grant.key }
+  await assert.rejects(restored.manage({ ...revoke, digest: 'stale' }), /授权已变化/)
+  const [revoked] = await restored.manage(revoke)
+  assert.deepEqual(revoked.hostGrants, other)
+  await assert.rejects(restored.manage(revoke), /授权已变化/)
+  assert.deepEqual(createPlugins(dir).status(), [revoked])
+})
+
+test('restore deduplicates logins and never widens a project-only grant', async (t) => {
+  const dir = temp(t)
+  const registry = createPlugins(dir)
+  const [{ id, digest }] = await registry.manage(install(pack(hostPlugin)), accept)
+  const accepted = registry.grantHost(digest, login)
+  const scoped = registry.grantHost(digest, { ...login, host: 'scoped.example' })
+  const duplicate = registry.grantHost(digest, { ...login, host: 'duplicate.example' })
+  const index = path.join(dir, 'plugins', 'index.json')
+  const rows = JSON.parse(fs.readFileSync(index))
+  const { grants } = rows[0].hostAccess
+  assert.deepEqual(grants, [accepted, scoped, duplicate])
+  grants[0].directory = null
+  grants[1].directory = '/project'
+  grants[2].host = login.host
+  fs.writeFileSync(index, JSON.stringify(rows))
+  const restored = createPlugins(dir)
+  assert.deepEqual(restored.status()[0].hostGrants, [accepted])
+  await restored.manage({ action: 'enable', id, enabled: false })
+  assert.deepEqual(JSON.parse(fs.readFileSync(index))[0].hostAccess.grants, [accepted])
+})
+
+test('host grants are bound to the installed payload and never survive removal', async (t) => {
+  const dir = temp(t)
+  const folder = temp(t)
+  const registry = createPlugins(dir)
+  const manifest = path.join(folder, 'manifest.json')
+  const entry = path.join(folder, 'index.js')
+  fs.writeFileSync(manifest, JSON.stringify({ ...worker, ...hostPlugin }))
+  fs.writeFileSync(entry, 'function activate() {}')
+  const [p] = await registry.manage(
+    { action: 'developer' },
+    {
+      ...accept,
+      showOpenDialog: async () => ({ filePaths: [folder] }),
+    },
+  )
+  const grant = registry.grantHost(p.digest, login)
+  const reload = { action: 'reload', id: p.id }
+  assert.deepEqual((await registry.manage(reload))[0].hostGrants, [grant])
+  fs.writeFileSync(entry, 'function activate() { return 1 }')
+  const [changed] = await registry.manage(reload)
+  assert.deepEqual(changed.hostGrants, [])
+  assert.throws(() => registry.grantHost(p.digest, login), /变化/)
+  registry.grantHost(changed.digest, login)
+  fs.writeFileSync(
+    manifest,
+    JSON.stringify({ ...worker, ...hostPlugin, host: { files: ['/proc/uptime'] } }),
+  )
+  const [expanded] = await registry.manage(reload)
+  assert.deepEqual(expanded.hostGrants, [])
+  registry.grantHost(expanded.digest, login)
+  await registry.manage({ action: 'remove', id: p.id })
+  const [reinstalled] = await registry.manage(install(pack(hostPlugin)), accept)
+  assert.deepEqual(reinstalled.hostGrants, [])
+})
+
+test('only the exact preinstalled build package skips host consent after enablement', async (t) => {
+  const dir = temp(t)
+  const bytes = pack(hostPlugin)
+  const bundled = [bytes.toString()]
+  const registry = createPlugins(dir, bundled)
+  const [p] = registry.status()
+  assert.equal(p.enabled, false)
+  assert.equal(p.trustedHost, true)
+  const confirm = t.mock.fn(accept.showMessageBox)
+  await registry.manage({ action: 'enable', id: p.id, enabled: true }, { showMessageBox: confirm })
+  assert.match(confirm.mock.calls[0].arguments[1].detail, /所有 SSH 连接/)
+  assert.throws(() => registry.grantHost(p.digest, login))
+  assert.equal(createPlugins(dir, bundled).status()[0].trustedHost, true)
+  assert.equal(createPlugins(dir).status()[0].trustedHost, false)
+  const envelope = [pack(hostPlugin, { metadata: 1 }).toString()]
+  assert.equal(createPlugins(dir, envelope).status()[0].trustedHost, false)
+  const changed = [pack({ ...hostPlugin, script: 'function activate() { return 1 }' }).toString()]
+  assert.equal(createPlugins(dir, changed).status()[0].trustedHost, false)
+  const [manual] = await registry.manage(install(bytes), { showMessageBox: confirm })
+  assert.equal(manual.bundled, false)
+  assert.equal(manual.trustedHost, false)
+  assert.deepEqual(manual.hostGrants, [])
+  assert.match(confirm.mock.calls[1].arguments[1].detail, /撤销授权/)
+  assert.equal(createPlugins(dir, bundled).status()[0].trustedHost, false)
+})
+
+test('metadata-only plugins and unrelated ordinary workers cannot store remote access', async (t) => {
+  const registry = createPlugins(temp(t))
+  const [metadata] = await registry.manage(install(pack({ permissions: ['host.read'] })), accept)
+  assert.throws(() => registry.grantHost(metadata.digest, login))
+  const [ordinary] = await registry.manage(install(pack()), accept)
+  assert.equal(ordinary.trustedHost, undefined)
+  assert.equal(ordinary.hostGrants, undefined)
+  assert.throws(() => registry.grantHost(ordinary.digest, login))
+})
+
+test('damaged authorization records fail closed and forgetting a login clears every plugin', async (t) => {
+  const dir = temp(t)
+  const registry = createPlugins(dir)
+  await registry.manage(install(pack(hostPlugin)), accept)
+  const plugins = await registry.manage(install(pack({ ...hostPlugin, id: 'second' })), accept)
+  for (const { digest } of plugins) {
+    assert.throws(() => registry.grantHost(digest, { ...login, sshPort: -1 }))
+    registry.grantHost(digest, login)
+    registry.grantHost(digest, { ...login, user: 'other' })
+  }
+  assert.equal(registry.forgetHost(login), true)
+  assert.equal(registry.forgetHost(login), false)
+  for (const item of createPlugins(dir).status()) {
+    assert.equal(item.hostGrants.length, 1)
+    assert.equal(item.hostGrants[0].user, 'other')
+  }
+  const index = path.join(dir, 'plugins', 'index.json')
+  const rows = JSON.parse(fs.readFileSync(index))
+  rows[0].hostAccess.digest = plugins[1].digest
+  rows[0].bundled = true
+  rows[1].hostAccess.grants[0].sshPort = 65536
+  fs.writeFileSync(index, JSON.stringify(rows))
+  for (const p of createPlugins(dir).status()) {
+    assert.equal(p.trustedHost, false)
+    assert.deepEqual(p.hostGrants, [])
+  }
+})
 
 test('only approval packages can be native and legacy envelope fields do not change capabilities', () => {
   assert.equal(verifyPackage(pack({ ...native, api: 1 })).info.runtime, 'native')

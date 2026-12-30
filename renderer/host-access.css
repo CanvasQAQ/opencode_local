@@ -1,0 +1,112 @@
+.plugins.hostAccess {
+  width: min(472px, 92vw);
+}
+.hostAccess :is(header, footer) {
+  flex: none;
+  gap: 9px;
+}
+.hostAccessBody {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding: 18px 22px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.hostAccessPlugin {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 9px;
+}
+.hostAccessPlugin bdi {
+  font-size: 15px;
+  font-weight: 600;
+}
+.hostAccessBody p {
+  margin: 4px 0 0;
+  color: var(--muted);
+}
+.hostAccessBody p bdi {
+  color: var(--text);
+}
+.hostResources {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.hostResources > * + * {
+  border-top: 1px solid var(--border);
+}
+.hostResource {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  list-style: none;
+  min-height: 40px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.hostResource span {
+  color: var(--text);
+  font-size: 13px;
+}
+.hostResource :is(span, small) {
+  flex: none;
+}
+.hostResource code {
+  margin-left: auto;
+  min-width: 0;
+}
+summary.hostResource code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+summary.hostResource:hover {
+  background: var(--hover);
+}
+.hostResources ul {
+  list-style: none;
+  padding: 0 12px 8px;
+  margin: 0;
+}
+.hostResources li {
+  padding: 6px 10px;
+  font-size: 12px;
+  background: var(--panel);
+  border-radius: 6px;
+  white-space: pre-wrap;
+}
+.hostResources li + li {
+  margin-top: 4px;
+}
+.hostAccessRisk {
+  display: flex;
+  gap: 7px;
+  color: light-dark(#905308, #efb85f);
+  font-size: 12px;
+}
+.hostAccessRisk svg {
+  margin-top: 1px;
+}
+.hostGrants {
+  margin-top: 14px;
+}
+.hostGrant {
+  padding-block: 6px;
+}
+.hostGrant + .hostGrant {
+  border-top: 1px solid var(--border);
+}
+.hostGrant bdi {
+  display: block;
+  font-size: 13px;
+  color: var(--text);
+}
+.hostGrant button:hover {
+  color: var(--danger);
+}

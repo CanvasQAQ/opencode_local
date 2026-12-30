@@ -88,7 +88,10 @@ export interface HostInfo {
   host: string
   user: string
   sshPort: number | null
+  /** True when this plugin can use its declared resources on the active host. */
   authorized: boolean
+  /** Saved access for this SSH login applies across projects. */
+  authorization: 'none' | 'host' | 'bundled'
 }
 export type HostFetchOptions = { headers?: Record<string, string> } & (
   | { method?: 'GET'; body?: never }
@@ -100,7 +103,9 @@ export interface PluginAPI {
   status: { create(options: StatusOptions): StatusItem }
   host: {
     current(): Promise<HostInfo>
+    /** Receives an initial snapshot and updates when access is granted or revoked. */
     onChange(handler: Handler<HostInfo>): Remove
+    /** Call from a user command. Returns true without prompting if access already applies. */
     authorize(): Promise<boolean>
     readText(path: string): Promise<string>
     stat(

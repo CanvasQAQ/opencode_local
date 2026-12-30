@@ -195,6 +195,7 @@ test('worker host snapshots, command consent, per-instance routing, cleanup and 
     host: 'dev',
     sshPort: null,
     authorized: false,
+    authorization: 'none',
   }
   const delayed = Promise.withResolvers()
   globalThis.window = {
@@ -202,7 +203,10 @@ test('worker host snapshots, command consent, per-instance routing, cleanup and 
       async plugin(data) {
         calls.push(data)
         if (data.method === 'host.current') return { value: { ...current } }
-        if (data.method === 'host.authorize') return { value: (current.authorized = true) }
+        if (data.method === 'host.authorize') {
+          current.authorization = 'host'
+          return { value: (current.authorized = true) }
+        }
         if (data.method === 'host.readText') return delayed.promise
         return { value: data.args }
       },
@@ -248,11 +252,24 @@ test('worker host snapshots, command consent, per-instance routing, cleanup and 
   worker.run(plugin.commands[0], {})
   await setImmediate()
   assert.equal(self.ok, true)
-  assert.deepEqual(self.changes, [{ ...current, authorized: false }, current])
+  assert.deepEqual(self.changes, [
+    { ...current, authorized: false, authorization: 'none' },
+    current,
+  ])
+  worker.refreshHost()
+  await setImmediate()
+  assert.equal(self.changes.length, 2)
+  assert.deepEqual(self.changes.at(-1), current)
+  current.authorization = 'none'
+  current.authorized = false
+  worker.refreshHost()
+  await setImmediate()
+  assert.equal(self.changes.length, 3)
+  assert.deepEqual(self.changes.at(-1), current)
   self.off()
   worker.event('host.changed', current)
   await setImmediate()
-  assert.equal(self.changes.length, 2)
+  assert.equal(self.changes.length, 3)
   assert.deepEqual(await self.host.current(), current)
   assert.deepEqual(await self.host.exec('uptime'), ['uptime', []])
   assert.deepEqual(await self.host.stat(file), [file])

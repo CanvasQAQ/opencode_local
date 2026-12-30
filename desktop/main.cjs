@@ -25,7 +25,7 @@ const { pluginData } = require('./plugin-data.cjs')
 const { createPluginHost } = require('./plugin-host.cjs')
 const { createPlugins } = require('./plugins.cjs')
 const { createLocalCache } = require('./local-cache.cjs')
-const { createStore } = require('./store.cjs')
+const { createStore, sameLogin } = require('./store.cjs')
 const { startServer } = require('./server.cjs')
 const { checkImage, saveImage } = require('./chat-image.cjs')
 
@@ -70,7 +70,11 @@ async function start() {
   })
   const plugins = createPlugins(app.getPath('userData'), require('../build/bundled-plugins.json'))
   const confirm = (options) => dialog.showMessageBox(win, options)
-  const pluginHost = createPluginHost(confirm)
+  function pluginAccess(event) {
+    if (!closing && win && !win.isDestroyed() && !win.webContents.isDestroyed())
+      win.webContents.send('plugin-access', event)
+  }
+  const pluginHost = createPluginHost(plugins, pluginAccess)
   connections = createConnections({
     store,
     record: connectionLog.record,
@@ -425,6 +429,7 @@ async function start() {
             })
           }
           if (data.action === 'host-stop') return pluginHost.stop(data.instanceID)
+          if (data.action === 'host-answer') return pluginHost.answer(data.token, data.approved)
           if (['settings', 'data', 'host'].includes(data.action)) {
             const lookup = () =>
               plugins.status().find((p) => p.enabled && p.digest && p.digest === data.digest)
@@ -447,12 +452,23 @@ async function start() {
           pluginHost.invalidate()
           return result
         }
-        case 'forget':
+        case 'forget': {
           if (connections.get(data)) throw Error('请先断开该主机')
+          const { profiles } = store.read()
+          const removed = profiles.find((p) => p.id === data)
+          if (
+            removed &&
+            !profiles.some((p) => p.id !== data && sameLogin(removed, p)) &&
+            plugins.forgetHost(removed)
+          ) {
+            pluginHost.invalidate()
+            pluginAccess({ type: 'grants', plugins: plugins.status() })
+          }
           store.forget(data)
           if (typeof data === 'string') connectionLog.clear(data)
           await cache?.prune()
           return store.read()
+        }
         case 'service':
           return await connections.service(data)
         case 'connect':

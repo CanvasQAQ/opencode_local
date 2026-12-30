@@ -181,6 +181,16 @@ test('host status waits for consent, skips overlapping polls and recovers after 
   assert.equal(reads, 2)
   assert.equal(item.icon.value, 50)
   assert.equal(item.onClick.content.at(-1).command, 'refresh')
+  for (const failed of [false, true]) {
+    const late = Promise.withResolvers()
+    result = late.promise
+    const inFlight = change({ authorized: true })
+    await change({ authorized: false })
+    if (failed) late.reject(Error('revoked'))
+    else late.resolve('MemTotal: 1024 kB\nMemAvailable: 0 kB\n')
+    await inFlight
+    assert.equal(item.onClick.content.at(-1).command, 'authorize')
+  }
 })
 
 function sample(folder, methods) {
