@@ -203,6 +203,7 @@ export function createOutbox(project) {
         const created = await post(api, '/session', {})
         if (!valid()) return
         target = created.id
+        project.history?.liveSession(target)
         if (!d.session.some((s) => s.id === target)) {
           d.session.push(created)
           d.session.sort((a, b) => (a.id < b.id ? -1 : 1))

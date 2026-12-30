@@ -89,6 +89,7 @@ export function createProject(host, directory) {
       d.ready &&
       d.configReady &&
       d.statusReady &&
+      !project.history?.forkState(id) &&
       (!id || d.session.some((s) => s.id === id)),
     track,
     close() {
@@ -235,7 +236,7 @@ export function createProject(host, directory) {
     d.reminders?.dispose()
     delete d.reminders
     outbox.pause()
-    project.history?.invalidate()
+    project.history?.invalidate({ disconnected: true })
     clearInterval(poll)
     clearTimeout(recover)
     cancelAnimationFrame(frame)
@@ -516,6 +517,7 @@ export function createProject(host, directory) {
       d.interrupted.delete(id)
       if (p.status?.type === 'retry') outbox.pause(id)
       if (p.status?.type === 'busy' || p.status?.type === 'retry') {
+        project.history.liveSession(id)
         awaiting?.started?.()
         d.failed.delete(id)
         d.awaitingStatus.delete(id)
@@ -528,9 +530,15 @@ export function createProject(host, directory) {
     const previous = type === 'session.updated' && d.session.find((s) => s.id === id)
     // A passive project only materializes bodies that were read here. Task
     // state, requests and completion detection do not require a full transcript.
-    if (message && !d.message[id] && !project.history.loading(id) && current() === null) {
+    if (
+      message &&
+      !d.message[id] &&
+      !project.history.loading(id) &&
+      (current() === null || project.history.forkState(id))
+    ) {
       if (type.endsWith('.removed')) disk.forget(id)
       d.reminders?.event(event)
+      if (current() !== null) d.pluginEvent?.(event)
       return
     }
     const result = applyDirectoryEvent(d, event, { onRefresh: () => recoverSoon() })

@@ -466,6 +466,8 @@ export function Transcript({
   online,
   emptyLabel,
   localHistory,
+  branch,
+  retryBranch,
   onUsePlan,
   onMention,
   rows,
@@ -479,7 +481,7 @@ export function Transcript({
   const id = session?.id
   const marker = session?.revert?.messageID
   const page = d.coverage.get(id)
-  const preview = !rows.length && !marker && d.preview.get(id)
+  const preview = !branch && !rows.length && !marker && d.preview.get(id)
   const loading = !!history?.loading(id) || preview?.loading
   const saved = d.scroll.get(id)
   const ref = useRef(),
@@ -609,7 +611,19 @@ export function Transcript({
               {loading ? '正在读取…' : '展开更早的消息'}
             </button>
           )}
-          {preview ? (
+          {branch && online ? (
+            <div className="empty">
+              {branch === 'failed' ? (
+                <button className="more" onClick={retryBranch}>
+                  重新读取分支记录
+                </button>
+              ) : (
+                <span role="status">
+                  {branch === 'copying' ? '正在分叉会话…' : '正在读取会话…'}
+                </span>
+              )}
+            </div>
+          ) : preview ? (
             <>
               <small>本地记录</small>
               <LocalRows rows={preview.rows} />

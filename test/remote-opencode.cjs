@@ -400,6 +400,35 @@ async function run() {
       assert.ok(seen('session.idle'))
       for (const [key, items] of events)
         if (key !== dir) assert.ok(!items.some((e) => e.properties?.sessionID === session.id))
+      if (dir === directory) {
+        const sessionPath = '/session/' + session.id
+        const original = await call(sessionPath + '/message' + scope)
+        const before = requests.length
+        const copy = await call(sessionPath + '/fork' + scope, {})
+        const rows = await call('/session/' + copy.id + '/message' + scope)
+        assert.deepEqual(
+          rows.map((r) => r.info.role),
+          original.map((r) => r.info.role),
+        )
+        const eventsForCopy = () =>
+          events
+            .get(dir)
+            .filter(
+              ({ properties: p }) =>
+                (p?.sessionID || p?.info?.sessionID || p?.part?.sessionID) === copy.id,
+            )
+        const last = rows.at(-1)?.parts.at(-1)?.id
+        for (
+          let i = 0;
+          i < 40 && last && !eventsForCopy().some((e) => e.properties.part?.id === last);
+          i++
+        )
+          await pause(25)
+        const counts = {}
+        for (const event of eventsForCopy()) counts[event.type] = (counts[event.type] || 0) + 1
+        console.log('Fork copied messages:', rows.length, 'events:', counts)
+        assert.equal(requests.length, before, 'Forking must not request a new model completion')
+      }
     }
     gateway.watch('', null)
     console.log('Verified per-directory permissions and task completion on one global stream')

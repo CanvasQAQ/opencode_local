@@ -11,11 +11,12 @@ export function useDirectory(project, sessionID) {
   useSyncExternalStore(project.subscribe, project.version)
   const { host, d, api, online, history, update, seq, disk } = project
   const exists = d.ready && d.session.some((s) => s.id === sessionID)
+  const copying = history?.forkState(sessionID) === 'copying'
   useEffect(() => {
     if (online) project.ensureConfig()
   }, [project, online])
   useEffect(() => {
-    if (!sessionID) return
+    if (!sessionID || copying) return
     host.desk.touch(project, sessionID)
     void disk.read(sessionID)
     if (!online || !exists) return
@@ -50,7 +51,7 @@ export function useDirectory(project, sessionID) {
       })
       .catch(() => {})
     return () => controller.abort()
-  }, [project, sessionID, online, api, exists, history, d.configRevision])
+  }, [project, sessionID, online, api, exists, history, copying, d.configRevision])
   useEffect(() => {
     if (!online || !sessionID || !exists || d.todoLoaded.has(sessionID)) return
     const controller = new AbortController()

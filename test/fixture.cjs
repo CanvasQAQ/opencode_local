@@ -61,6 +61,7 @@ async function startFixture({ pauseDownload, chunkedDownload, skill, pauseHistor
     sockets = new Set()
   let seq = 0
   let missingAttempts = 0
+  let nextFork
   const id = (prefix) => prefix + '_' + String(++seq).padStart(6, '0')
   function emit(directory, type, properties) {
     for (const [res, sub] of streams) {
@@ -606,6 +607,7 @@ async function startFixture({ pauseDownload, chunkedDownload, skill, pauseHistor
           if (!partID && method === 'DELETE') s.history = s.history.filter((r) => r !== row)
           return send(true)
         }
+        if (s.fork) await s.fork.history.promise
         if (
           query.has('limit') &&
           key === 'ses_demo' &&
@@ -664,7 +666,38 @@ async function startFixture({ pauseDownload, chunkedDownload, skill, pauseHistor
         }
         return action === 'command' ? send(s.history.at(-1)) : send(undefined, 204)
       case 'fork': {
-        const copy = session(directory, { title: '分支会话' })
+        const gate = nextFork
+        nextFork = undefined
+        const copy = session(directory, { title: gate?.title || '分支会话' })
+        if (gate) {
+          const sessionID = copy.info.id
+          copy.fork = gate
+          const ids = new Map()
+          for (const row of s.history) {
+            if (row.info.id === body.messageID) break
+            const { info, parts } = structuredClone(row)
+            info.id = id('msg')
+            ids.set(row.info.id, info.id)
+            info.sessionID = sessionID
+            if (info.parentID) info.parentID = ids.get(info.parentID)
+            for (const part of parts)
+              Object.assign(part, { id: id('prt'), messageID: info.id, sessionID })
+            copy.history.push({ info, parts })
+          }
+          const publish = ({ info, parts }) => {
+            emit(directory, 'message.updated', { sessionID, info })
+            for (const part of parts)
+              emit(directory, 'message.part.updated', { sessionID, part, time: Date.now() })
+          }
+          // Fork writes, its HTTP response and delivery on the event stream are independent.
+          copy.history.slice(0, -1).forEach(publish)
+          gate.sessionID = sessionID
+          gate.messages = [...ids.values()]
+          const last = copy.history.at(-1)
+          gate.last = () => publish(last)
+          await gate.post.promise
+          return send(copy.info)
+        }
         for (const row of s.history) {
           if (row.info.id === body.messageID) break
           add(copy, row.info.role, row.parts[0].text)
@@ -724,6 +757,10 @@ async function startFixture({ pauseDownload, chunkedDownload, skill, pauseHistor
   return {
     origin: 'http://127.0.0.1:' + server.address().port,
     requests,
+    pauseNextFork(title) {
+      nextFork = { title, post: Promise.withResolvers(), history: Promise.withResolvers() }
+      return nextFork
+    },
     addProvider(directory, provider) {
       providers.providers.push(provider)
       emit(directory, 'server.instance.disposed', {})

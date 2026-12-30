@@ -22,6 +22,73 @@ async function fixture(api) {
   return { d, read, errors, updates }
 }
 
+test('fork waits for the copy before reading, deduplicates clicks and discards partial history', async () => {
+  const post = Promise.withResolvers()
+  const requests = []
+  const { d, read } = await fixture(async (url) => {
+    requests.push(url)
+    return [row('final')]
+  })
+  const creating = read.fork('a', () => post.promise)
+  await read.fork('a', () => assert.fail('duplicate POST'))
+  d.session.push({ id: 'branch' })
+  assert.equal(read.forkState('a'), undefined)
+  assert.equal(read.forkState('branch'), 'copying')
+  await read.load('branch', { prefetch: true })
+  await read.load('branch')
+  assert.deepEqual(requests, [])
+
+  d.message.branch = [{ id: 'partial' }]
+  d.part.partial = []
+  d.coverage.set('branch', { complete: true })
+  post.resolve({ id: 'branch' })
+  await creating
+  assert.equal(read.forkState('branch'), 'loading')
+  assert.equal(d.coverage.has('branch'), false)
+  await read.load('branch')
+  assert.equal(requests.length, 1)
+  assert.equal(read.forkState('branch'), undefined)
+  assert.deepEqual(d.message.branch, [{ id: 'final' }])
+  assert.equal(d.part.partial, undefined)
+})
+
+test('parallel forks do not hide completed copies or new live sessions', async () => {
+  const post = Promise.withResolvers()
+  const { read } = await fixture(async () => [])
+  const first = read.fork('a', () => post.promise)
+  await read.fork('b', async () => ({ id: 'second' }))
+  await read.load('second')
+  read.liveSession('other')
+  assert.equal(read.forkState('second'), undefined)
+  assert.equal(read.forkState('other'), undefined)
+  assert.equal(read.forkState('first'), 'copying')
+  post.reject(Error('copy failed'))
+  await assert.rejects(first, /copy failed/)
+  assert.equal(read.forkState('first'), undefined)
+})
+
+test('failed initial history reads can retry and late fork results after disconnect are ignored', async () => {
+  let retry = false
+  const { read, errors } = await fixture(async () => {
+    if (!retry) throw Error('read failed')
+    return []
+  })
+  await read.fork('a', async () => ({ id: 'branch' }))
+  await read.load('branch')
+  assert.equal(read.forkState('branch'), 'failed')
+  assert.deepEqual(errors, ['read failed'])
+  retry = true
+  await read.load('branch')
+  assert.equal(read.forkState('branch'), undefined)
+
+  const post = Promise.withResolvers()
+  const pending = read.fork('a', () => post.promise)
+  read.invalidate({ disconnected: true })
+  post.resolve({ id: 'late' })
+  assert.equal(await pending, undefined)
+  assert.equal(read.forkState('late'), undefined)
+})
+
 test('one request per history page, with live edits, deletions and additions preserved', async () => {
   const older = Promise.withResolvers()
   const requests = []

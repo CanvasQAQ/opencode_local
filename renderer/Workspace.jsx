@@ -442,7 +442,8 @@ function Project({
       return family.has(s.id)
     })
   const marker = current?.revert?.messageID
-  const messages = chat.message[id] || []
+  const branch = !engine && project.history?.forkState(id)
+  const messages = branch ? [] : chat.message[id] || []
   const rows =
     marker && !messages.some((m) => m.id === marker) ? [] : messagesBefore(messages, marker)
   const last = rows.at(-1)
@@ -554,9 +555,12 @@ function Project({
         }
         if (selected()) go()
       } else if (name === 'fork') {
-        const result = await post(api, url + '/fork', { messageID: value })
+        const result = await project.history.fork(key, () =>
+          post(api, url + '/fork', { messageID: value }),
+        )
+        if (!result || project.api !== api) return
         await refresh()
-        if (selected()) go(result.id)
+        if (selected() && project.api === api) go(result.id)
         return
       } else if (name === 'summarize') {
         const item = drafts[prefix + key]
@@ -820,6 +824,11 @@ function Project({
             route={api.route}
             emptyLabel={engine && current?.linked ? '本机没有这段会话的聊天记录' : undefined}
             localHistory={!!engine}
+            branch={branch}
+            retryBranch={() => {
+              report('')
+              void project.history.load(id)
+            }}
             rows={rows}
             progress={activity}
             phase={engine && busy ? cliPhase(cli.runs.get(id).turn, engine) : ''}

@@ -38,8 +38,50 @@ export function clearMessages(d, id) {
 export function createHistory(api, d, sortMessages, update, report, saved = () => {}) {
   const coverage = (d.coverage ??= new Map())
   const jobs = new Map()
+  const copies = new Map()
+  const snapshots = new Map()
+
+  // OpenCode publishes session.created and individual message/part updates
+  // while POST /fork is still copying. The POST response identifies the copy.
+  // Keep existing conversations and real in-flight turns live throughout.
+  function forkState(id) {
+    if (!id) return
+    if (snapshots.has(id)) return snapshots.get(id)
+    if (d.awaitingStatus?.has(id) || ['busy', 'retry'].includes(d.session_status?.[id]?.type))
+      return
+    for (const known of copies.values()) if (!known.has(id)) return 'copying'
+  }
+
+  // Another client or a new local prompt can start an unrelated session
+  // before our fork returns. Keep it visible even when it goes idle.
+  function liveSession(id) {
+    for (const known of copies.values()) known.add(id)
+  }
+
+  async function fork(source, create) {
+    if (copies.has(source)) return
+    const known = new Set(d.session.map((s) => s.id))
+    copies.set(source, known)
+    try {
+      const result = await create()
+      if (copies.get(source) !== known) return
+      const id = result?.id
+      if (!id || typeof id !== 'string' || known.has(id)) throw Error('分叉未返回有效的新会话')
+      liveSession(id)
+      // A hover or early click may have started a read before the copy ended.
+      cancel(id)
+      coverage.delete(id)
+      d.preview?.delete(id)
+      snapshots.set(id, 'loading')
+      return result
+    } finally {
+      copies.delete(source)
+      update()
+    }
+  }
 
   function cancel(id) {
+    if (id) snapshots.delete(id)
     for (const [key, job] of jobs) {
       if (id && key !== id) continue
       jobs.delete(key)
@@ -94,6 +136,7 @@ export function createHistory(api, d, sortMessages, update, report, saved = () =
     d.message[id] = sortMessages([...messages.values()])
     d.loaded[id] = page.complete
     coverage.set(id, { ...page, stale: false, dirty: false })
+    snapshots.delete(id)
     d.preview?.delete(id)
     saved(id, { reset: !older && !keep, rows })
     update()
@@ -161,7 +204,7 @@ export function createHistory(api, d, sortMessages, update, report, saved = () =
   }
 
   function load(id, { force = false, older = false, reset = false, prefetch = false } = {}) {
-    if (!id) return
+    if (!id || forkState(id) === 'copying') return
     const old = coverage.get(id)
     const pending = jobs.get(id)
     if (pending) {
@@ -180,9 +223,12 @@ export function createHistory(api, d, sortMessages, update, report, saved = () =
       controller: new AbortController(),
     }
     jobs.set(id, job)
-    job.promise = run(job, older, reset || old?.stale)
+    if (snapshots.has(id)) snapshots.set(id, 'loading')
+    job.promise = run(job, older, reset || old?.stale || snapshots.has(id))
       .catch((error) => {
-        if (!job.controller.signal.aborted && !job.prefetch) report(error.message, id)
+        if (job.controller.signal.aborted) return
+        if (snapshots.has(id)) snapshots.set(id, 'failed')
+        if (!job.prefetch) report(error.message, id)
       })
       .finally(() => {
         if (jobs.get(id) !== job) return
@@ -193,11 +239,18 @@ export function createHistory(api, d, sortMessages, update, report, saved = () =
     update()
     return job.promise
   }
-  function invalidate() {
+  function invalidate({ disconnected = false } = {}) {
     cancel()
+    if (disconnected) {
+      copies.clear()
+      snapshots.clear()
+    }
     for (const page of coverage.values()) page.stale = true
   }
   return {
+    fork,
+    forkState,
+    liveSession,
     load,
     cancel,
     event,
