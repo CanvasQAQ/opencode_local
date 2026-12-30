@@ -42,10 +42,7 @@ function buildApproval(folder) {
   return { ...manifest, script: output('.js'), css: output('.css') }
 }
 
-function build(args) {
-  if (args.length > 1 || args[0]?.startsWith('-'))
-    throw Error('用法 npm run plugin:build -- [插件名或目录]')
-  const target = args[0] || 'auto-approval'
+function buildPlugin(target) {
   const candidates = [
     path.resolve(target),
     path.resolve(root, 'modules', target),
@@ -57,14 +54,31 @@ function build(args) {
   const approval = approvalPackages.get(folder)
   const plugin = approval ? buildApproval(folder) : readWorker(folder)
   const bytes = archive(plugin)
-  verifyPackage(bytes)
-  const file = write(bytes, approval || plugin.id, plugin.version, 'dist/plugins')
-  console.log('已打包', file)
+  const { info } = verifyPackage(bytes)
+  return { bytes, info, filename: approval || info.id }
 }
 
-try {
-  build(process.argv.slice(2))
-} catch (error) {
-  console.error(error.message)
-  process.exitCode = 1
+function bundledPlugins(targets) {
+  const ids = new Set()
+  return targets.map((target) => {
+    const { bytes, info } = buildPlugin(target)
+    if (ids.has(info.id)) throw Error('BUNDLED_PLUGINS 中的插件标识重复 ' + info.id)
+    ids.add(info.id)
+    return bytes.toString('utf8')
+  })
 }
+
+if (require.main === module) {
+  try {
+    const args = process.argv.slice(2)
+    if (args.length > 1 || args[0]?.startsWith('-'))
+      throw Error('用法 npm run plugin:build -- [插件名或目录]')
+    const { bytes, info, filename } = buildPlugin(args[0] || 'auto-approval')
+    console.log('已打包', write(bytes, filename, info.version, 'dist/plugins'))
+  } catch (error) {
+    console.error(error.message)
+    process.exitCode = 1
+  }
+}
+
+module.exports = { bundledPlugins }

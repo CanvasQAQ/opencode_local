@@ -220,6 +220,11 @@ class SshConnection extends EventEmitter {
 }
 const file = require.resolve('../desktop/ssh.cjs')
 require.cache[file].exports = { SshConnection, ConnectionError }
+// Only the preinstall check should see the builder's selected plugins.
+if (process.env.CHAMBER_TEST_SCOPE !== 'bundled-plugins') {
+  const bundle = require.resolve('../build/bundled-plugins.json')
+  require.cache[bundle] = { id: bundle, filename: bundle, loaded: true, exports: [] }
+}
 // Match packaged worker resolution while keeping the SSH fixture outside ASAR.
 if (process.env.CHAMBER_TEST_ASAR) {
   const source = require.resolve('../desktop/local-cache.cjs')

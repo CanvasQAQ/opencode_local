@@ -17,7 +17,7 @@ const { SshConnection } = require('../../desktop/ssh.cjs')
 const { command: agentCommand } = require('../../desktop/agent-process.cjs')
 const { inspectCursor } = require('../../desktop/cursor-models.cjs')
 const { cursorTurn } = require('../../desktop/cursor-agent.cjs')
-const { remoteBinaries } = require('../../scripts/remote-binaries.cjs')
+const { buildConfig } = require('../../scripts/build-config.cjs')
 const quote = (s) => "'" + s.replaceAll("'", "'\\''") + "'"
 const alive = (pid) => {
   try {
@@ -170,7 +170,7 @@ async function test() {
     path.join(dir, 'build.env'),
     'REMOTE_OPENCODE_BIN="' + list + '"\nREMOTE_CURSOR_AGENT_BIN="' + list + '/cursor-agent"\n',
   )
-  const binaries = remoteBinaries(dir, {})
+  const { binaries } = buildConfig(dir, {})
   const createSSH = () =>
     new SshConnection({
       binaries,

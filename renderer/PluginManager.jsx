@@ -130,6 +130,7 @@ function PluginRow({ plugin, manage, busy, connected, openSettings, openServer, 
           <small>
             {id}
             {developer && ' · 开发目录'}
+            {plugin.bundled && ' · 预装'}
           </small>
           <div className="spacer" />
           {developer ? (

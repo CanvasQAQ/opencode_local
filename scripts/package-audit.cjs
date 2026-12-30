@@ -18,6 +18,7 @@ module.exports = async function auditPackage({ appOutDir, packager }) {
     'build/app.js',
     'build/app.css',
     'build/remote-binaries.json',
+    'build/bundled-plugins.json',
     'build/index.html',
     'build/OpenChamber-LICENSE.txt',
     ...['build/app.js.LEGAL.txt', 'build/app.css.LEGAL.txt'].filter((file) =>

@@ -67,7 +67,7 @@ async function start() {
     appVersion: require('../package.json').version,
     log: connectionLog,
   })
-  const plugins = createPlugins(app.getPath('userData'))
+  const plugins = createPlugins(app.getPath('userData'), require('../build/bundled-plugins.json'))
   connections = createConnections({
     store,
     record: connectionLog.record,

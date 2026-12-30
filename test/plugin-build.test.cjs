@@ -8,6 +8,7 @@ const os = require('node:os')
 const vm = require('node:vm')
 const { readWorker, archive, write } = require('../plugin-sdk/pack.cjs')
 const { verifyPackage } = require('../desktop/plugins.cjs')
+const { bundledPlugins } = require('../scripts/build-plugin.cjs')
 
 const sdk = path.join(__dirname, '../plugin-sdk')
 const example = path.join(sdk, 'examples/session-summary')
@@ -72,6 +73,33 @@ test('project CLI and SDK produce identical packages for examples and external d
     assert.equal(info.runtime, 'worker')
     assert.deepEqual(info.permissions, plugin.permissions)
   }
+})
+
+test('bundled plugins contain only the requested archives, in order, without local paths', (t) => {
+  const external = path.join(scratch(t), 'another developer')
+  fs.cpSync(template, external, { recursive: true })
+  fs.writeFileSync(path.join(external, '.env'), 'SENTINEL')
+  const packages = bundledPlugins(['auto-approval', 'context-images', 'session-summary', external])
+  const plugins = packages.map((source) => verifyPackage(Buffer.from(source)))
+  assert.deepEqual(
+    plugins.map(({ info }) => info.id),
+    ['permission-review', 'context-images', 'session-summary', readWorker(external).id],
+  )
+  assert.equal(plugins[0].info.runtime, 'native')
+  assert.ok(plugins[1].serverScript)
+  assert.equal(packages[2], archive(readWorker(example)).toString())
+  assert.equal(packages[3], archive(readWorker(external)).toString())
+  assert.ok(!packages[3].includes(external) && !packages[3].includes('SENTINEL'))
+  assert.deepEqual(bundledPlugins([]), [])
+})
+
+test('bundling rejects unknown targets and conflicting plugin IDs even for distinct variants', () => {
+  assert.throws(() => bundledPlugins(['missing-plugin']), /找不到插件清单 missing-plugin/)
+  assert.throws(
+    () => bundledPlugins(['auto-approval', 'personal-approval']),
+    /插件标识重复 permission-review/,
+  )
+  assert.throws(() => bundledPlugins(['session-summary', example]), /插件标识重复 session-summary/)
 })
 
 test('packing detects syntax errors, never runs source, blocks native slots and unsafe output names', (t) => {

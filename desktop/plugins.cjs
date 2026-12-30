@@ -97,22 +97,22 @@ function toolbar(info) {
   return info.commands.filter((command) => command.menu.includes('composer.toolbar'))
 }
 
-function confirmation(info, old, directory) {
+function confirmation(info, { old, directory, enable = false }) {
   const risk =
     info.runtime === 'native'
       ? '原生插件拥有与客户端界面相同的权限，可读取项目和会话，也能代你批准请求。'
       : '申请权限：' + (info.permissions.map((p) => permissions[p]).join('、') || '无')
-  const action = old ? '替换' : '安装'
+  const action = enable ? '启用' : old ? '替换' : '安装'
   return {
     type: info.runtime === 'native' || info.server ? 'warning' : 'question',
-    message: action + '「' + info.name + '」' + info.version + '？',
+    message: action + (enable ? '预装插件' : '') + '「' + info.name + '」' + info.version + '？',
     detail: [
       info.id,
       directory && '开发目录：' + directory,
+      enable && info.runtime === 'native' && info.description,
       risk,
       '请只安装你信任的插件。',
-      info.server &&
-        '含服务端脚本。此操作仅安装本地包，部署到远端项目时将再次确认。停用或移除本地包不会卸载远端脚本。',
+      info.server && '含服务端脚本。部署到远端项目时将单独确认。停用或移除本地包不会卸载远端脚本。',
       old && '将替换已安装的「' + old.info.name + '」' + old.info.version,
     ]
       .filter(Boolean)
@@ -123,14 +123,21 @@ function confirmation(info, old, directory) {
   }
 }
 
+function isNewerVersion(version, installed) {
+  const a = version.split('.').map(Number)
+  const b = installed.split('.').map(Number)
+  return (a[0] - b[0] || a[1] - b[1] || a[2] - b[2]) > 0
+}
+
 // Package bytes are immutable, separately hashed (including the envelope).
 // Only the index is replaced on activation. An interrupted write cannot
 // activate a partial package or authorize a dropped file on next startup.
-function createPlugins(dir) {
+function createPlugins(dir, bundledPackages = []) {
   const home = path.join(dir, 'plugins')
   const index = path.join(home, 'index.json')
   const legacy = path.join(dir, 'permission.chamber-plugin')
-  const entries = new Map()
+  let entries = new Map()
+  let removed = new Set()
   let busy = false
   let damagedIndex = false
 
@@ -139,6 +146,7 @@ function createPlugins(dir) {
       ...info,
       enabled: !!record.enabled && !info.problem,
       developer: !!record.directory,
+      bundled: !!record.bundled,
       pins: info.problem ? [] : record.pins,
     }))
   }
@@ -146,16 +154,25 @@ function createPlugins(dir) {
   function commit(id, next) {
     const old = entries.get(id)
     const updated = new Map(entries)
-    if (next) updated.set(id, next)
-    else updated.delete(id)
+    const skipped = new Set(removed)
+    if (next) {
+      updated.set(id, next)
+      skipped.delete(id)
+    } else {
+      updated.delete(id)
+      if (!damagedIndex) skipped.add(id)
+    }
     fs.mkdirSync(home, { recursive: true, mode: 0o700 })
-    const content = JSON.stringify(Array.from(updated.values(), (entry) => entry.record))
+    // Keep opt-outs in the same atomic write. Older clients ignore rows without an id.
+    const rows = Array.from(updated.values(), (entry) => entry.record)
+    for (const id of skipped) rows.push({ removed: id })
+    const content = JSON.stringify(rows)
     if (Buffer.byteLength(content) > maxBytes) throw Error('插件目录索引过大')
     if (damagedIndex) fs.copyFileSync(index, index + '.' + randomUUID() + '.bak')
     atomicWrite(index, content)
+    entries = updated
+    removed = skipped
     damagedIndex = false
-    if (next) entries.set(id, next)
-    else entries.delete(id)
     // Cleanup happens after commit. If interrupted, unused files are inert.
     if (
       old?.record.file &&
@@ -167,7 +184,7 @@ function createPlugins(dir) {
     }
   }
 
-  function install(bytes, pkg, directory) {
+  function install(bytes, pkg, { directory, bundled = false }) {
     const { info } = pkg
     const old = entries.get(info.id)
     const choices = toolbar(info)
@@ -184,6 +201,18 @@ function createPlugins(dir) {
       directory,
       enabled: old?.record.enabled ?? true,
       pins,
+    }
+    if (bundled) {
+      record.bundled = true
+      // The native bridge has full renderer access regardless of declared permissions.
+      if (
+        info.runtime === 'native' ||
+        old?.record.needsConsent ||
+        info.permissions.some((p) => !old?.info.permissions.includes(p))
+      ) {
+        record.needsConsent = true
+        record.enabled = false
+      }
     }
     fs.mkdirSync(home, { recursive: true, mode: 0o700 })
     atomicWrite(path.join(home, record.file), bytes)
@@ -227,6 +256,10 @@ function createPlugins(dir) {
     }
     let remaining = maxPins
     for (const row of rows) {
+      if (validID(row?.removed)) {
+        removed.add(row.removed)
+        continue
+      }
       if (!validID(row?.id) || entries.has(row.id)) continue
       const record = {
         id: row.id,
@@ -240,6 +273,13 @@ function createPlugins(dir) {
           typeof row.directory === 'string' && path.isAbsolute(row.directory)
             ? row.directory
             : undefined,
+      }
+      if (row.bundled === true && !record.directory) {
+        record.bundled = true
+        if (row.needsConsent === true) {
+          record.needsConsent = true
+          record.enabled = false
+        }
       }
       try {
         if (!record.file) throw Error('插件文件缺失')
@@ -259,7 +299,32 @@ function createPlugins(dir) {
       }
     }
   }
+
+  // Only the build manifest supplies defaults. Never scan user files for plugins.
+  function preinstall() {
+    if (damagedIndex || !Array.isArray(bundledPackages)) return
+    for (const source of bundledPackages) {
+      try {
+        const bytes = Buffer.from(source, 'utf8')
+        const pkg = verifyPackage(bytes)
+        const { info } = pkg
+        const old = entries.get(info.id)
+        if (removed.has(info.id)) continue
+        if (old) {
+          if (!old.record.bundled || old.info.problem) continue
+          if (!isNewerVersion(info.version, old.info.version)) continue
+          // Both approval variants occupy the same native slot.
+          if (info.runtime === 'native' && info.name !== old.info.name) continue
+        }
+        install(bytes, pkg, { bundled: true })
+      } catch (error) {
+        // A bad package or a read-only profile must not prevent the app from starting.
+        console.warn('无法预装插件', error.message)
+      }
+    }
+  }
   restore()
+  preinstall()
 
   async function choose(data, dialog, win, old) {
     const reload = data.action === 'reload'
@@ -298,6 +363,7 @@ function createPlugins(dir) {
     old = entries.get(info.id)
     if (
       old?.record.file === filename(bytes) &&
+      !old.record.bundled &&
       old.record.directory === directory &&
       !old.info.problem
     )
@@ -308,10 +374,10 @@ function createPlugins(dir) {
       !!info.server !== !!old.info.server ||
       info.permissions.some((p) => !old.info.permissions.includes(p))
     ) {
-      const result = await dialog.showMessageBox(win, confirmation(info, old, directory))
+      const result = await dialog.showMessageBox(win, confirmation(info, { old, directory }))
       if (result.response !== 1) return
     }
-    install(bytes, pkg, directory)
+    install(bytes, pkg, { directory })
   }
 
   async function manage(data, dialog, win) {
@@ -331,6 +397,14 @@ function createPlugins(dir) {
           if (old.info.problem) throw Error('请先重新安装插件')
           const record = { ...old.record }
           if (data.action === 'enable' && typeof data.enabled === 'boolean') {
+            if (data.enabled && record.needsConsent) {
+              const result = await dialog.showMessageBox(
+                win,
+                confirmation(old.info, { enable: true }),
+              )
+              if (result.response !== 1) return status()
+              delete record.needsConsent
+            }
             record.enabled = data.enabled
           } else if (data.action === 'pin' && typeof data.pinned === 'boolean') {
             if (!toolbar(old.info).some((c) => c.id === data.command))

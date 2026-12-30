@@ -31,6 +31,7 @@ const checks = {
   terminal: ['terminal'],
   tools: ['consultation', 'terminal', 'todos', 'activity', 'fork', 'connect'],
   'plugin-manager': ['plugin-manager', 'remote-plugins', 'plugin-safety', 'plugin-events'],
+  'bundled-plugins': ['bundled-plugins'],
   'chat-files': ['chat-files'],
   'message-copy': ['message-copy'],
   'model-picker': ['model-picker', 'model-picker-long'],
@@ -71,7 +72,12 @@ async function run() {
     )
     decoy.listen(0, '127.0.0.1')
     await once(decoy, 'listening')
-    const env = { ...process.env, CHAMBER_TEST_DATA: data, CHAMBER_TEST_NODE: process.execPath }
+    const env = {
+      ...process.env,
+      CHAMBER_TEST_DATA: data,
+      CHAMBER_TEST_NODE: process.execPath,
+      CHAMBER_TEST_SCOPE: scope,
+    }
     delete env.ELECTRON_RUN_AS_NODE
     app = await _electron.launch({
       args: [path.join(__dirname, 'fake-main.cjs')],
