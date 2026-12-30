@@ -2,9 +2,12 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const http = require('node:http')
+const { PassThrough } = require('node:stream')
 const { once } = require('node:events')
 const { createHash } = require('node:crypto')
 const { createGateway } = require('../desktop/gateway.cjs')
+const { isSafeRequest, requestInfo, diagnosis } = require('../desktop/gateway-diagnostics.cjs')
+const { observeError } = require('../desktop/http-diagnostics.cjs')
 
 const post = (data) => ({
   method: 'POST',
@@ -247,9 +250,169 @@ test('gateway reports only fixed operation names and safe upstream failure detai
     ['HTTP_429', 'HTTP_302', 'RESPONSE_TYPE', 'ECONNRESET', 'ECONNREFUSED'],
   )
   assert.ok(log.every((e) => e.stage === 'request'))
-  assert.match(log[0].message, /会话.*HTTP 429/)
+  assert.ok(log.every((e) => Number.isSafeInteger(e.durationMs) && e.durationMs >= 0 && e.hint))
+  assert.match(log[0].message, /发送消息.*HTTP 429/)
+  assert.deepEqual(
+    log.map((e) => e.request),
+    ['POST /session/:id/message', 'GET /path', 'GET /*', 'GET /file', 'GET /session'],
+  )
   assert.doesNotMatch(JSON.stringify(log), /private|secret|127\.0\.0\.1/)
 })
+
+test('the HTTP observer skips unavailable, compressed, incomplete and over-limit bodies', async () => {
+  const json = { 'content-type': 'Application/Problem+JSON; charset=utf-8' }
+  for (const [headers, complete, expected] of [
+    [undefined, true, undefined],
+    [{ ...json, 'content-encoding': 'gzip' }, true, undefined],
+    [{ ...json, 'content-length': '8193' }, true, undefined],
+    [json, false, undefined],
+    [json, undefined, { code: 'EACCES' }],
+  ]) {
+    const response = Object.assign(new PassThrough(), { statusCode: 500, headers, complete })
+    const result = new Promise((resolve) =>
+      observeError(response, (status, data) => resolve({ status, data })),
+    )
+    response.end('{"code":"EACCES"}')
+    assert.deepEqual(await result, { status: 500, data: expected })
+    response.destroy()
+  }
+})
+
+test('the HTTP observer lets a slow stream continue after its time budget', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const response = Object.assign(new PassThrough(), {
+    statusCode: 500,
+    headers: { 'content-type': 'text/plain' },
+  })
+  const calls = []
+  observeError(response, (status, data) => calls.push([status, data]))
+  response.write('EACCES')
+  t.mock.timers.tick(1000)
+  assert.deepEqual(calls, [[500, undefined]])
+  assert.equal(response.destroyed, false)
+  const end = once(response, 'end')
+  response.end(' private')
+  await end
+  assert.equal(calls.length, 1)
+})
+
+test('diagnostics use a static allowlist for methods, route templates and server facts', () => {
+  for (const [method, path, template] of [
+    ['GET', '/global/health', 'GET /global/health'],
+    ['GET', '/session/status', 'GET /session/status'],
+    ['GET', '/session/private/message?before=private', 'GET /session/:id/message'],
+    [
+      'PATCH',
+      '/session/private/message/private/part/private',
+      'PATCH /session/:id/message/:id/part/:id',
+    ],
+    ['GET', '/api/fs/read/private/file?directory=private', 'GET /api/fs/read/:path'],
+    ['GET', '/session/private/private', 'GET /*'],
+    ['private', '/session', 'OTHER /*'],
+  ]) {
+    assert.equal(requestInfo(method, path).request, template)
+    assert.ok(isSafeRequest(template))
+    if (template !== method + ' ' + path) assert.ok(!isSafeRequest(method + ' ' + path))
+  }
+  const info = requestInfo('POST', '/session/private/prompt_async')
+  for (const [data, pattern] of [
+    [{ _tag: 'SessionNotFoundError' }, /未找到该会话/],
+    [{ name: 'ProviderAuthError', data: { providerID: 'private' } }, /供应商认证失败/],
+    [{ error: { name: 'APIError', data: { statusCode: 429 } } }, /上游.*429/],
+    [{ code: 'ENOSPC' }, /空间不足/],
+    ['permission denied: private', /拒绝/],
+    ['Error: connect ECONNREFUSED 127.0.0.1:12345', /服务端报告.*ECONNREFUSED/],
+    ['SQLiteError: database is locked', /数据库/],
+    [{ error: { name: { toString: null }, data: { responseBody: 'ENOSPC' } } }, /无法.*确定/],
+  ]) {
+    const result = diagnosis(info, 500, data)
+    assert.match(result.detail, pattern)
+    assert.doesNotMatch(JSON.stringify(result), /private|127\.0\.0\.1/)
+  }
+})
+
+test(
+  'HTTP 500 records the failing operation, elapsed time and classified remote cause while streaming',
+  { timeout: 5000 },
+  async (t) => {
+    const body = JSON.stringify({
+      name: 'UnknownError',
+      data: { message: 'Error: EACCES: permission denied, open /private', responseBody: 'secret' },
+    })
+    let finish
+    const { fetch, log } = await setup(t, (_, res) => {
+      res.writeHead(500, 'private', {
+        'Content-Type': 'application/json',
+        'Content-Length': Buffer.byteLength(body),
+      })
+      res.write(body.slice(0, 10))
+      finish = () => res.end(body.slice(10))
+    })
+    const response = await fetch('/session/private/message?directory=private')
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
+    const first = await reader.read()
+    assert.equal(first.value, body.slice(0, 10))
+    await new Promise((resolve) => setTimeout(resolve, 25))
+    finish()
+    let received = first.value
+    for (;;) {
+      const { value, done } = await reader.read()
+      if (done) break
+      received += value
+    }
+    assert.equal(received, body)
+    assert.equal(log.length, 1)
+    assert.equal(log[0].request, 'GET /session/:id/message')
+    assert.equal(log[0].reason, 'HTTP_500')
+    assert.match(log[0].message, /读取会话记录.*HTTP 500/)
+    assert.match(log[0].detail, /权限不足.*EACCES/)
+    assert.match(log[0].hint, /远端.*权限/)
+    assert.ok(log[0].durationMs >= 20)
+    assert.doesNotMatch(JSON.stringify(log), /private|secret|127\.0\.0\.1/)
+  },
+)
+
+test('unknown and oversize HTTP 500 responses never expose contents or recommend replaying writes', async (t) => {
+  const { fetch, log } = await setup(t, (req, res) => {
+    res.writeHead(500, { 'Content-Type': 'application/json' })
+    if (req.url.startsWith('/session')) return res.end('{"error":"private"}')
+    res.write('{"name":"ProviderAuthError",')
+    res.end('"private":"' + 'secret'.repeat(5000) + '"}')
+  })
+  const response = await fetch(
+    '/session/private/prompt_async?ticket=private',
+    post({ text: 'private' }),
+  )
+  assert.deepEqual(await response.json(), { error: 'private' })
+  const oversized = await fetch('/private')
+  assert.equal((await oversized.json()).private.length, 30000)
+  assert.equal(log.length, 2)
+  assert.equal(log[0].request, 'POST /session/:id/prompt_async')
+  assert.match(log[0].message, /发送消息.*HTTP 500/)
+  assert.match(log[0].hint, /核对会话.*避免重复发送/)
+  for (const event of log) {
+    assert.match(event.detail, /远端服务已应答.*无法.*确定/)
+    assert.match(event.hint, /OpenCode 日志/)
+  }
+  assert.doesNotMatch(JSON.stringify(log), /认证失败|private|secret|127\.0\.0\.1/)
+})
+
+test(
+  'canceling an incomplete HTTP error also cancels classification',
+  { timeout: 5000 },
+  async (t) => {
+    let stopped
+    const { fetch, log } = await setup(t, (_, res) => {
+      stopped = once(res, 'close')
+      res.writeHead(500, { 'Content-Type': 'text/plain' })
+      res.write('Error: EACCES: private')
+    })
+    const response = await fetch('/session')
+    await response.body.cancel()
+    await stopped
+    assert.deepEqual(log, [])
+  },
+)
 
 test(
   'event reports distinguish failures from global fallback and unsubscribe',
@@ -280,6 +443,7 @@ test(
         ['events', 'STREAM_CLOSED'],
       ],
     )
+    assert.ok(log.every((e) => e.request === 'GET /event'))
     assert.doesNotMatch(JSON.stringify(log), /private|secret|127\.0\.0\.1/)
   },
 )
@@ -288,6 +452,7 @@ test('terminal handshake errors omit the PTY id and ticket', { timeout: 5000 }, 
   const { url, log } = await setup(t, (_, res) => res.writeHead(401).end('private'))
   const ws = new WebSocket(url.replace('http:', 'ws:') + '/api/pty/private/connect?ticket=secret')
   await once(ws, 'error')
+  assert.equal(log[0].request, 'GET /pty/:id/connect')
   assert.deepEqual(
     log.map((e) => [e.stage, e.reason]),
     [['terminal', 'HTTP_401']],

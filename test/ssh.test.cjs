@@ -84,6 +84,10 @@ function harness(t, options = {}) {
     const req = new EventEmitter()
     process.nextTick(() => {
       const next = replies.shift() || { body: healthy }
+      if (next.hang || next.delay) {
+        config.signal.addEventListener('abort', () => req.emit('error', config.signal.reason))
+        if (next.hang === 'headers') return
+      }
       if (next.reset || next.error) {
         if (next.refused)
           launches
@@ -94,13 +98,25 @@ function harness(t, options = {}) {
       }
       const res = Object.assign(new PassThrough(), {
         statusCode: next.status || 200,
+        headers: { 'content-type': 'application/json' },
       })
+      if (next.delay)
+        return setTimeout(() => {
+          if (config.signal.aborted) return
+          reply(res)
+          res.end(JSON.stringify(healthy))
+        }, next.delay)
       reply(res)
+      if (next.hang === 'body') return
       res.end(JSON.stringify(next.body))
     })
     return req
   })
-  const connection = new SshConnection({ spawn, freePort: options.freePort || (async () => 57890) })
+  const connection = new SshConnection({
+    spawn,
+    freePort: options.freePort || (async () => 57890),
+    connectionTimeout: options.connectionTimeout,
+  })
   const stages = []
   connection.on('stage', (event) => stages.push(event))
   t.after(() => connection.disconnect())
@@ -202,11 +218,59 @@ test('reject untrusted arguments before any command or request', async (t) => {
 })
 
 test('block additional forwards inherited from system or user configuration', async (t) => {
-  const { connection, launches } = harness(t, {
-    config: 'remoteforward [*]:4444 [localhost]:4096\n',
+  for (const config of [
+    'localforward [127.0.0.1]:4096 [localhost]:4096\n',
+    'remoteforward [*]:4444 [localhost]:4096\n',
+    'dynamicforward [localhost]:1080\n',
+  ])
+    await t.test(config.split(' ')[0], async (t) => {
+      const { connection, launches, requests } = harness(t, { config })
+      await assert.rejects(connection.connect(target), {
+        stage: 'config',
+        reason: 'SSH_EXTRA_FORWARD',
+        message: /额外转发/,
+      })
+      assert.equal(launches.length, 1)
+      assert.ok(launches[0].args.includes('-G'))
+      assert.equal(requests.length, 0)
+    })
+})
+
+test('failed SSH config pipe cannot silently permit a tunnel', async (t) => {
+  const { connection, launches, requests } = harness(t, {
+    configure(proc) {
+      proc.stdout.emit('error', Error('PRIVATE'))
+      proc.kill(0)
+    },
   })
-  await assert.rejects(connection.connect(target), /额外转发/)
+  await assert.rejects(connection.connect(target), {
+    stage: 'config',
+    reason: 'SSH_PIPE',
+    message: /SSH 输出/,
+  })
   assert.equal(launches.length, 1)
+  assert.equal(requests.length, 0)
+})
+
+test('tunnel pipe errors report offline once and ignore errors after disconnect', async (t) => {
+  const { connection, launches } = harness(t)
+  const errors = []
+  connection.on('offline', (error) => errors.push(error))
+  await connection.connect(target)
+  const pipe = launches[1].stderr
+  pipe.emit('error', Error('PRIVATE'))
+  pipe.emit('error', Error('PRIVATE'))
+  await new Promise(setImmediate)
+  assert.equal(errors.length, 1)
+  assert.equal(errors[0].stage, 'tunnel')
+  assert.equal(errors[0].reason, 'SSH_PIPE')
+  assert.doesNotMatch(errors[0].message, /PRIVATE/)
+  assert.ok(launches[1].stopped)
+  await connection.connect(target)
+  await connection.disconnect()
+  launches[3].stderr.emit('error', Error('PRIVATE'))
+  await new Promise(setImmediate)
+  assert.equal(errors.length, 1)
 })
 
 test('SSH errors preserve their stage and exit status without quoting remote diagnostics', async (t) => {
@@ -236,8 +300,8 @@ test('SSH errors preserve their stage and exit status without quoting remote dia
         assert.ok(error instanceof ConnectionError)
         assert.equal(error.reason, reason)
         assert.equal(error.stage, stage)
-        assert.match(error.message, /退出码 255/)
-        assert.doesNotMatch(error.message, /PRIVATE|出错了/)
+        assert.equal(error.exitCode, 255)
+        assert.doesNotMatch(error.message, /PRIVATE|出错了|退出码/)
         return true
       })
     })
@@ -254,7 +318,8 @@ test('discovery shows automatic launch progress and the actual launcher exit', a
   await assert.rejects(connection.connect({ host: 'alias' }), {
     stage: 'launch',
     reason: 'LAUNCH_EXIT',
-    message: /退出码 42/,
+    exitCode: 42,
+    message: /启动程序异常退出/,
   })
   assert.deepEqual(stages, [
     { stage: 'config' },
@@ -262,6 +327,19 @@ test('discovery shows automatic launch progress and the actual launcher exit', a
     { stage: 'launch', port: 42200 },
   ])
   assert.equal(requests.length, 0)
+})
+
+test('managed recovery stays distinct from a normal resume in the discovery script', async (t) => {
+  const { connection, launches } = harness(t)
+  for (const [resume, mode] of [
+    ['managed', '"managed"'],
+    [true, 'True'],
+    [false, 'False'],
+  ]) {
+    await connection.connect({ ...target, autoPort: true, startService: false, resume })
+    assert.ok(launches.at(-2).data.includes('discover(port, True, ' + mode + ')'))
+    await connection.disconnect()
+  }
 })
 
 test('recoverable key warnings cannot hide an actual forwarding failure or prevent reuse', async (t) => {
@@ -319,6 +397,8 @@ test('only three consecutive failed probes disconnect, preserving the last failu
     ],
   })
   const errors = []
+  const events = []
+  connection.on('diagnostic', (event) => events.push(event))
   connection.on('offline', (error) => errors.push(error))
   await connection.connect(target)
   for (let i = 0; i < 5; i++) {
@@ -329,23 +409,74 @@ test('only three consecutive failed probes disconnect, preserving the last failu
   assert.equal(errors.length, 1)
   assert.equal(errors[0].stage, 'monitor')
   assert.equal(errors[0].reason, 'HEALTH_AUTH')
+  assert.deepEqual(
+    events.map((event) => event.reason),
+    ['HEALTH_HTTP', undefined, 'HEALTH_HTTP', 'HEALTH_RESET'],
+  )
+  assert.ok(
+    events.every((event) => event.stage === 'monitor' && event.request === 'GET /global/health'),
+  )
+  assert.match(events[0].hint, /保留连接/)
+  assert.match(events[1].message, /恢复响应/)
   assert.match(errors[0].message, /连续 3 次.*HTTP 403/)
   assert.doesNotMatch(errors[0].message, /private/)
   assert.equal(stages.length, 4)
 })
 
-test('never send credentials to a port when SSH failed to bind it', async (t) => {
-  const { connection, requests } = harness(t, {
+test('monitor never starts a second service after persistent remote refusals', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const refused = { reset: true, refused: true }
+  const { connection, launches, requests } = harness(t, {
+    replies: [{ body: healthy }, refused, refused, refused],
+  })
+  const errors = []
+  connection.on('offline', (error) => errors.push(error))
+  await connection.connect({ ...target, startService: true })
+  for (let i = 0; i < 4; i++) {
+    t.mock.timers.tick(8000)
+    await new Promise(setImmediate)
+  }
+  assert.equal(errors.length, 1)
+  assert.equal(errors[0].reason, 'SERVICE_REFUSED')
+  assert.equal(errors[0].stage, 'monitor')
+  assert.equal(launches.length, 2)
+  assert.equal(requests.length, 4)
+})
+
+test('bind conflicts exhaust bounded retries without probing any occupied port', async (t) => {
+  let local = 57889
+  const { connection, requests, launches } = harness(t, {
+    freePort: async () => ++local,
     forward(proc) {
-      proc.stderr.write(ready.split('\n')[0] + '\n')
-      proc.stderr.write('bind: Address already in use. PRIVATE-BANNER\n')
+      proc.stderr.write(ready.split('\n')[0].replace('57890', local) + '\n')
+      if (local === 57890)
+        proc.stderr.write('bind: Only one usage of each socket address is normally permitted.\n')
+      else proc.stderr.write('bind: Address already in use. PRIVATE-BANNER\n')
+      proc.stderr.write('Local port forwarding failed\n')
+      proc.stderr.write('debug1: Entering interactive session.\n')
+      setImmediate(() => proc.kill(255))
+    },
+  })
+  await assert.rejects(connection.connect({ ...target, password: 'secret' }), (error) => {
+    assert.equal(error.reason, 'TUNNEL_IN_USE')
+    assert.equal(error.stage, 'tunnel')
+    assert.doesNotMatch(error.message, /PRIVATE|secret/)
+    return true
+  })
+  assert.equal(launches.filter((proc) => proc.args.includes('-N')).length, 3)
+  assert.ok(launches.every((proc) => proc.stopped))
+  assert.equal(requests.length, 0)
+})
+
+test('permission denied on local bind is not an SSH login failure or a conflict', async (t) => {
+  const { connection, requests, launches } = harness(t, {
+    forward(proc) {
+      proc.stderr.write('bind: Permission denied\n')
       proc.kill(255)
     },
   })
-  await assert.rejects(
-    connection.connect({ ...target, password: 'secret' }),
-    (e) => !/PRIVATE|secret/.test(e.message),
-  )
+  await assert.rejects(connection.connect(target), { stage: 'tunnel', reason: 'TUNNEL_BIND' })
+  assert.equal(launches.length, 2)
   assert.equal(requests.length, 0)
 })
 
@@ -456,14 +587,14 @@ test('stop replaces the tunnel, silences retries and never depends on HTTP', asy
 test('restart preflights the launcher, even when auto-start is off, before touching the service', async (t) => {
   const { connection, requests, launches } = harness(t, { control: (proc) => proc.kill(101) })
   for (const prefix of ['bad;input', '../bin', 'x\ny'])
-    await assert.rejects(
-      connection.stopService({ ...target, prefix, startService: false }, true),
-      /前缀/,
-    )
+    await assert.rejects(connection.stopService({ ...target, prefix, startService: false }, true), {
+      stopUnsent: true,
+      message: /前缀/,
+    })
   assert.equal(launches.length, 0)
   await assert.rejects(
     connection.stopService({ ...target, prefix: 'my-launcher', startService: false }, true),
-    /启动入口/,
+    { stopUnsent: true, message: /启动入口/ },
   )
   assert.equal(launches.length, 2)
   assert.ok(launches[0].args.includes('-G'))
@@ -481,12 +612,89 @@ test('offline control handles absent and unrelated listeners, and disconnect can
     },
   })
   await connection.stopService(target)
-  await assert.rejects(connection.stopService(target), /无法确认/)
+  await assert.rejects(connection.stopService(target), {
+    stage: 'stop',
+    reason: 'STOP_CHECK_FAILED',
+    stopUnsent: false,
+    message: /无法确认.*4096/,
+    exitCode: 11,
+  })
   const pending = connection.stopService(target)
   await new Promise((resolve) => setImmediate(resolve))
   await connection.disconnect()
-  await assert.rejects(pending, /取消/)
+  await assert.rejects(pending, { stopUnsent: false, message: /取消/ })
   assert.ok(launches.every((p) => p.stopped))
+  assert.equal(requests.length, 0)
+})
+
+test('stop distinguishes a failed preflight from uncertain or delivered signals', async (t) => {
+  const outcomes = [
+    ['OPENCODE_LOCAL_CHECK LISTENER_CHANGED 4096 TERM', 15],
+    ['OPENCODE_LOCAL_CHECK PORT_REUSED 4096 KILL', 15],
+    ['OPENCODE_LOCAL_CHECK NOT_OPENCODE 41234 NONE', 11],
+    ['OPENCODE_LOCAL_CHECK NOT_OPENCODE 4096 NONE', 255],
+    ['', 13],
+  ]
+  let index = 0
+  const { connection, launches } = harness(t, {
+    config: 'localforward [127.0.0.1]:4096 [localhost]:4096\n',
+    control(proc) {
+      const [line, code] = outcomes[index++]
+      proc.stdout.write(line + '\n')
+      proc.kill(code)
+    },
+  })
+  await assert.rejects(connection.stopService(target, true), {
+    reason: 'SSH_EXTRA_FORWARD',
+    stopUnsent: true,
+  })
+  assert.equal(launches.length, 1)
+  for (const [, exitCode] of outcomes)
+    await assert.rejects(connection.stopService(target), { stopUnsent: false, exitCode })
+})
+
+test('missing remote python prevents sending any stop signal', async (t) => {
+  for (const code of [126, 127]) {
+    const { connection } = harness(t, { control: (proc) => proc.kill(code) })
+    await assert.rejects(connection.stopService(target), { stopUnsent: true, exitCode: code })
+  }
+})
+
+test('stop and discovery describe the checked port without copying remote output', async (t) => {
+  const { connection, requests } = harness(t, {
+    control(proc) {
+      proc.stdout.write('PRIVATE\nOPENCODE_LOCAL_CHECK NOT_OPEN')
+      proc.stdout.write('CODE 4096 NONE\r\nPRIVATE\n')
+      proc.kill(11)
+    },
+    discover(proc) {
+      proc.stdout.write('PRIVATE\nOPENCODE_LOCAL_CHECK PORT_MISMATCH 41234 NONE 42000\n')
+      proc.kill(11)
+    },
+  })
+  await assert.rejects(connection.stopService(target, true), (error) => {
+    assert.ok(error instanceof ConnectionError)
+    assert.equal(error.stage, 'stop')
+    assert.equal(error.reason, 'STOP_NOT_OPENCODE')
+    assert.equal(error.stopUnsent, true)
+    assert.equal(error.exitCode, 11)
+    assert.equal(error.port, 4096)
+    assert.match(error.message, /4096.*OpenCode.*未发送停止请求/)
+    assert.match(error.hint, /核对/)
+    assert.match(error.detail, /启动方式/)
+    assert.doesNotMatch(error.message + error.hint + error.detail, /PRIVATE|退出码/)
+    return true
+  })
+  await assert.rejects(connection.connect({ ...target, autoPort: true }), (error) => {
+    assert.equal(error.stage, 'discovery')
+    assert.equal(error.reason, 'DISCOVERY_PORT_MISMATCH')
+    assert.equal(error.exitCode, 11)
+    assert.equal(error.port, 41234)
+    assert.match(error.message, /41234.*42000/)
+    assert.match(error.hint, /高级设置/)
+    assert.doesNotMatch(error.message + error.hint + error.detail, /PRIVATE|退出码|停止/)
+    return true
+  })
   assert.equal(requests.length, 0)
 })
 
@@ -499,7 +707,8 @@ test('unexpected tunnel failure emits offline once, reconnect makes a fresh tunn
   assert.ok(error instanceof ConnectionError)
   assert.equal(error.reason, 'TUNNEL_CLOSED')
   assert.equal(error.stage, 'tunnel')
-  assert.match(error.message, /退出码 255/)
+  assert.equal(error.exitCode, 255)
+  assert.doesNotMatch(error.message, /退出码/)
   await connection.connect(target)
   assert.equal(launches.length, 4)
   assert.equal(launches[3].stopped, false)
@@ -747,7 +956,13 @@ test('retry one local bind race without sending requests to the occupied local p
       proc.kill(255)
     },
   })
+  const events = []
+  connection.on('diagnostic', (event) => events.push(event))
   await connection.connect(target)
+  assert.deepEqual(
+    events.map((event) => event.reason),
+    ['TUNNEL_IN_USE'],
+  )
   assert.equal(launches.length, 3)
   assert.equal(requests.length, 1)
   assert.equal(requests[0].url, 'http://127.0.0.1:57890/global/health')
@@ -766,4 +981,113 @@ test('a newly started service may reset before readiness, but HTTP authenticatio
   await assert.rejects(connection.connect({ host: 'dev' }), /访问认证/)
   assert.equal(requests.length, 3)
   assert.equal(launches.length, 6)
+})
+
+function slowNetwork(t, replies, connectionTimeout) {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const deadlines = []
+  t.mock.method(AbortSignal, 'timeout', (ms) => {
+    deadlines.push(ms)
+    const controller = new AbortController()
+    setTimeout(() => controller.abort(new DOMException('', 'TimeoutError')), ms)
+    return controller.signal
+  })
+  const simulated = harness(t, { replies, connectionTimeout })
+  const diagnostics = []
+  simulated.connection.on('diagnostic', (event) => diagnostics.push(event))
+  async function tick(ms) {
+    await new Promise(setImmediate)
+    t.mock.timers.tick(ms)
+    await new Promise(setImmediate)
+  }
+  return { ...simulated, tick, deadlines, diagnostics }
+}
+
+test('a healthy server can take longer than 4.5 seconds without a retry', async (t) => {
+  const { connection, launches, requests, deadlines, tick, diagnostics } = slowNetwork(t, [
+    { delay: 7000 },
+  ])
+  const result = connection.connect(target)
+  await tick(7000)
+  assert.equal((await result).version, healthy.version)
+  assert.deepEqual(deadlines, [30000])
+  assert.equal(requests.length, 1)
+  assert.equal(diagnostics.length, 0)
+  assert.ok(launches[1].args.includes('ConnectTimeout=30'))
+})
+
+test('a timeout retries only the status GET and uses the current preference for subsequent checks', async (t) => {
+  let wait = 60
+  const { connection, requests, deadlines, tick, diagnostics, launches } = slowNetwork(
+    t,
+    [{ hang: 'headers' }],
+    () => wait,
+  )
+  const result = connection.connect(target)
+  await tick(60000)
+  await result
+  assert.deepEqual(deadlines, [60000, 60000])
+  assert.ok(launches[1].args.includes('ConnectTimeout=60'))
+  assert.equal(launches.length, 2)
+  assert.ok(requests.every((req) => req.url.endsWith('/global/health')))
+  assert.equal(diagnostics[0].reason, 'HEALTH_TIMEOUT')
+  assert.match(diagnostics[0].message, /60 秒.*未收到.*再查询/)
+  assert.match(diagnostics[0].hint, /不会重复启动/)
+  wait = 120
+  await tick(8000)
+  assert.deepEqual(deadlines, [60000, 60000, 120000])
+})
+
+test('two slow checks report incomplete headers vs body without sending a launch command', async (t) => {
+  const { connection, requests, tick, diagnostics, launches } = slowNetwork(t, [
+    { hang: 'headers' },
+    { hang: 'body' },
+  ])
+  const failure = assert.rejects(connection.connect(target), {
+    stage: 'health',
+    reason: 'HEALTH_TIMEOUT',
+    message: /30 秒.*未收完/,
+    request: 'GET /global/health',
+    detail: /HTTP 200/,
+    hint: /连接等待时间/,
+  })
+  await tick(30000)
+  await tick(30000)
+  await failure
+  assert.equal(diagnostics.length, 1)
+  assert.equal(requests.length, 2)
+  assert.equal(launches.length, 2)
+})
+
+test('cancel and resume do not add any slow-network retries', async (t) => {
+  const { connection, requests, tick, diagnostics } = slowNetwork(t, [
+    { hang: 'headers' },
+    { hang: 'body' },
+  ])
+  const cancelled = assert.rejects(connection.connect(target), { reason: 'CANCELLED' })
+  await tick(5000)
+  await connection.disconnect()
+  await cancelled
+  const reconnect = assert.rejects(connection.connect({ ...target, resume: true }), {
+    reason: 'HEALTH_TIMEOUT',
+  })
+  await tick(30000)
+  await reconnect
+  assert.equal(requests.length, 2)
+  assert.equal(diagnostics.length, 0)
+})
+
+test('HTTP 500 on health retains a safe cause without retries or startup', async (t) => {
+  const { connection, launches, requests } = harness(t, {
+    replies: [{ status: 500, body: { error: { code: 'EACCES', message: 'PRIVATE' } } }],
+  })
+  await assert.rejects(connection.connect(target), (error) => {
+    assert.match(error.message, /SSH 已连通.*HTTP 500/)
+    assert.equal(error.request, 'GET /global/health')
+    assert.match(error.detail, /权限不足/)
+    assert.doesNotMatch(JSON.stringify(error), /PRIVATE/)
+    return true
+  })
+  assert.equal(requests.length, 1)
+  assert.equal(launches.length, 2)
 })

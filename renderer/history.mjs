@@ -110,7 +110,7 @@ export function createHistory(api, d, sortMessages, update, report, saved = () =
     if (previous?.cursor) query.set('before', previous.cursor)
     let cursor
     const rows = await api('/session/' + encodeURIComponent(job.id) + '/message?' + query, {
-      signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
+      signal,
       onCursor: (value) => {
         cursor = value
       },

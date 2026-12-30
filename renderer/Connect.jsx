@@ -1,7 +1,7 @@
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useLayoutEffect, useRef, useState } from 'react'
-import { ArrowRight, ChevronRight, LoaderCircle, X } from 'lucide-react'
+import { ArrowRight, ChevronRight, LoaderCircle, Stethoscope, X } from 'lucide-react'
 import './connect.css'
 import ServiceMenu, { serviceProgress } from './ServiceMenu'
 
@@ -56,15 +56,19 @@ export default function Connect({
   const lastPort = sameLogin ? saved.port : null
   const servicePort = form.port || lastPort
   const isStopped =
-    stopped === form || (sameLogin && saved.stopped && Number(servicePort) === saved.port)
+    (sameLogin && saved.stopped && Number(servicePort) === saved.port) ||
+    (stopped &&
+      stopped.host === form.host &&
+      stopped.user === form.user &&
+      Number(stopped.sshPort) === Number(form.sshPort) &&
+      Number(stopped.port) === Number(servicePort))
   async function control(action) {
     const invalid = hostInput.current.form.querySelector(
       action === 'stop' ? 'input:not([name="prefix"]):invalid' : 'input:invalid',
     )
     if (invalid) return invalid.reportValidity()
-    setStopped(null)
     const result = await onService(action, form)
-    if (result?.stopped) setStopped(form)
+    if (result?.stopped) setStopped({ ...form, port: servicePort })
   }
   function update(name, value) {
     clearError()
@@ -105,8 +109,8 @@ export default function Connect({
             <h1>{selected ? '编辑主机' : modal ? '添加主机' : '连接到服务器'}</h1>
             <div className="spacer" />
             <ServiceMenu
-              profile={{ ...form, port: servicePort }}
-              status={{ phase: !busy && isStopped && !error ? 'stopped' : phase }}
+              profile={{ ...form, port: servicePort, autoPort: !form.port }}
+              status={{ phase: !busy && isStopped ? 'stopped' : phase, error }}
               disabled={busy || !form.host.trim()}
               onAction={control}
             />
@@ -136,19 +140,32 @@ export default function Connect({
                 placeholder="主机名、IP 地址或 SSH 别名"
               />
             </label>
-            <button
-              type="button"
-              className="con-details"
-              aria-expanded={advanced}
-              onClick={(e) => {
-                const invalid = e.currentTarget.form.querySelector('.con-settings :invalid')
-                if (invalid) return invalid.reportValidity()
-                expand(!advanced)
-              }}
-            >
-              <ChevronRight size={14} />
-              高级设置
-            </button>
+            <div className="row">
+              <button
+                type="button"
+                className="con-details"
+                aria-expanded={advanced}
+                onClick={(e) => {
+                  const invalid = e.currentTarget.form.querySelector('.con-settings :invalid')
+                  if (invalid) return invalid.reportValidity()
+                  expand(!advanced)
+                }}
+              >
+                <ChevronRight size={14} />
+                高级设置
+              </button>
+              <div className="spacer" />
+              <button
+                type="button"
+                className="con-details"
+                disabled={!form.host.trim()}
+                title="按当前设置只读检查连接，不启动或停止服务"
+                onClick={() => desk.diagnose(form, error ? desk.errorLogID : undefined)}
+              >
+                <Stethoscope size={14} />
+                连接排障
+              </button>
+            </div>
             {advanced && (
               <div className="con-settings">
                 <label>
@@ -210,7 +227,7 @@ export default function Connect({
               <button
                 type="button"
                 className="logLink"
-                onClick={() => desk.showLog(desk.errorLogID)}
+                onClick={() => desk.showLog(desk.errorLogID, form)}
               >
                 查看日志
               </button>
@@ -224,7 +241,7 @@ export default function Connect({
               <button
                 type="button"
                 className="logLink"
-                onClick={() => desk.showLog(desk.connecting || '')}
+                onClick={() => desk.showLog(desk.connecting || '', form)}
               >
                 查看日志
               </button>

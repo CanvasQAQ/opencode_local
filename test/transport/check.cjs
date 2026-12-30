@@ -12,6 +12,7 @@ const assert = require('node:assert/strict')
 const { startFixture } = require('../fixture.cjs')
 const { createConnections } = require('../../desktop/connections.cjs')
 const { createStore } = require('../../desktop/store.cjs')
+const { createConnectionTests } = require('../../desktop/connection-test.cjs')
 const { SshConnection } = require('../../desktop/ssh.cjs')
 const { command: agentCommand } = require('../../desktop/agent-process.cjs')
 const { inspectCursor } = require('../../desktop/cursor-models.cjs')
@@ -52,12 +53,14 @@ async function test() {
   const allowedPorts = new Set([remote])
   const autoPort = path.join(dir, 'auto.port')
   let syntheticLinux = false
+  let stopCheck
   let agentShell = '/bin/sh'
   const connections = new Set()
   const shells = new Set()
   const servicePids = new Set()
   const forwards = new Set()
   const sockets = new Set()
+  const logins = []
   const server = new Server({ hostKeys: [hostKey.private] }, (conn) => {
     // ssh2's reject callback omits the failure description. Supply the message
     // OpenSSH reports for an actual refused TCP connection in this test.
@@ -71,6 +74,7 @@ async function test() {
     connections.add(conn)
     conn.on('close', () => connections.delete(conn))
     conn.on('authentication', (auth) => {
+      logins.push(auth.username)
       if (
         auth.method === 'publickey' &&
         auth.key.data.equals(key.getPublicSSH()) &&
@@ -127,11 +131,21 @@ async function test() {
           child.stdin.end()
           child.kill('SIGHUP')
         })
-        if (syntheticLinux && plugin) {
-          // Never inspect real processes in a local discovery test.
+        const control = info.command === 'sh -s' && stopCheck
+        if (control || (syntheticLinux && plugin)) {
+          // Control checks always see a missing process table, even on Linux.
+          // Discovery reads only the fixture's synthetic process tree.
           let source = ''
           stream.on('data', (chunk) => (source += chunk))
-          stream.on('end', () => child.stdin.end(source.replace('proc = "/proc"', 'proc = "."')))
+          stream.on('end', async () => {
+            if (control) {
+              if (!source.includes('proc = "/proc"')) return child.stdin.end('exit 1\n')
+              control.received = true
+              await control.promise
+            }
+            const root = control ? './missing-proc' : '.'
+            child.stdin.end(source.replace('proc = "/proc"', 'proc = "' + root + '"'))
+          })
         } else stream.pipe(child.stdin)
         child.stdout.pipe(stream, { end: false })
         child.stderr.pipe(stream.stderr, { end: false })
@@ -325,10 +339,16 @@ async function test() {
     const secondPort = Number(new URL(other.origin).port)
     allowedPorts.add(secondPort)
     const store = createStore(dir)
-    const pool = createConnections({ store, createSSH, status: () => {} })
+    const pool = createConnections({
+      store,
+      createSSH,
+      status: () => {},
+      confirm: async () => ({ response: 1 }),
+    })
+    const missing = path.join(dir, 'launcher-missing')
     try {
       const [a, b] = await Promise.all([
-        pool.connect({ host: 'local-test', port: remote }),
+        pool.connect({ host: 'local-test', port: remote, prefix: missing }),
         pool.connect({ host: 'second-test', port: secondPort }),
       ])
       assert.ok(a.id && b.id)
@@ -336,7 +356,48 @@ async function test() {
       const second = pool.get(b.id).state.route
       assert.notEqual(first, second)
       assert.equal(forwards.size, 2)
-      await pool.byRoute(first).gateway.pluginRequest('/work/demo', '/path')
+      const original = [...forwards]
+      const gateway = pool.byRoute(first).gateway
+      const verifyOnline = async () => {
+        assert.equal(pool.get(a.id).state.phase, 'online')
+        assert.equal(pool.get(a.id).state.route, first)
+        assert.equal(pool.byRoute(first)?.gateway, gateway)
+        assert.equal(pool.get(b.id).state.route, second)
+        assert.equal(forwards.size, 2)
+        assert.ok(original.every((child) => forwards.has(child)))
+        const info = await gateway.pluginRequest('/work/demo', '/path')
+        assert.equal(info.directory, '/work/demo')
+      }
+      for (const [action, message] of [
+        ['restart', /启动入口/],
+        ['stop', /无法读取远端端口列表/],
+      ]) {
+        // Hold the independent SSH command before it runs. A replacement
+        // tunnel after failure would not preserve the live gateway or route.
+        stopCheck = Promise.withResolvers()
+        const pending = pool.service({ id: a.id, route: first, action })
+        try {
+          await until(() => stopCheck.received, action + ' did not open its control session')
+          assert.equal(connections.size, 3)
+          assert.equal(shells.size, 1)
+          if (action === 'stop')
+            assert.equal(store.read().profiles.find((p) => p.id === a.id).stopped, true)
+          await verifyOnline()
+        } finally {
+          stopCheck.resolve()
+          stopCheck = undefined
+        }
+        const result = await pending
+        assert.match(result.error, message)
+        assert.equal(result.logID, a.id)
+        assert.ok(!store.read().profiles.find((p) => p.id === a.id).stopped)
+        await until(
+          () => connections.size === 2 && !shells.size,
+          action + ' control session leaked',
+        )
+        await verifyOnline()
+      }
+      console.log('✓ Failed restart and stop checks preserve both live OpenSSH tunnels and routes')
       assert.equal(
         other.requests.some((r) => r.path === '/path'),
         false,
@@ -364,6 +425,63 @@ async function test() {
     syntheticLinux = true
     fs.mkdirSync(path.join(dir, 'net'))
     fs.writeFileSync(path.join(dir, 'net/tcp'), 'local_address\n')
+    // Both direct and tunneled reads use fixtures. Redirect /proc inspection
+    // into the synthetic Linux tree above, including on Linux test machines.
+    const diagnostics = createConnectionTests({
+      store: createStore(dir),
+      appVersion: '1.0.0',
+      createSSH,
+    })
+    const form = { host: 'local-test', user: 'explicit-user', port: remote, prefix: 'never-launch' }
+    const before = logins.length
+    const probes = []
+    const report = await diagnostics.run({ id: 1, form }, (data) => probes.push(data))
+    assert.equal(report.result, 'ok', report.text)
+    assert.match(report.text, /sameUser=false/)
+    assert.match(report.text, /stage=events state=ok/)
+    assert.match(report.text, /远端直查 .*status=200/)
+    assert.doesNotMatch(
+      JSON.stringify([report, ...probes]),
+      /local-test|explicit-user|never-launch|ses_demo/,
+    )
+    assert.ok(
+      probes.some((snapshot) =>
+        snapshot.steps.some((s) => s.stage === 'tunnel' && s.state === 'running'),
+      ),
+    )
+    assert.ok(logins.length > before && logins.slice(before).every((name) => name === form.user))
+    const deniedRequests = []
+    const denied = require('node:http').createServer((req, res) => {
+      deniedRequests.push([req.method, req.url, req.headers.authorization])
+      res
+        .writeHead(401, {
+          'WWW-Authenticate': 'Basic realm="secret-realm"',
+          'Content-Type': 'text/plain',
+        })
+        .end('private-body')
+    })
+    denied.listen(0, '127.0.0.1')
+    await once(denied, 'listening')
+    const deniedPort = denied.address().port
+    allowedPorts.add(deniedPort)
+    try {
+      const auth = await diagnostics.run({ id: 2, form: { ...form, port: deniedPort } }, () => {})
+      assert.equal(auth.result, 'error', auth.text)
+      assert.match(auth.summary, /401/)
+      assert.equal(auth.text.match(/scheme=Basic/g)?.length, 2)
+      assert.doesNotMatch(auth.text, /secret-realm|private-body|explicit-user/)
+      assert.deepEqual(deniedRequests, Array(2).fill(['GET', '/global/health', undefined]))
+    } finally {
+      await new Promise((resolve) => denied.close(resolve))
+      allowedPorts.delete(deniedPort)
+    }
+    const empty = await diagnostics.run({ id: 3, form: { ...form, port: '', user: '' } }, () => {})
+    assert.match(empty.text, /DISCOVERY_EMPTY/)
+    assert.equal(empty.steps.find((s) => s.stage === 'inspect').state, 'ok')
+    await until(() => connections.size === 0 && forwards.size === 0, 'Diagnostic tunnel leaked')
+    console.log(
+      '✓ Read-only SSH tests compared usernames, verified event headers and isolated dual HTTP 401 responses',
+    )
     fs.writeFileSync(path.join(dir, 'login-shell'), '#!/bin/sh\necho "$PWD:$PATH"\n', {
       mode: 0o700,
     })
@@ -469,13 +587,14 @@ async function test() {
         await until(() => connections.size === 0, mode + ' broken SSH connection remained')
         assert.ok(alive(pid), mode + ' service stopped when tunnel was killed')
         assert.equal(await directHealth(), true)
-        await assert.rejects(
-          ssh.stopService({ ...profile, prefix: path.join(dir, 'launcher-missing') }, true),
-          /启动入口/,
-        )
-        // The fixture mimics HTTP health but is not an opencode executable.
-        // On macOS the remote Linux process table is deliberately unavailable.
-        await assert.rejects(ssh.stopService(profile), /无法确认|python3|权限/)
+        // Reuse the same isolated process table without pausing the command.
+        stopCheck = {}
+        try {
+          await assert.rejects(ssh.stopService({ ...profile, prefix: missing }, true), /启动入口/)
+          await assert.rejects(ssh.stopService(profile), { reason: 'STOP_PROC', stopUnsent: true })
+        } finally {
+          stopCheck = undefined
+        }
         assert.equal(await directHealth(), true)
         console.log(
           '✓ ' +

@@ -18,6 +18,7 @@ const { useExistingUserData } = require('./user-data.cjs')
 const path = require('node:path')
 const { createConnections } = require('./connections.cjs')
 const { createConnectionLog } = require('./connection-log.cjs')
+const { createConnectionTests } = require('./connection-test.cjs')
 const { ConnectionError } = require('./ssh.cjs')
 const { createAgentRuns } = require('./agent-runs.cjs')
 const { pluginData } = require('./plugin-data.cjs')
@@ -47,6 +48,7 @@ let win,
   local,
   connections,
   connectionLog,
+  connectionTests,
   cache,
   closing = false
 async function start() {
@@ -58,6 +60,12 @@ async function start() {
   store = createStore(app.getPath('userData'), safeStorage)
   connectionLog = createConnectionLog(app.getPath('userData'), () => {
     if (!closing && win && !win.isDestroyed()) win.webContents.send('connection-log-changed')
+  })
+  connectionTests = createConnectionTests({
+    store,
+    diagnosticProfile: (id, connection) => connections.diagnosticProfile(id, connection),
+    appVersion: require('../package.json').version,
+    log: connectionLog,
   })
   const plugins = createPlugins(app.getPath('userData'))
   connections = createConnections({
@@ -266,6 +274,10 @@ async function start() {
     })
     return result.canceled ? null : result.filePath
   }
+  wc.on('render-process-gone', () => void connectionTests.close())
+  wc.on('did-start-navigation', (_event, _url, inPlace, mainFrame) => {
+    if (mainFrame && !inPlace) void connectionTests.close()
+  })
   ipcMain.handle('local', async (event, action, data) => {
     if (
       event.sender !== wc ||
@@ -275,8 +287,16 @@ async function start() {
       throw Error('拒绝访问')
     try {
       switch (action) {
+        case 'diagnose':
+          return await connectionTests.run(data, (report) => {
+            if (!closing && !wc.isDestroyed()) wc.send('connection-test-progress', data.id, report)
+          })
+        case 'cancelDiagnostic':
+          return await connectionTests.cancel(data)
         case 'connectionLog':
           return connectionLog.read()
+        case 'requestTimeout':
+          return connections.requestTimeout(data)
         case 'clearConnectionLog':
           connectionLog.clear()
           return connectionLog.read()
@@ -461,11 +481,13 @@ app.on('will-quit', (event) => {
   if (closing) return
   event.preventDefault()
   closing = true
-  Promise.allSettled([connections?.close(), cache?.close()]).finally(() => {
-    connectionLog?.flush()
-    local?.close()
-    setImmediate(() => app.exit(0))
-  })
+  Promise.allSettled([connections?.close(), connectionTests?.close(), cache?.close()]).finally(
+    () => {
+      connectionLog?.flush()
+      local?.close()
+      setImmediate(() => app.exit(0))
+    },
+  )
 })
 if (!app.requestSingleInstanceLock()) app.quit()
 else {

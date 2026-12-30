@@ -66,6 +66,23 @@ module.exports = async function checkSettings({ app, page, input, button, output
     3,
   )
   await shot('preferences')
+  const timeout = field('连接等待时间')
+  async function chooseTimeout(seconds) {
+    await timeout.selectOption(String(seconds))
+    await waitForDesktop(
+      page,
+      async (value) => (await window.desktop.read()).preferences.connectionTimeout === value,
+      seconds,
+    )
+  }
+  assert.deepEqual(await timeout.locator('option').allTextContents(), [
+    '15 秒',
+    '30 秒',
+    '60 秒',
+    '120 秒',
+  ])
+  assert.equal(await timeout.inputValue(), '30')
+  await chooseTimeout(120)
   const toggle = settings.getByRole('switch', { name: '下载结果' })
   await toggle.press('Space')
   await waitForDesktop(page, async () => !(await window.desktop.read()).preferences.downloads)
@@ -124,10 +141,30 @@ module.exports = async function checkSettings({ app, page, input, button, output
   await resize([880, 600])
   await page.waitForFunction(() => innerWidth <= 880)
   await checkLayout()
+  assert.equal(await timeout.inputValue(), '120')
   await shot('preferences-dark')
+  await chooseTimeout(30)
   await button('主机').click()
   await checkLayout()
   await shot('preferences-hosts-dark')
+  const diag = page.getByRole('dialog', { name: '连接排障', exact: true })
+  const route = await page.evaluate(async () => (await window.desktop.read()).state.route)
+  await settings.getByRole('button', { name: '连接排障' }).click()
+  await diag.getByRole('button', { name: '复制排障报告' }).waitFor()
+  assert.equal(await page.evaluate(async () => (await window.desktop.read()).state.route), route)
+  const steps = diag.getByRole('list', { name: '排障步骤' })
+  assert.ok(await steps.evaluate((list) => list.scrollWidth <= list.clientWidth))
+  await steps.getByText(/PID 1438/).scrollIntoViewIfNeeded()
+  await shot('connection-test-dark')
+  await page.keyboard.press('Escape')
+  await diag.waitFor({ state: 'hidden' })
+  assert.equal(
+    await page.evaluate(async () => {
+      const { state } = await window.desktop.read()
+      return (await fetch('/api/session/private-session/message?__oc=' + state.route)).status
+    }),
+    500,
+  )
   await button('连接日志').click()
   const logs = settings.getByRole('list', { name: '连接记录' })
   await logs
@@ -135,6 +172,10 @@ module.exports = async function checkSettings({ app, page, input, button, output
     .first()
     .waitFor()
   assert.match(await logs.innerText(), /test\.example/)
+  await logs.getByText(/读取会话记录失败.*HTTP 500/).waitFor()
+  assert.match(await logs.innerText(), /GET \/session\/:id\/message/)
+  assert.match(await logs.innerText(), /存储空间不足/)
+  assert.doesNotMatch(await logs.innerText(), /private-session|private-server-path/)
   await shot('preferences-log-dark')
   assert.ok(await logs.evaluate((el) => el.scrollWidth <= el.clientWidth))
   await page.evaluate(() => {
@@ -152,6 +193,7 @@ module.exports = async function checkSettings({ app, page, input, button, output
   })
   await resize(win.size)
   await button('常规').click()
+  assert.equal(await timeout.inputValue(), '30')
   await button('浅色').click()
   await page.keyboard.press('Escape')
   await settings.waitFor({ state: 'hidden' })

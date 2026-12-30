@@ -15,6 +15,32 @@ function setup(t) {
 }
 const raw = { host: 'demo', port: 4096, prefix: 'example-launcher' }
 
+test('connection timeout defaults to 30 seconds and persists only supported choices', (t) => {
+  const { dir, store } = setup(t)
+  const setTimeoutPreference = (value) => store.preference({ key: 'connectionTimeout', value })
+  assert.equal(store.connectionTimeout(), 30)
+  for (const seconds of [15, 30, 60, 120]) {
+    setTimeoutPreference(seconds)
+    assert.equal(store.connectionTimeout(), seconds)
+    assert.equal(createStore(dir).read().preferences.connectionTimeout, seconds)
+  }
+  for (const invalid of [0, 45, 121, 60.5, '60', true, null])
+    assert.throws(() => setTimeoutPreference(invalid), /连接等待时间无效/)
+  assert.equal(store.connectionTimeout(), 120)
+  assert.equal(createStore(dir).connectionTimeout(), 120)
+})
+
+test('missing or invalid saved connection timeouts preserve unrelated preferences', (t) => {
+  const { dir } = setup(t)
+  for (const connectionTimeout of [undefined, '60', 45]) {
+    const preferences = { restore: false, connectionTimeout }
+    fs.writeFileSync(path.join(dir, 'profiles.json'), JSON.stringify({ profiles: [], preferences }))
+    const saved = createStore(dir).read().preferences
+    assert.equal(saved.connectionTimeout, 30)
+    assert.equal(saved.restore, false)
+  }
+})
+
 test('sidebar width survives restarts and can return to the responsive default', (t) => {
   const { dir, store } = setup(t)
   const resize = (value) => store.preference({ key: 'sidebarWidth', value })
@@ -421,4 +447,22 @@ test('preserves project layout, focused offline host, alias and pending hints se
   store.forget(a.id)
   assert.deepEqual(store.read().preferences.order, [order[0]])
   assert.equal(store.read().lastHost, undefined)
+})
+
+test('failed connection writes do not leak stop flags, open hosts or changed ports into memory', (t) => {
+  const { store, dir } = setup(t)
+  const saved = store.remember({ ...store.prepare({ host: 'sample' }).profile, port: 42120 })
+  const snapshot = store.read()
+  fs.mkdirSync(path.join(dir, 'profiles.json.tmp'))
+  for (const action of [
+    () => store.beginStop(saved),
+    () => store.opened(saved.id, true),
+    () => store.service(saved, true),
+    () => store.service({ ...saved, port: 42121 }, false),
+    () => store.remember({ ...saved, port: 42121 }),
+  ]) {
+    assert.throws(action)
+    assert.deepEqual(store.read(), snapshot)
+    assert.deepEqual(createStore(dir).read(), snapshot)
+  }
 })

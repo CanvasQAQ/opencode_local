@@ -2,6 +2,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { randomUUID } = require('node:crypto')
 const { cliEngine } = require('./engines.cjs')
+const { waitOptions, waitSeconds } = require('./connection-timeout.cjs')
 const cacheLimits = [0, 64, 256, 512]
 const validSidebarWidth = (width) => Number.isSafeInteger(width) && width >= 208 && width <= 520
 const defaults = {
@@ -66,6 +67,7 @@ function createStore(dir, safe) {
   })
   if (!Array.isArray(db.resumeHosts)) delete db.resumeHosts
   db.preferences = { ...defaults, ...db.preferences }
+  db.preferences.connectionTimeout = waitSeconds(db.preferences.connectionTimeout)
   if (!validSidebarWidth(db.preferences.sidebarWidth)) db.preferences.sidebarWidth = null
   function syncProjects() {
     const keys = new Set(
@@ -99,6 +101,7 @@ function createStore(dir, safe) {
         auto: p.auto,
         startService: p.startService,
         stopped: p.stopped,
+        ...(p.stopPending && { stopPending: true }),
         workspace: p.workspace || emptyWorkspace(),
         prefix: p.prefix || '',
         ...(p.secret ? { prefixUnavailable: true } : {}),
@@ -147,8 +150,24 @@ function createStore(dir, safe) {
         prefix: profile.prefix,
         startService: profile.startService,
         ...(unavailable ? { prefixUnavailable: true } : {}),
-        ...(same && existing.stopped ? { resume: true } : {}),
+        ...(same && existing.stopped
+          ? { resume: true }
+          : same && existing.autoPort && autoPort && account.port
+            ? { resume: 'managed' }
+            : {}),
       },
+    }
+  }
+  // Service operations can update every saved entry for a single endpoint.
+  // Do not let a failed write leak a new port or a stop flag into a later save.
+  function editProfiles(edit) {
+    const previous = db.profiles
+    db.profiles = previous.map((p) => ({ ...p }))
+    try {
+      if (edit()) save()
+    } catch (error) {
+      db.profiles = previous
+      throw error
     }
   }
   function remember(profile, protectedIDs = []) {
@@ -167,21 +186,21 @@ function createStore(dir, safe) {
     }
     // Selection or removal may have happened while SSH was starting.
     if (existing?.workspace) profile.workspace = existing.workspace
-    if (profile.prefix && existing) delete existing.secret
-    db.profiles = [
-      { ...existing, ...profile, stopped: false },
-      ...db.profiles.filter((p) => p.id !== profile.id),
-    ]
-    while (db.profiles.length > 30) {
-      const index = db.profiles.findLastIndex(
-        (p) =>
-          p.id !== profile.id && !protectedIDs.includes(p.id) && !p.workspace?.projects?.length,
-      )
-      if (index < 0) break
-      db.profiles.splice(index, 1)
-    }
-    updateService(profile, false)
-    save()
+    editProfiles(() => {
+      const saved = { ...existing, ...profile, stopped: false }
+      if (profile.prefix) delete saved.secret
+      db.profiles = [saved, ...db.profiles.filter((p) => p.id !== profile.id)]
+      while (db.profiles.length > 30) {
+        const index = db.profiles.findLastIndex(
+          (p) =>
+            p.id !== profile.id && !protectedIDs.includes(p.id) && !p.workspace?.projects?.length,
+        )
+        if (index < 0) break
+        db.profiles.splice(index, 1)
+      }
+      updateService(profile, false)
+      return true
+    })
     return profile
   }
   function updateService(profile, stopped) {
@@ -195,8 +214,13 @@ function createStore(dir, safe) {
         changed = true
       }
       // A stop issued from a new form must silence matching history too.
-      if (profile.port && Number(saved.port) === profile.port && !!saved.stopped !== stopped) {
+      if (
+        profile.port &&
+        Number(saved.port) === profile.port &&
+        (!!saved.stopped !== stopped || saved.stopPending)
+      ) {
         saved.stopped = stopped
+        delete saved.stopPending
         changed = true
       }
     }
@@ -285,6 +309,7 @@ function createStore(dir, safe) {
   }
   return {
     read,
+    connectionTimeout: () => db.preferences.connectionTimeout,
     agentLink,
     agentSessions() {
       return db.profiles.flatMap((p) =>
@@ -301,7 +326,37 @@ function createStore(dir, safe) {
     prepare,
     remember,
     service(profile, stopped) {
-      if (updateService(profile, stopped)) save()
+      editProfiles(() => updateService(profile, stopped))
+    },
+    beginStop(profile) {
+      // Persist before dispatch so quitting mid-stop cannot relaunch the service.
+      // Only a confirmed pre-signal failure may roll this change back.
+      const changed = new Set(
+        db.profiles
+          .filter((p) => !p.stopped && sameLogin(p, profile) && Number(p.port) === profile.port)
+          .map((p) => p.id),
+      )
+      if (changed.size)
+        editProfiles(() => {
+          for (const p of db.profiles) {
+            if (!changed.has(p.id)) continue
+            p.stopped = true
+            p.stopPending = true
+          }
+          return true
+        })
+      return () => {
+        if (!changed.size) return
+        editProfiles(() => {
+          for (const p of db.profiles) {
+            if (changed.has(p.id) && sameLogin(p, profile) && Number(p.port) === profile.port) {
+              p.stopped = false
+              delete p.stopPending
+            }
+          }
+          return true
+        })
+      }
     },
     workspace,
     preference({ key, value, id }) {
@@ -328,6 +383,8 @@ function createStore(dir, safe) {
             ids.every((s) => typeof s === 'string' && /^[a-zA-Z0-9_-]{1,200}$/.test(s)),
         )
         target = profile
+      } else if (key === 'connectionTimeout') {
+        if (!waitOptions.includes(value)) throw Error('连接等待时间无效')
       } else if (key === 'sidebarWidth') {
         if (value !== null && !validSidebarWidth(value)) throw Error('侧栏宽度无效')
       } else if (['folded', 'order'].includes(key) && Array.isArray(value)) {
@@ -353,8 +410,14 @@ function createStore(dir, safe) {
       const rest = (db.resumeHosts || []).filter(
         (key) => key !== id && key !== previousID && ids.has(key),
       )
+      const previous = db.resumeHosts
       db.resumeHosts = open ? [id, ...rest] : rest
-      save()
+      try {
+        save()
+      } catch (error) {
+        db.resumeHosts = previous
+        throw error
+      }
     },
     cacheLimit(value) {
       if (!cacheLimits.includes(value)) throw Error('缓存容量无效')

@@ -144,6 +144,11 @@ export function createProject(host, directory) {
     d.childrenLoaded.delete(id)
     d.todoLoaded.delete(id)
   }
+  // Pagination can span many round trips. Start the deadline for each page
+  // separately, while keeping the caller's cancellation and original route.
+  function pageReader(api) {
+    return (path, options) => api(path, { ...options, signal: desk.requestSignal(options.signal) })
+  }
   function connect(route) {
     if (project.closed || project.online) return
     controller = new AbortController()
@@ -151,7 +156,7 @@ export function createProject(host, directory) {
     project.error = ''
     const api = (project.api = remote(directory, route))
     project.history = createHistory(
-      api,
+      pageReader(api),
       d,
       sortMessagesChronologically,
       update,
@@ -287,10 +292,10 @@ export function createProject(host, directory) {
       ['models', '/config/providers'],
       ['defaults', '/config'],
     ].map(([name, path]) =>
-      api(path, { signal })
+      api(path, { signal: desk.requestSignal(signal) })
         .catch((e) => {
           if (name === 'models' && [404, 405, 502].includes(e.status))
-            return api('/provider', { signal })
+            return api('/provider', { signal: desk.requestSignal(signal) })
           throw e
         })
         .then((items) => {
@@ -350,14 +355,13 @@ export function createProject(host, directory) {
     const { signal } = controller
     const k = ++seq.list
     const revision = d.sessionRevision || 0
-    const rows = await pages(api, '/session', {
-      signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
-    })
+    const read = pageReader(api)
+    const rows = await pages(read, '/session', { signal })
     if (signal.aborted || k !== seq.list) return
     void retryCleanup(host.id, directory, report, api)
     if (d.includeArchives) {
       try {
-        const inclusive = await pages(api, '/experimental/session', { archive: true, signal })
+        const inclusive = await pages(read, '/experimental/session', { archive: true, signal })
         const seen = new Set(rows.map((s) => s.id))
         for (const s of inclusive)
           if (!seen.has(s.id) && s.time?.archived !== undefined) rows.push(s)
@@ -407,7 +411,7 @@ export function createProject(host, directory) {
     const batch = (snapshot = beginSnapshot())
     const read = async (path) => {
       try {
-        return await api(path, { signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]) })
+        return await api(path, { signal: desk.requestSignal(signal) })
       } catch (error) {
         if (path === '/question' && [404, 405].includes(error.status)) return []
         throw error

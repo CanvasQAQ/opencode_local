@@ -177,6 +177,7 @@ export function createCliSessions(project) {
   function canSend(id) {
     return (
       project.online &&
+      !host.operation &&
       !project.closed &&
       !runs.has(id) &&
       !removing.has(id) &&
@@ -199,6 +200,7 @@ export function createCliSessions(project) {
     const draft = draftOf(drafts, prefix + source)
     if (
       !engine ||
+      host.operation ||
       !project.online ||
       project.closed ||
       draft.stopping ||
@@ -379,8 +381,18 @@ export function createCliSessions(project) {
       }
       project.d.revision++
       notify()
-      if (proceed && draft.queue.length && !draft.paused)
-        void submit(id, { queued: draft.queue[0] })
+      if (proceed && draft.queue.length && !draft.paused) {
+        const queued = draft.queue[0]
+        const next = (retained) => {
+          if (draft.paused || !draft.queue.length) return
+          if (retained && draft.queue[0] === queued && stillHere(scope) && canSend(id))
+            return submit(id, { queued })
+          draft.paused = true
+          project.changed()
+        }
+        if (host.operation?.finished) void host.operation.finished.then(next)
+        else void next(!host.operation)
+      }
     }
     try {
       finish(

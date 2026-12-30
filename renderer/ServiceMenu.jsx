@@ -16,6 +16,17 @@ export const serviceProgress = {
   restarting: '正在重启服务…',
   stopping: '正在停止服务…',
 }
+const pending = {
+  start: serviceProgress.starting,
+  restart: '正在核对远端服务…',
+  stop: '正在核对远端服务…',
+  disconnect: '正在断开连接…',
+  reload: '正在重新加载项目…',
+}
+export const operationProgress = (host) =>
+  serviceProgress[host.status.phase] || pending[host.operation?.action]
+export const serviceLabel = ({ port, autoPort }) =>
+  'OpenCode ' + (port ? port + (autoPort ? '（自动）' : '（固定）') : '自动')
 export const states = {
   ...serviceProgress,
   online: '运行中',
@@ -25,6 +36,8 @@ export const states = {
   offline: '连接中断',
   idle: '未连接',
 }
+export const stateLabel = ({ phase, error }) =>
+  error ? (phase === 'stopped' ? '状态待确认' : '连接失败') : states[phase]
 
 export default function ServiceMenu({
   profile,
@@ -39,13 +52,11 @@ export default function ServiceMenu({
   inSidebar = false,
 }) {
   const { phase, version } = status
-  const busy = disabled || !!serviceProgress[phase] || phase === 'connecting'
+  const blocked = disabled || !!serviceProgress[phase]
+  const connecting = phase === 'connecting' || phase === 'reconnecting'
+  const busy = blocked || connecting
   const host = (profile.user ? profile.user + '@' : '') + profile.host
-  const detail = [
-    host,
-    profile.sshPort && 'SSH ' + profile.sshPort,
-    'OpenCode ' + (profile.port || '自动'),
-  ]
+  const detail = [host, profile.sshPort && 'SSH ' + profile.sshPort, serviceLabel(profile)]
     .filter(Boolean)
     .join(' · ')
   return (
@@ -56,7 +67,7 @@ export default function ServiceMenu({
       aria-label="管理服务"
       aria-description={detail}
       title="管理服务"
-      disabled={busy && !onDisconnect}
+      disabled={blocked || (connecting && !onDisconnect)}
       trigger={
         labeled ? (
           <>
@@ -79,7 +90,7 @@ export default function ServiceMenu({
           <>
             <header>
               <strong>
-                OpenCode {version || '服务'} · {states[phase]}
+                OpenCode {version || '服务'} · {stateLabel(status)}
               </strong>
               <small title={detail}>{detail}</small>
             </header>
@@ -154,7 +165,7 @@ export default function ServiceMenu({
                   }}
                 >
                   <Unplug size={15} />
-                  断开连接
+                  {connecting ? '取消连接' : '断开连接'}
                 </button>
               </>
             )}

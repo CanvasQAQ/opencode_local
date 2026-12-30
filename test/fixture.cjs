@@ -385,6 +385,8 @@ async function startFixture({ pauseDownload, chunkedDownload, skill, pauseHistor
     }
     const [resource, key, action] = path.slice(1).split('/')
     switch (path) {
+      case '/session/private-session/message':
+        return send({ code: 'ENOSPC', message: 'private-server-path' }, 500)
       case '/global/health':
         return send({ healthy: true, version: '1.19.6' })
       case '/event':

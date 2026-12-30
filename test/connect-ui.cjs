@@ -63,11 +63,42 @@ module.exports = async function checkConnect({ app, page, button: find, output }
   const profile = (await read()).profiles[0]
   assert.equal(profile.port, 52192)
   assert.equal(profile.autoPort, true)
-  await app.evaluate(({ app }) => {
+  const current = page.locator('.savedHost[aria-label^="dev-alias "]')
+  assert.match(await current.getAttribute('aria-label'), /52192（自动）/)
+  await app.evaluate(({ app, dialog }) => {
+    app.previousDialog = dialog.showMessageBox
+    app.switchAnswer = 0
+    dialog.showMessageBox = async (_win, options) => {
+      app.switchQuestion = options
+      return { response: app.switchAnswer }
+    }
     app.testServicePort = 52201
     app.testDrop()
   })
+  await current
+    .getByRole('alert')
+    .filter({ hasText: /52192.*52201/ })
+    .waitFor()
+  assert.equal((await read()).state.phase, 'offline')
+  assert.equal((await read()).profiles[0].port, 52192)
+  assert.equal(await app.evaluate(({ app }) => !!app.switchQuestion), false)
+  await button('重试').click()
+  await current
+    .getByRole('alert')
+    .filter({ hasText: /已取消切换.*52192/ })
+    .waitFor()
+  const question = await app.evaluate(({ app }) => app.switchQuestion)
+  assert.equal(question.defaultId, 0)
+  assert.match(question.detail, /52192.*52201/)
+  assert.equal((await read()).profiles[0].port, 52192)
+  await app.evaluate(({ app }) => {
+    app.switchAnswer = 1
+  })
+  await button('重试').click()
   await page.locator('.savedHost[aria-label*="52201"] .dot[data-phase="online"]').waitFor()
+  await app.evaluate(({ app, dialog }) => {
+    dialog.showMessageBox = app.previousDialog
+  })
   assert.equal((await read()).state.profile.port, 52201)
   assert.equal((await last()).port, 52192)
   assert.equal((await read()).profiles[0].id, profile.id)
@@ -114,22 +145,99 @@ module.exports = async function checkConnect({ app, page, button: find, output }
   await prefix.fill('my-launcher')
   await autoStart.uncheck()
   await settings.click()
+  const diagnostics = page.getByRole('dialog', { name: '连接排障', exact: true })
+  const test = page.locator('.con-form').getByRole('button', { name: '连接排障' })
+  await app.evaluate(({ app }) => {
+    app.holdDiagnostic = true
+  })
+  await test.click()
+  await diagnostics.getByText('核对 SSH 登录环境').waitFor()
+  await diagnostics.getByRole('button', { name: '取消测试' }).click()
+  await diagnostics.getByText(/已取消诊断/).waitFor()
+  await app.evaluate(({ app }) => {
+    app.holdDiagnostic = false
+  })
+  await diagnostics.getByRole('button', { name: '重新测试' }).click()
+  await diagnostics.getByText(/隧道和远端直查均返回 HTTP 401/).waitFor()
+  const testRequest = await app.evaluate(({ app }) => app.lastDiagnostic)
+  assert.equal(testRequest.user, 'alice')
+  assert.equal(testRequest.port, 4888)
+  assert.equal(testRequest.sshPort, 2202)
+  assert.equal(testRequest.startService, false)
+  assert.equal((await read()).profiles.length, 2)
+  assert.equal(await diagnostics.getByRole('listitem').count(), 9)
+  assert.match(await diagnostics.innerText(), /PID 1438/)
+  await capture('connection-test')
+  await diagnostics.getByText('查看报告原文').click()
+  const original = await diagnostics.getByLabel('报告原文').innerText()
+  require('node:fs').writeFileSync(path.join(output, 'connection-test-example.txt'), original)
+  assert.match(original, /sameUser=false/)
+  assert.match(original, /GET \/global\/health.*status=401.*scheme=Basic/)
+  assert.doesNotMatch(original, /alice|my-launcher|dev-alias|test\.example/)
+  await capture('connection-test-text')
+  await page.evaluate(() => {
+    window.originalCopy = navigator.clipboard.writeText
+    navigator.clipboard.writeText = async (text) => (window.savedReport = text)
+  })
+  try {
+    await diagnostics.getByRole('button', { name: '复制排障报告' }).click()
+    await diagnostics.getByText('已复制').waitFor()
+    assert.equal(await page.evaluate(() => window.savedReport), original)
+  } finally {
+    await page.evaluate(() => {
+      navigator.clipboard.writeText = window.originalCopy
+      delete window.originalCopy
+      delete window.savedReport
+    })
+  }
+  await page.keyboard.press('Escape')
+  await diagnostics.waitFor({ state: 'hidden' })
+  assert.equal(await host.inputValue(), 'dev-alias')
   await app.evaluate(({ app }) => {
     delete app.testServicePort
+    app.healthTimeout = true
+  })
+  await button('连接').click()
+  await page.getByRole('alert').filter({ hasText: '等了 30 秒' }).waitFor()
+  await button('查看日志').click()
+  const log = page.getByRole('dialog', { name: '连接日志', exact: true })
+  await log.getByText('HEALTH_TIMEOUT').waitFor()
+  await log.getByRole('button', { name: '连接排障' }).click()
+  await diagnostics.getByText('查看报告原文').click()
+  assert.match(await diagnostics.getByLabel('报告原文').innerText(), /HEALTH_TIMEOUT/)
+  await diagnostics.getByRole('button', { name: '关闭排障' }).click()
+  assert.match(await log.innerText(), /连接等待时间/)
+  await log.getByText('在远端终端检查').click()
+  await capture('connection-log')
+  await page.evaluate(() => {
+    window.restoreClipboard = navigator.clipboard.writeText
+    navigator.clipboard.writeText = async (text) => (window.copiedLog = text)
+  })
+  await log.getByRole('button', { name: '复制检查命令' }).click()
+  const command = await page.evaluate(() => window.copiedLog)
+  assert.match(command, /^curl .*--max-time 30 .*http:\/\/127\.0\.0\.1:4888\/global\/health$/)
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = window.restoreClipboard
+    delete window.restoreClipboard
+    delete window.copiedLog
+  })
+  await page.keyboard.press('Escape')
+  await log.waitFor({ state: 'hidden' })
+  await app.evaluate(({ app }) => {
+    app.healthTimeout = false
     app.stopped = true
   })
   await button('连接').click()
   await page.getByRole('alert').filter({ hasText: '服务尚未启动' }).waitFor()
   await capture('connection-failed')
   await button('查看日志').click()
-  const log = page.getByRole('dialog', { name: '连接日志', exact: true })
   await log.getByText('SERVICE_UNAVAILABLE').waitFor()
   assert.match(await log.innerText(), /健康检查.*SSH 2202.*OpenCode 4888/)
   assert.doesNotMatch(
     await log.getByRole('list').innerText(),
     /test\.example|my-launcher|alice|dev-alias/,
   )
-  await capture('connection-log')
+  await capture('connection-log-stopped')
   await log.getByLabel('仅看错误').check()
   assert.equal(await log.getByRole('listitem').count(), 1)
   await page.evaluate(() => {
@@ -143,6 +251,7 @@ module.exports = async function checkConnect({ app, page, button: find, output }
     await log.getByText('已复制').waitFor()
     const result = await page.evaluate(() => window.copiedLog)
     assert.match(result, /SERVICE_UNAVAILABLE.*服务尚未启动/)
+    assert.match(result, /GET \/global\/health.*30 秒.*HEALTH_TIMEOUT.*连接等待时间/)
     assert.match(result, /自动重连/)
     assert.doesNotMatch(result, /test\.example|my-launcher|alice|dev-alias|fixture-prefix|\/work\//)
   } finally {
@@ -167,6 +276,10 @@ module.exports = async function checkConnect({ app, page, button: find, output }
   assert.equal(manual.sshPort, 2202)
   assert.equal(manual.port, 4888)
   assert.equal(manual.autoPort, false)
+  assert.match(
+    await page.locator('.savedHost[aria-label^="alice@dev-alias"]').getAttribute('aria-label'),
+    /4888（固定）/,
+  )
   await connected.click()
   await button('编辑连接').click()
   assert.equal(await sshPort.inputValue(), '2202')

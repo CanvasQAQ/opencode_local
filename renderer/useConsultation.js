@@ -8,6 +8,7 @@ const pause = () => new Promise((resolve) => setTimeout(resolve, 1000))
 // The draft is already keyed by profile, directory and session. Keep only
 // consultation state there; never use draft text, files or the outbound queue.
 export function useConsultation({
+  host,
   api,
   d,
   draft,
@@ -24,7 +25,8 @@ export function useConsultation({
   const session = (key) => d.session.find((s) => s.id === key)
   const current = session(id)
   const ready = !!(online && d.live && current && !current.time?.archived)
-  const enabled = ready && !draft.sending && !draft.stopping && (!run || run.phase === 'done')
+  const enabled =
+    ready && !host.operation && !draft.sending && !draft.stopping && (!run || run.phase === 'done')
 
   function interrupt(item, error) {
     item.controller?.abort()
@@ -51,6 +53,7 @@ export function useConsultation({
 
   function isBusy() {
     return (
+      host.operation ||
       draft.sending ||
       draft.stopping ||
       draft.queue.length ||
@@ -163,6 +166,7 @@ export function useConsultation({
             else targetSnapshot.text = targetSnapshot.select(state.question).text
           }
           const snapshot = planning ? source : targetSnapshot
+          while (host.operation && !turn.aborted) await pause()
           turn.throwIfAborted()
           if (!snapshot.text) throw Error('对方会话暂无可用的已完成文字记录')
           const { agent, model, variant } = planning ? item.settings : snapshot

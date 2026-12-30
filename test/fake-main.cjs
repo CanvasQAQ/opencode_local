@@ -40,7 +40,8 @@ const { spawn } = require('node:child_process')
 const path = require('node:path')
 const { createInterface } = require('node:readline')
 const { startFixture } = require('./fixture.cjs')
-const { ConnectionError } = require('../desktop/ssh.cjs')
+const { ConnectionError, healthTimeout } = require('../desktop/ssh.cjs')
+const { inspectionFailure } = require('../desktop/serve-process.cjs')
 
 app.setPath('userData', process.env.CHAMBER_TEST_DATA)
 app.olderPage = new Promise((resolve) => {
@@ -56,6 +57,74 @@ if (process.env.CHAMBER_TEST_RESTORE === '1') {
   })
 }
 class SshConnection extends EventEmitter {
+  async diagnose(connection, trace) {
+    app.lastDiagnostic = connection
+    const port = connection.port || 4096
+    // Keep progress updates observable across IPC, including the direct probe.
+    const add = (stage, data) =>
+      trace(stage, async (row) => {
+        await new Promise((resolve) => setTimeout(resolve, (data.health?.durationMs || 0) + 12))
+        Object.assign(row, data)
+      })
+    await add('config', { port: connection.sshPort || 22, proxy: false, userMatches: true })
+    if (connection.user)
+      await add('compare', {
+        sameUser: false,
+        sameHost: true,
+        samePort: true,
+        sameIdentity: true,
+        sameProxy: true,
+        port: connection.sshPort || 22,
+      })
+    await trace('login', async (row) => {
+      if (app.holdDiagnostic) await new Promise((resolve) => (this.finishTest = resolve))
+      else await new Promise((resolve) => setTimeout(resolve, 24))
+      Object.assign(row, {
+        userMatches: true,
+        python: true,
+        opencode: true,
+        auth: false,
+        usernameSet: false,
+      })
+    })
+    await add('discovery', { port, source: connection.autoPort ? 'saved' : 'manual' })
+    await add('tunnel', { port, localPort: 51921 })
+    await add('health', {
+      port,
+      attempt: 1,
+      state: 'error',
+      status: 401,
+      scheme: 'Basic',
+      reason: 'HEALTH_AUTH',
+    })
+    await trace('events', null)
+    await add('inspect', {
+      state: 'warning',
+      partial: false,
+      health: { port, status: 401, scheme: 'Basic', durationMs: 21 },
+      services: [
+        {
+          pid: 1438,
+          port,
+          owner: 'current',
+          runtime: 'native',
+          mode: 'serve',
+          loopback: true,
+          auth: true,
+        },
+        {
+          pid: 1828,
+          port: 51532,
+          owner: 'current',
+          runtime: 'native',
+          mode: 'serve',
+          loopback: true,
+          auth: false,
+        },
+      ],
+    })
+    await add('cleanup', {})
+  }
   runAgent({ directory, argv, inspect }, onLine, signal) {
     if (argv[0] !== 'cursor-agent') throw Error('Unexpected CLI')
     signal.throwIfAborted()
@@ -84,9 +153,10 @@ class SshConnection extends EventEmitter {
       app.once('will-quit', stop)
       createInterface({ input: child.stdout }).on('line', onLine)
       child.once('error', reject)
-      child.once('close', (code) => {
+      child.once('close', async (code) => {
         signal.removeEventListener('abort', stop)
         app.removeListener('will-quit', stop)
+        if (!inspect && app.agentFinishGate) await app.agentFinishGate
         resolve(code)
       })
     })
@@ -94,8 +164,12 @@ class SshConnection extends EventEmitter {
   async stopService(connection, restart) {
     app.stopCalls ??= []
     app.stopCalls.push({ ...connection, restart })
+    if (app.stopGate) await app.stopGate
     await new Promise((resolve) => setTimeout(resolve, 80))
-    if (app.stopError) throw new ConnectionError('STOP_FAILED', app.stopError, 'stop')
+    if (app.stopError) {
+      const issue = inspectionFailure('stop', 11, app.stopError, connection.port)
+      throw Object.assign(new ConnectionError(issue.reason, issue.message, 'stop', 11), issue)
+    }
     app.stopped = true
     app.testSkill = 'after-start'
   }
@@ -111,6 +185,7 @@ class SshConnection extends EventEmitter {
     if (connection.host === 'unavailable.example')
       throw new ConnectionError('SSH_REFUSED', '测试主机不可用', 'tunnel')
     this.emit('stage', { stage: 'health', port: connection.port })
+    if (app.healthTimeout) throw Object.assign(healthTimeout(30000, false), { durationMs: 30000 })
     if (app.stopped && !connection.startService)
       throw new ConnectionError('SERVICE_UNAVAILABLE', '服务尚未启动', 'health')
     app.stopped = false
@@ -135,6 +210,10 @@ class SshConnection extends EventEmitter {
     }
   }
   async disconnect() {
+    this.finishTest?.()
+    // Keep the fixture's remote session history across a service restart.
+    // The desktop gateway still closes its streams and revokes the route.
+    if (this.fixture && app.stopped) return
     this.fixture?.close()
     this.fixture = null
   }

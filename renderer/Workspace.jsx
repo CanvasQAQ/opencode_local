@@ -6,7 +6,7 @@ import NewSession from './NewSession'
 import { SessionContext } from './SessionList'
 import { sessionFamily } from './sessions.mjs'
 import ServerActions from './ServerActions'
-import ServiceMenu, { serviceProgress } from './ServiceMenu'
+import ServiceMenu, { operationProgress } from './ServiceMenu'
 import { Notice } from './Feedback'
 import { useCallback, useEffect, useMemo, useState, useRef } from 'react'
 import {
@@ -43,17 +43,16 @@ import { todoProgress } from './todos.mjs'
 import { responseProgress } from './turn-activity.mjs'
 
 export default function Workspace({ host, collapsed, collapse }) {
-  const { desk, ctx, profile, status, disconnect, error } = host
+  const { desk, ctx, profile, status, disconnect, error, serviceError } = host
   const { directory, sessionID } = ctx
   const project = host.projects.get(directory)
   const search = useRef()
   const picker = desk.picker
-  const [serviceState, setServiceState] = useState({})
-  const { busy: serviceBusy, error: serviceError, reloaded } = serviceState
+  const [reloaded, setReloaded] = useState(null)
   const [reloadVersion, reloadProject] = useState(0)
   const online = status.phase === 'online'
   const stopped = status.phase === 'stopped'
-  const progress = serviceProgress[status.phase]
+  const progress = operationProgress(host)
   const sidebarHidden = collapsed && project
   const panels = usePanelSizes(host, sidebarHidden)
   const retryable = status.phase === 'offline' || (status.phase === 'idle' && status.error)
@@ -64,26 +63,22 @@ export default function Workspace({ host, collapsed, collapse }) {
   useEffect(() => {
     if (!reloaded) return
     if (!online || error || reloaded !== directory) {
-      setServiceState({})
+      setReloaded(null)
       return
     }
-    const timer = setTimeout(() => setServiceState({}), 2400)
+    const timer = setTimeout(() => setReloaded(null), 2400)
     return () => clearTimeout(timer)
   }, [reloaded, online, error, directory])
   async function service(action) {
-    if (serviceBusy || progress) return
-    setServiceState({ busy: true })
-    report('')
-    try {
-      const result = await desk.control(host, action, action === 'reload' ? directory : undefined)
-      if (result?.reloaded === true) {
-        project.reloadConfig()
-        void project.reconcile()
-        reloadProject((n) => n + 1)
-        setServiceState({ reloaded: directory })
-      } else setServiceState({ error: result?.error })
-    } catch {
-      setServiceState({ error: '服务操作失败，请重试' })
+    if (progress) return
+    setReloaded(null)
+    const result = await desk.control(host, action, action === 'reload' ? directory : undefined)
+    if (result?.reloaded === true && project?.online && project.api.route === status.route) {
+      project.reloadConfig()
+      void project.reconcile()
+      if (host.ctx.directory !== directory) return
+      reloadProject((n) => n + 1)
+      setReloaded(directory)
     }
   }
   useEffect(() => {
@@ -112,7 +107,7 @@ export default function Workspace({ host, collapsed, collapse }) {
         profile={profile}
         status={status}
         onAction={service}
-        disabled={serviceBusy}
+        disabled={!!progress}
         canReload={project?.online}
         onDisconnect={host.attached ? disconnect : undefined}
         onManage={list?.manage}
@@ -165,7 +160,7 @@ export default function Workspace({ host, collapsed, collapse }) {
           </div>
         </>
       )}
-      {!online &&
+      {(!online || progress) &&
         !desk.adding &&
         !desk.settings &&
         !picker &&
@@ -176,13 +171,13 @@ export default function Workspace({ host, collapsed, collapse }) {
           status.phase === 'reconnecting') && (
           <Notice
             className="row serviceNotice"
-            role={serviceError || status.error ? 'alert' : 'status'}
+            role={!progress && (serviceError || status.error) ? 'alert' : 'status'}
           >
             {progress && <LoaderCircle className="spin" size={15} />}
             <span>
               {progress ||
-                status.error ||
                 serviceError ||
+                status.error ||
                 (stopped
                   ? '服务已停止'
                   : status.phase === 'connecting'
@@ -191,35 +186,30 @@ export default function Workspace({ host, collapsed, collapse }) {
                       ? status.cause + ' 正在重新连接（' + status.attempts + '/4）…'
                       : '连接中断，正在重新连接…')}
             </span>
-            {(serviceError || status.error || status.phase === 'reconnecting') && (
+            {(progress || serviceError || status.error || status.phase === 'reconnecting') && (
               <button className="logLink" onClick={() => desk.showLog(host.id)}>
                 查看日志
               </button>
             )}
-            {stopped && (
-              <Button size="sm" disabled={serviceBusy} onClick={() => service('start')}>
+            {!progress && stopped && (
+              <Button size="sm" onClick={() => service('start')}>
                 <Play size={14} />
                 启动服务
               </Button>
             )}
-            {retryable && (
-              <Button
-                size="sm"
-                disabled={serviceBusy}
-                onClick={() => {
-                  setServiceState({})
-                  desk.ensure(host)
-                }}
-              >
+            {!progress && retryable && (
+              <Button size="sm" onClick={() => desk.ensure(host)}>
                 重试
               </Button>
             )}
           </Notice>
         )}
-      {online && (serviceError || error) && (
+      {online && !progress && (serviceError || error) && (
         <Notice className="row error" role="alert">
           <span>{serviceError || String(error)}</span>
-          {(serviceError || (project && !project.online) || /^HTTP \d{3}\b/.test(error)) && (
+          {(serviceError ||
+            (project && !project.online) ||
+            /\bHTTP \d{3}\b|响应超时|响应读取中断|连接中断/.test(error)) && (
             <button className="logLink" onClick={() => desk.showLog(host.id)}>
               查看日志
             </button>
@@ -239,13 +229,15 @@ export default function Workspace({ host, collapsed, collapse }) {
             icon={X}
             title="关闭提示"
             onClick={() => {
-              setServiceState({})
-              report('')
+              if (serviceError) {
+                host.serviceError = ''
+                desk.changed()
+              } else report('')
             }}
           />
         </Notice>
       )}
-      {online && !error && reloaded && reloaded === directory && (
+      {online && !progress && !error && reloaded && reloaded === directory && (
         <Notice className="row copied" role="status">
           <CircleCheck size={15} />
           项目已重新加载
@@ -378,6 +370,7 @@ function Project({
     setContext((open) => (open === context ? null : open))
   }
   const consultation = useConsultation({
+    host,
     api,
     d,
     draft,
@@ -604,6 +597,7 @@ function Project({
     return project.outbox.stop(id)
   }
   function submit(options) {
+    if (host.operation) return
     // An idle "send now" click must never interrupt a task started since render.
     if (options?.queued && !busy && running(id)) return
     const result = engine ? cli.submit(id, options) : project.outbox.submit(id, options)
@@ -785,6 +779,8 @@ function Project({
           {!online &&
             ['idle', 'connecting', 'online'].includes(host.status.phase) &&
             !host.status.error &&
+            !host.operation &&
+            !host.error &&
             (host.status.phase === 'idle' ? (
               <button className="connectNow" onClick={() => host.desk.ensure(host)}>
                 连接
@@ -840,7 +836,7 @@ function Project({
                   }
                 : undefined
             }
-            edit={edit}
+            edit={host.operation ? undefined : edit}
             {...(!engine && {
               action,
               navigate,
@@ -927,7 +923,7 @@ function Project({
               sessionID: id,
               draft,
               directory,
-              online: canSubmit || (!!engine && busy),
+              online: !host.operation && (canSubmit || (!!engine && busy)),
               submit,
               busy,
               sending,

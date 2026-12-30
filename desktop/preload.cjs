@@ -23,6 +23,20 @@ ipcRenderer.on('reminder-click', (_, id, reply) => {
 contextBridge.exposeInMainWorld('desktop', {
   read: () => invoke('read'),
   connectionLog: () => invoke('connectionLog'),
+  diagnose: async (data, progress) => {
+    const listener = (_, id, report) => {
+      if (id === data.id) progress(report)
+    }
+    ipcRenderer.on('connection-test-progress', listener)
+    try {
+      return await invoke('diagnose', data)
+    } finally {
+      ipcRenderer.removeListener('connection-test-progress', listener)
+    }
+  },
+  cancelDiagnostic: (id) => invoke('cancelDiagnostic', id),
+  requestTimeout: (route, request, durationMs) =>
+    invoke('requestTimeout', { route, request, durationMs }),
   clearConnectionLog: () => invoke('clearConnectionLog'),
   onConnectionLog: (fn) => {
     const listener = () => fn()

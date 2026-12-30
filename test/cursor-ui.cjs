@@ -325,6 +325,16 @@ module.exports = async (fixture) => {
   await input.press('Tab')
   assert.equal(await mode.getAttribute('value'), 'plan')
   assert.equal(await input.inputValue(), '')
+  await app.evaluate(({ app, dialog }) => {
+    app.agentFinishGate = new Promise((resolve) => {
+      app.releaseAgent = resolve
+    })
+    app.beforeServiceDialog = dialog.showMessageBox
+    dialog.showMessageBox = () =>
+      new Promise((resolve) => {
+        app.cancelStop = () => resolve({ response: 0 })
+      })
+  })
   await send('慢回复 先审核')
   await stop.waitFor()
   await input.fill('/ask 列出风险')
@@ -339,6 +349,24 @@ module.exports = async (fixture) => {
   await page.locator('.queueItems').getByText('再总结').waitFor()
   await input.fill('不能清空我的新草稿')
   await screenshot('queue')
+  const count = (await calls()).length
+  await button('管理服务').click()
+  await button('停止服务').click()
+  await visible('正在核对远端服务…')
+  await app.evaluate(({ app }) => {
+    app.releaseAgent()
+    app.agentFinishGate = null
+  })
+  await idle()
+  assert.equal(await button('加入队列').isDisabled(), true)
+  await input.press('Enter')
+  assert.equal(await input.inputValue(), '不能清空我的新草稿')
+  assert.equal((await calls()).length, count)
+  assert.equal(await button('移出队列').count(), 2)
+  await app.evaluate(({ app, dialog }) => {
+    dialog.showMessageBox = app.beforeServiceDialog
+    app.cancelStop()
+  })
   await visible('第6轮 · 再总结')
   await idle()
   assert.equal(await input.inputValue(), '不能清空我的新草稿')

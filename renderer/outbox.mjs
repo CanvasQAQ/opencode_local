@@ -46,6 +46,7 @@ export function createOutbox(project) {
   }
   function idle(id) {
     return (
+      !host.operation &&
       project.canSend(id) &&
       d.live &&
       !d.awaitingStatus.has(id) &&
@@ -131,7 +132,7 @@ export function createOutbox(project) {
     const valid = () => !project.closed && project.api === api && project.online
     const busy =
       id && (d.awaitingStatus.has(id) || ['busy', 'retry'].includes(d.session_status[id]?.type))
-    if (!valid() || draft.sending || draft.stopping) return
+    if (!valid() || host.operation || draft.sending || draft.stopping) return
     const position = queued ? draft.queue.indexOf(queued) : -1
     if (queued && position < 0) return
     if (!project.canSend(id)) return report('正在恢复会话和服务设置，草稿已保留')
@@ -213,6 +214,8 @@ export function createOutbox(project) {
         project.disk.retain(true)
         if (host.selected(directory) === '') host.setSession(directory, target)
         host.desk.touch(project, target)
+        // The user may have started a service check during POST /session.
+        if (host.operation) return
       }
       const body = promptSettings(d.models, job)
       if (cmd && job.model) body.model = job.model
@@ -257,7 +260,11 @@ export function createOutbox(project) {
       draft.paused = draft.queue.length > 0
       if (d.awaitingStatus.get(target) === pending) d.awaitingStatus.delete(target)
       project.track()
-      if (valid()) project.report(e.message + '。请先核对会话记录，再决定是否重试。', target)
+      if (valid())
+        project.report(
+          e.hint ? e.message : e.message + '。请先核对会话记录，再决定是否重试。',
+          target,
+        )
     } finally {
       if (!accepted) draft.sending = false
       update()

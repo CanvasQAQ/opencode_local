@@ -11,6 +11,7 @@ import {
   Puzzle,
   Server,
   Settings as Gear,
+  Stethoscope,
   Sun,
   Trash2,
   X,
@@ -20,10 +21,11 @@ import { Input } from '@/components/ui/input'
 import { Icon } from './Messages'
 import CacheDialog from './CacheDialog'
 import ConnectionLog from './ConnectionLog'
-import ServiceMenu, { states, serviceProgress } from './ServiceMenu'
+import ServiceMenu, { stateLabel, operationProgress, serviceLabel } from './ServiceMenu'
 import { usePlugin } from './Plugins'
 import { PluginManager } from './PluginManager'
 import { hostLabel } from './sessions.mjs'
+import { waitOptions } from '../desktop/connection-timeout.cjs'
 import './settings.css'
 
 const modes = [
@@ -101,6 +103,21 @@ function General({ desk, onTheme }) {
         </div>
       </div>
       {toggle('restore', '启动时恢复连接', '恢复上次打开的项目和有待处理任务的主机')}
+      <div className="preference">
+        <label htmlFor="connectionTimeout">连接等待时间</label>
+        <select
+          id="connectionTimeout"
+          title="用于 SSH 连接、OpenCode 状态检查和项目同步。下次请求生效。"
+          value={desk.preferences.connectionTimeout}
+          onChange={(e) => desk.preference('connectionTimeout', Number(e.target.value))}
+        >
+          {waitOptions.map((seconds) => (
+            <option key={seconds} value={seconds}>
+              {seconds} 秒
+            </option>
+          ))}
+        </select>
+      </div>
       <section className="notificationSettings" aria-label="系统通知">
         <h3>系统通知</h3>
         {toggle('requests', '权限请求和提问')}
@@ -117,11 +134,12 @@ function Host({ host, expanded, toggle, alias, edit }) {
   const fields = useId()
   const address = hostLabel(profile)
   const [saving, setSaving] = useState(false)
-  const busy = !!(host.busy || serviceProgress[status.phase])
+  const progress = operationProgress(host)
+  const busy = !!progress
   const connecting = ['connecting', 'reconnecting'].includes(status.phase)
   const stopped = status.phase === 'stopped'
   const name = profile.alias || address
-  const service = 'OpenCode ' + (profile.port || '自动')
+  const service = serviceLabel(profile)
   const title = address + ' · ' + service
   const dirty = alias !== (profile.alias || '')
   async function save(event) {
@@ -166,13 +184,13 @@ function Host({ host, expanded, toggle, alias, edit }) {
           {(status.phase === 'online' || status.error) && (
             <i className="dot" data-phase={status.error ? 'offline' : 'online'} />
           )}
-          {status.error ? '连接失败' : states[status.phase]}
+          {progress || stateLabel(status)}
         </small>
         <ChevronRight size={15} aria-hidden="true" />
       </button>
       {expanded && (
         <div id={fields} className="hostFields">
-          {(host.serviceError || status.error) && (
+          {!busy && (host.serviceError || status.error) && (
             <div role="alert" className="error">
               <span>{host.serviceError || status.error}</span>
               <button className="logLink" onClick={() => desk.showSettings('log', host.id)}>
@@ -222,6 +240,16 @@ function Host({ host, expanded, toggle, alias, edit }) {
               </button>
             )}
             <div className="spacer" />
+            {busy || connecting ? (
+              <button className="logLink" onClick={() => desk.showSettings('log', host.id)}>
+                查看日志
+              </button>
+            ) : (
+              <button onClick={() => desk.diagnose(profile)} title="只读检查 SSH 和 OpenCode 服务">
+                <Stethoscope size={15} />
+                连接排障
+              </button>
+            )}
             {!stopped && (
               <ServiceMenu
                 profile={profile}

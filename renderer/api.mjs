@@ -1,3 +1,5 @@
+import { diagnosis, requestInfo } from '../desktop/gateway-diagnostics.cjs'
+
 export const clean = (path) => path?.replace(/\/+$/, '') || '/'
 export const leaf = (path) => path?.split('/').pop() || path
 function urlFor(path, directory, route) {
@@ -8,10 +10,18 @@ function urlFor(path, directory, route) {
   target.searchParams.set('__oc', route)
   return target.pathname + target.search
 }
+
+function requestError(failure, detail = failure.detail) {
+  const error = Error(failure.message + ' · ' + detail + failure.hint)
+  error.hint = failure.hint
+  return error
+}
+
 export function remote(directory, route) {
   const api = async (path, options = {}) => {
     const { onCursor, ...init } = options
     const url = api.url(path)
+    const start = performance.now()
     let res, text
     try {
       res = await fetch(url, {
@@ -22,11 +32,14 @@ export function remote(directory, route) {
       })
       text = await res.text()
     } catch (error) {
-      if (error?.name === 'TimeoutError' || init.signal?.reason?.name === 'TimeoutError')
-        throw Error('等待 OpenCode 响应超时，请核对服务状态后重试')
+      const info = requestInfo(init.method, path)
+      if (error?.name === 'TimeoutError' || init.signal?.reason?.name === 'TimeoutError') {
+        const elapsed = Math.round(performance.now() - start)
+        void globalThis.desktop?.requestTimeout?.(route, info.request, elapsed)?.catch(() => {})
+        throw requestError(diagnosis(info, 'ETIMEDOUT'), '等待 OpenCode 响应超时。')
+      }
       if (init.signal?.aborted) throw Error('请求已取消')
-      if (res) throw Error('响应读取中断，请核对服务端状态后重试')
-      throw Error('连接中断，请核对会话状态后重试')
+      throw requestError(diagnosis(info, 'NETWORK_ERROR'), res ? '响应读取中断。' : '连接中断。')
     }
     let data = null
     if (text) {
@@ -37,6 +50,7 @@ export function remote(directory, route) {
       }
     }
     if (!res.ok) {
+      const failure = diagnosis(requestInfo(init.method, path), res.status, data)
       const detail =
         data?.data?.message ||
         data?.error?.data?.message ||
@@ -44,10 +58,12 @@ export function remote(directory, route) {
         data?.message ||
         data?.error ||
         data
-      const message = typeof detail === 'string' ? detail : detail && JSON.stringify(detail)
-      const error = Error(
-        'HTTP ' + res.status + ' · ' + (message && message !== '{}' ? message : '请求失败'),
-      )
+      const message =
+        res.status < 500 && (typeof detail === 'string' ? detail : detail && JSON.stringify(detail))
+      const error =
+        message && message !== '{}'
+          ? Error(failure.message + ' · ' + message)
+          : requestError(failure)
       error.status = res.status
       throw error
     }

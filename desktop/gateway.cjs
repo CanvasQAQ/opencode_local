@@ -5,6 +5,8 @@ const { createInterface } = require('node:readline')
 const { createHash } = require('node:crypto')
 const { pipeline } = require('node:stream')
 const { InvalidRequest, parseRoute } = require('./gateway-policy.cjs')
+const { requestInfo, diagnosis } = require('./gateway-diagnostics.cjs')
+const { observeError, responseType } = require('./http-diagnostics.cjs')
 const { download } = require('./download.cjs')
 const { previewImage } = require('./chat-image.cjs')
 
@@ -21,30 +23,6 @@ const reason = {
   504: '服务响应超时',
 }
 
-// Never forward Node errors, server text, headers or URLs to the connection log.
-const transport = {
-  ECONNREFUSED: '本机 SSH 转发端口拒绝连接',
-  ECONNRESET: '服务连接被重置',
-  EPIPE: '向服务写入请求时连接中断',
-  ETIMEDOUT: '等待服务响应超时',
-  RESPONSE_TYPE: '服务返回了不支持的内容类型',
-  STREAM_CLOSED: '服务端结束了事件流',
-  WS_HANDSHAKE: '终端 WebSocket 握手响应无效',
-  NETWORK_ERROR: '无法通过 SSH 隧道访问服务',
-}
-const httpReason = { ...reason, 500: '服务内部错误', 503: '服务暂不可用，请稍后重试' }
-const operations = {
-  path: '项目路径',
-  session: '会话',
-  permission: '权限',
-  question: '提问',
-  agent: 'Agent',
-  config: '配置',
-  provider: '模型',
-  file: '文件',
-  pty: '终端',
-}
-
 function json(res, status, result) {
   if (res.destroyed || res.writableEnded) return
   if (res.headersSent) return res.destroy()
@@ -58,11 +36,12 @@ function json(res, status, result) {
 function fail(res, status) {
   json(res, status, { error: reason[status] || '服务请求失败' })
 }
+
 function respond(upstream, res, problem) {
   const status = upstream.statusCode
-  const type = (upstream.headers['content-type'] || '').split(';')[0].trim().toLowerCase()
-  if (status >= 300) problem(status)
+  const type = responseType(upstream)
   if (status >= 300 && status < 400) {
+    problem(status)
     upstream.destroy()
     return fail(res, 502)
   }
@@ -74,7 +53,7 @@ function respond(upstream, res, problem) {
     ) &&
     !type.endsWith('+json')
   ) {
-    if (status < 300) problem('RESPONSE_TYPE')
+    problem(status >= 400 ? status : 'RESPONSE_TYPE')
     upstream.destroy()
     return fail(res, status >= 400 ? status : 502)
   }
@@ -87,7 +66,8 @@ function respond(upstream, res, problem) {
     if (upstream.headers[name]) headers[name] = upstream.headers[name]
   res.writeHead(status, headers)
   res.flushHeaders()
-  upstream.once('error', (error) => problem(error.code))
+  if (status >= 400) observeError(upstream, problem)
+  else upstream.once('error', (error) => problem(error.code))
   pipeline(upstream, res, () => {})
 }
 
@@ -113,22 +93,20 @@ function createGateway({ origin, headers = {}, report = () => {} }) {
   const credentials = auth ? { authorization: auth } : {}
   const active = new Set()
   let closed = false
-  function problem(stage, code, operation = '') {
-    if (closed) return
-    if (Number.isInteger(code)) {
-      const detail =
-        code >= 300 && code < 400
-          ? '服务返回重定向，已拒绝跟随'
-          : httpReason[code] || '服务请求失败'
+  function onFailure(stage, method, path) {
+    const started = performance.now()
+    const info = requestInfo(method, path)
+    let reported = false
+    return (code, data) => {
+      if (closed || reported) return
+      reported = true
       report({
         stage,
-        reason: 'HTTP_' + code,
-        message: operation + 'HTTP ' + code + ' · ' + detail,
+        request: info.request,
+        durationMs: Math.round(performance.now() - started),
+        ...diagnosis(info, code, data),
       })
-      return
     }
-    const key = Object.hasOwn(transport, code) ? code : 'NETWORK_ERROR'
-    report({ stage, reason: key, message: operation + transport[key] })
   }
   const track = (object) => {
     active.add(object)
@@ -143,6 +121,7 @@ function createGateway({ origin, headers = {}, report = () => {} }) {
     watches.delete(directory)
     if (closed || !notify) return
     const path = directory ? '/event?' + new URLSearchParams({ directory }) : '/global/event'
+    const failed = onFailure('events', 'GET', path)
     let unsupported = false,
       failure
     function interrupted(error) {
@@ -190,8 +169,7 @@ function createGateway({ origin, headers = {}, report = () => {} }) {
       if (watches.get(directory) !== req) return
       watches.delete(directory)
       if (closed) return
-      if (!unsupported || directory)
-        problem('events', failure || 'STREAM_CLOSED', directory ? '项目事件 · ' : '全局事件 · ')
+      if (!unsupported || directory) failed(failure || 'STREAM_CLOSED')
       notify(unsupported ? 'unsupported' : 'error')
     })
   }
@@ -208,10 +186,9 @@ function createGateway({ origin, headers = {}, report = () => {} }) {
       const route = parseRoute(req)
       const body = req.headers['transfer-encoding'] || Number(req.headers['content-length']) > 0
       const event = route.path.endsWith('/event')
-      let reported = false
-      function failed(code) {
-        if (reported || req.aborted || res.destroyed) return
-        reported = true
+      const log = onFailure(event ? 'events' : 'request', req.method, route.path)
+      function failed(code, data) {
+        if (req.aborted || res.destroyed) return
         // Older servers can lack these routes. The renderer has fallbacks.
         const path = route.path
         if (
@@ -220,9 +197,7 @@ function createGateway({ origin, headers = {}, report = () => {} }) {
             (path === '/config/providers' || path.endsWith('/connect-token')))
         )
           return
-        const group = path.split('/', 2)[1]
-        const label = Object.hasOwn(operations, group) ? operations[group] + ' · ' : ''
-        problem(event ? 'events' : 'request', code, label)
+        log(code, data)
       }
       const outgoing = track(
         http.request({
@@ -278,8 +253,9 @@ function createGateway({ origin, headers = {}, report = () => {} }) {
     }
     track(socket)
     socket.on('error', reject)
+    const log = onFailure('terminal', 'GET', route.path)
     function failed(code) {
-      if (!socket.destroyed) problem('terminal', code)
+      if (!socket.destroyed) log(code)
       reject()
     }
     const request = track(
@@ -340,13 +316,13 @@ function createGateway({ origin, headers = {}, report = () => {} }) {
   function readFile(url, signal) {
     return new Promise((resolve, reject) => {
       if (closed) return reject(Error('连接已断开'))
+      const failed = onFailure('request', 'GET', url)
       const request = track(
         http.get({ ...base, path: url, headers: credentials, signal }, (res) => {
           const legacy = url.startsWith('/api/fs/read/') && [404, 405, 501].includes(res.statusCode)
-          if (res.statusCode >= 300 && !legacy) problem('request', res.statusCode, '文件 · ')
+          if (res.statusCode >= 300 && !legacy) failed(res.statusCode)
           res.once('error', (error) => {
-            if (error.code === 'ECONNRESET' && !timedOut && !signal?.aborted)
-              problem('request', error.code, '文件 · ')
+            if (error.code === 'ECONNRESET' && !timedOut && !signal?.aborted) failed(error.code)
           })
           resolve(res)
         }),
@@ -357,7 +333,7 @@ function createGateway({ origin, headers = {}, report = () => {} }) {
         request.destroy(Error('下载超时'))
       })
       request.on('error', (error) => {
-        problem('request', timedOut || signal?.aborted ? 'ETIMEDOUT' : error.code, '文件 · ')
+        failed(timedOut || signal?.aborted ? 'ETIMEDOUT' : error.code)
         reject(error)
       })
     })
@@ -372,19 +348,21 @@ function createGateway({ origin, headers = {}, report = () => {} }) {
         !['/path', '/command', '/session/status', '/pty', '/instance/dispose'].includes(path)
       )
         return reject(failure)
+      const method = path === '/instance/dispose' ? 'POST' : 'GET'
+      const failed = onFailure('request', method, path)
       const request = track(
         http.request(
           {
             ...base,
             path: path + '?' + new URLSearchParams({ directory }),
-            method: path === '/instance/dispose' ? 'POST' : 'GET',
+            method,
             signal: AbortSignal.timeout(20000),
             headers: { ...credentials, accept: 'application/json' },
           },
           (res) => {
             res.on('error', () => reject(failure))
             if (res.statusCode !== 200) {
-              problem('request', res.statusCode, '项目服务 · ')
+              failed(res.statusCode)
               reject(failure)
               return res.destroy()
             }
@@ -408,7 +386,7 @@ function createGateway({ origin, headers = {}, report = () => {} }) {
         ),
       )
       request.on('error', (error) => {
-        problem('request', error.code === 'ABORT_ERR' ? 'ETIMEDOUT' : error.code, '项目服务 · ')
+        failed(error.code === 'ABORT_ERR' ? 'ETIMEDOUT' : error.code)
         reject(failure)
       })
       request.end()

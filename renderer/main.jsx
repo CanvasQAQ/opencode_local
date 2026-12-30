@@ -6,6 +6,7 @@ import { createWorkbench } from './workbench'
 import Workspace from './Workspace'
 import Connect from './Connect'
 import { ConnectionLogDialog } from './ConnectionLog'
+import ConnectionTest from './ConnectionTest'
 import Settings, { SettingsDialog } from './Settings'
 import TitleBar from './TitleBar'
 import ProjectPicker from './ProjectPicker'
@@ -74,6 +75,7 @@ function App() {
         />
       )}
       {desk.log !== null && <ConnectionLogDialog desk={desk} />}
+      {desk.testTarget && <ConnectionTest desk={desk} target={desk.testTarget} />}
     </>
   )
 }

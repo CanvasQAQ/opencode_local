@@ -4,6 +4,7 @@ import { hostEvents } from './host-events.mjs'
 import { signal } from './signal.mjs'
 import { hasUnsentWork } from './outbox.mjs'
 import { cliEngine } from '../desktop/engines.cjs'
+import { waitSeconds } from '../desktop/connection-timeout.cjs'
 
 export function canonicalPath(info) {
   const value = info?.directory
@@ -44,7 +45,12 @@ function createHost(desk, profile) {
     track,
     activity,
     error: '',
-    status: { phase: profile.stopped ? 'stopped' : 'idle' },
+    status: {
+      phase: profile.stopped ? 'stopped' : 'idle',
+      ...(profile.stopPending && {
+        error: '上次停止结果未确认，已暂停自动启动。请先检查服务状态。',
+      }),
+    },
   }
   function track(dir, ids) {
     const old = activity.get(dir) || []
@@ -149,7 +155,7 @@ function createHost(desk, profile) {
     try {
       const resolved = canonicalPath(
         await remote(path, route)('/path', {
-          signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]),
+          signal: desk.requestSignal(signal),
         }),
       )
       if (signal.aborted || project.closed) return
@@ -210,6 +216,10 @@ function createHost(desk, profile) {
     host.attempts.clear()
   }
   function statusChanged(status) {
+    // A failed start leaves a deliberately stopped profile stopped. An
+    // ordinary connection retry must never silently override that choice.
+    if (host.profile.stopped && ['idle', 'offline'].includes(status.phase))
+      status = { ...status, phase: 'stopped' }
     if (status.phase === 'reconnecting' && host.status.phase === 'reconnecting') {
       host.status = status
       return
@@ -222,6 +232,7 @@ function createHost(desk, profile) {
       return
     suspend(status.phase === 'reconnecting' || status.phase === 'offline')
     host.status = status
+    host.serviceError = ''
     if (status.phase === 'stopped') host.profile.stopped = true
     if (status.phase === 'idle') host.error = ''
     if (status.phase === 'online') {
@@ -246,6 +257,7 @@ function createHost(desk, profile) {
     projects.clear()
   }
   async function disconnect() {
+    if (host.operation || !host.attached) return
     const items = Object.values(host.drafts)
     if (
       [...projects.values()].some((p) => p.cli.runs.size) &&
@@ -257,18 +269,25 @@ function createHost(desk, profile) {
       !confirm('正在发送或协作中，仍要断开连接？草稿将保留，队列将暂停。')
     )
       return
-    for (const p of projects.values()) p.outbox.pause()
-    const active = items.map((item) => item.consultation).filter((run) => run?.controller)
-    for (const run of active) run.controller.abort()
-    if (active.length)
-      await Promise.race([
-        Promise.allSettled(active.map((run) => run.turn)),
-        new Promise((resolve) => setTimeout(resolve, 2500)),
-      ])
-    for (const project of projects.values()) project.disk.flush()
-    const result = await desktop.disconnect(host.id)
-    if (result?.error) {
-      host.error = result.error
+    host.operation = { action: 'disconnect' }
+    host.serviceError = ''
+    desk.changed()
+    try {
+      for (const p of projects.values()) p.outbox.pause()
+      const active = items.map((item) => item.consultation).filter((run) => run?.controller)
+      for (const run of active) run.controller.abort()
+      if (active.length)
+        await Promise.race([
+          Promise.allSettled(active.map((run) => run.turn)),
+          new Promise((resolve) => setTimeout(resolve, 2500)),
+        ])
+      for (const project of projects.values()) project.disk.flush()
+      const result = await desktop.disconnect(host.id)
+      host.serviceError = result?.error
+    } catch {
+      host.serviceError = '断开连接失败，请重试'
+    } finally {
+      host.operation = null
       desk.changed()
     }
   }
@@ -299,12 +318,31 @@ export function createWorkbench(desktop) {
     toggle,
     settings: null,
     log: null,
-    showLog(id = '') {
+    showLog(id = '', form) {
       desk.log = id
+      desk.logForm = form
+      desk.changed()
+    },
+    testTarget: null,
+    diagnose(profile, logID) {
+      // Snapshot just the connection fields. Do not send project or draft data.
+      if (profile) {
+        const { id, host, user, sshPort, port, autoPort, prefix, startService } = profile
+        desk.testTarget = {
+          form: { id, host, user, sshPort, port, autoPort, prefix, startService },
+          logID,
+        }
+      } else desk.testTarget = null
       desk.changed()
     },
     picker: null,
     preferences: {},
+    requestSignal(signal) {
+      return AbortSignal.any([
+        signal,
+        AbortSignal.timeout(waitSeconds(desk.preferences.connectionTimeout) * 1000),
+      ])
+    },
     order: [],
     folded: new Set(),
     active: null,
@@ -522,11 +560,7 @@ export function createWorkbench(desktop) {
     if (host) {
       host.attached = state.phase !== 'idle'
       if (!host.attached) host.opening = null
-      host.statusChanged(
-        state.phase === 'idle' && !state.error && host.profile.stopped
-          ? { ...state, phase: 'stopped' }
-          : state,
-      )
+      host.statusChanged(state)
     }
     if (
       !host ||
@@ -540,12 +574,16 @@ export function createWorkbench(desktop) {
     if (state.id === pendingFocus && state.phase === 'online') complete(state.id)
     else desk.changed()
   }
-  function ensure(host) {
+  function ensure(host, restore = false) {
     if (host.opening) return host.opening
-    if (!['idle', 'offline'].includes(host.status.phase) || host.profile.stopped) return
+    if (host.operation || !['idle', 'offline'].includes(host.status.phase) || host.profile.stopped)
+      return
     host.serviceError = ''
     host.statusChanged({ id: host.id, phase: 'connecting' })
-    const request = connect(host.profile, true).finally(() => {
+    const request = connect(
+      restore ? { ...host.profile, restore: true } : host.profile,
+      true,
+    ).finally(() => {
       if (host.opening === request) host.opening = null
     })
     host.opening = request
@@ -582,29 +620,42 @@ export function createWorkbench(desktop) {
     desk.error = ''
     desk.errorLogID = null
     desk.phase = { start: 'starting', stop: 'stopping', restart: 'restarting' }[action]
+    desk.connecting = profile.id
     desk.changed()
-    const result = await desktop.service({ action, profile })
-    if (result?.error) {
-      desk.error = result.error
-      desk.errorLogID = result.logID
+    try {
+      const result = await desktop.service({ action, profile })
+      if (result?.error) {
+        desk.error = result.error
+        desk.errorLogID = result.logID
+      } else if (result?.stopped) {
+        desk.profiles = (await desktop.read()).profiles
+        for (const p of desk.profiles) {
+          const host = hosts.get(p.id)
+          if (!host) continue
+          host.profile = p
+          if (!host.attached && p.stopped) host.statusChanged({ phase: 'stopped' })
+        }
+      } else if (result?.id) complete(result.id)
+      return result
+    } catch {
+      desk.error = '未能确认服务状态，请查看日志'
+    } finally {
+      desk.phase = 'idle'
+      desk.connecting = null
+      desk.changed()
     }
-    if (result?.stopped) {
-      desk.profiles = (await desktop.read()).profiles
-      for (const p of desk.profiles) {
-        const host = hosts.get(p.id)
-        if (!host) continue
-        host.profile = p
-        if (!host.attached && p.stopped) host.statusChanged({ phase: 'stopped' })
-      }
-    }
-    if (result?.id) complete(result.id)
-    desk.phase = 'idle'
-    desk.changed()
-    return result
   }
   async function control(host, action, directory) {
-    if (host.busy || hosts.get(host.id) !== host) return
-    host.busy = true
+    if (
+      host.operation ||
+      hosts.get(host.id) !== host ||
+      !['idle', 'offline', 'online', 'stopped'].includes(host.status.phase)
+    )
+      return
+    const finished = Promise.withResolvers()
+    const route = host.status.route
+    let retained = false
+    host.operation = { action, finished: finished.promise }
     host.serviceError = ''
     desk.changed()
     try {
@@ -613,13 +664,20 @@ export function createWorkbench(desktop) {
         : { profile: host.profile }
       const result = await desktop.service({ ...request, action })
       if (result?.stopped) {
-        host.profile.stopped = true
         host.statusChanged({ phase: 'stopped', id: host.id })
       }
+      retained = !!route && host.status.route === route
       host.serviceError = result?.error
       return result
+    } catch {
+      for (const project of host.projects.values()) project.outbox.pause()
+      host.serviceError = '未能确认服务状态，请查看日志'
     } finally {
-      host.busy = false
+      host.operation = null
+      finished.resolve(retained)
+      // A cancelled confirmation or an unsent stop keeps the original route.
+      // Recheck pending jobs that became eligible while delivery was blocked.
+      if (retained) for (const project of host.projects.values()) project.outbox.check()
       desk.changed()
     }
   }
@@ -668,7 +726,7 @@ export function createWorkbench(desktop) {
             host.profile.auto !== false &&
             ((host === active && host.ctx.directory) || host.activity.size)
           )
-            void ensure(host)
+            void ensure(host, true)
         }
       }
       desk.ready = true

@@ -2,13 +2,32 @@
 
 const fs = require('node:fs')
 const path = require('node:path')
+const { isSafeRequest } = require('./gateway-diagnostics.cjs')
 
 const limit = 300
 const validPort = (value) => Number.isInteger(value) && value > 0 && value <= 65535
+const validText = (s) =>
+  typeof s === 'string' && s.length > 0 && s.length <= 256 && !/[\r\n]/.test(s)
 
 // Only fixed messages from the connection manager and transport classifiers
 // reach this API. Never serialize a profile, an Error, or a request object.
-function entry({ at, id, stage, message, reason, port, sshPort, count }) {
+function entry({
+  at,
+  id,
+  stage,
+  message,
+  reason,
+  port,
+  sshPort,
+  count,
+  request,
+  status,
+  scheme,
+  durationMs,
+  detail,
+  hint,
+  exitCode,
+}) {
   if (
     !Number.isSafeInteger(at) ||
     at < 0 ||
@@ -17,10 +36,7 @@ function entry({ at, id, stage, message, reason, port, sshPort, count }) {
     !/^[a-zA-Z0-9_-]{1,64}$/.test(id) ||
     typeof stage !== 'string' ||
     !/^[a-z]{1,20}$/.test(stage) ||
-    typeof message !== 'string' ||
-    !message ||
-    message.length > 256 ||
-    /[\r\n]/.test(message)
+    !validText(message)
   )
     return
   return {
@@ -31,6 +47,13 @@ function entry({ at, id, stage, message, reason, port, sshPort, count }) {
     ...(typeof reason === 'string' && /^[A-Z0-9_]{1,64}$/.test(reason) && { reason }),
     ...(validPort(port) && { port }),
     ...(validPort(sshPort) && { sshPort }),
+    ...(isSafeRequest(request) && { request }),
+    ...(Number.isInteger(status) && status >= 100 && status < 600 && { status }),
+    ...(['Basic', 'Bearer', 'Digest', 'Other'].includes(scheme) && { scheme }),
+    ...(Number.isSafeInteger(durationMs) && durationMs >= 0 && { durationMs }),
+    ...(validText(detail) && { detail }),
+    ...(validText(hint) && { hint }),
+    ...(Number.isInteger(exitCode) && exitCode > 0 && exitCode <= 255 && { exitCode }),
     ...(Number.isSafeInteger(count) && count > 1 && { count }),
   }
 }
@@ -72,11 +95,19 @@ function createConnectionLog(dir, changed = () => {}) {
       last.id === item.id &&
       last.stage === item.stage &&
       last.message === item.message &&
+      last.request === item.request &&
+      last.status === item.status &&
+      last.scheme === item.scheme &&
+      last.detail === item.detail &&
+      last.hint === item.hint &&
+      last.exitCode === item.exitCode &&
       last.port === item.port &&
       last.sshPort === item.sshPort &&
       item.at - last.at < 10000
     ) {
       last.at = item.at
+      if (item.durationMs !== undefined) last.durationMs = item.durationMs
+      else delete last.durationMs
       last.count = (last.count || 1) + 1
     } else {
       entries.push(item)

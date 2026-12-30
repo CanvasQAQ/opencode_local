@@ -6,11 +6,13 @@ import { Icon } from './Messages'
 import { clean, leaf, remote } from './api.mjs'
 import { canonicalPath } from './workbench'
 import { address } from './projects.mjs'
-import { states } from './ServiceMenu'
+import { operationProgress, states } from './ServiceMenu'
 
 export default function ProjectPicker({ desk, host }) {
   const dialog = useRef()
   const { phase, route, error } = host.status
+  const progress = operationProgress(host)
+  const problem = host.serviceError || error
   const close = () => desk.pick(null)
   useLayoutEffect(() => {
     const el = dialog.current
@@ -50,6 +52,7 @@ export default function ProjectPicker({ desk, host }) {
         <Browse
           key={route}
           route={route}
+          requestSignal={desk.requestSignal}
           showLog={() => desk.showLog(host.id)}
           initialDirectory={desk.pickerPaths.get(host.id) ?? host.ctx.directory}
           remember={(path) => desk.pickerPaths.set(host.id, path)}
@@ -62,27 +65,33 @@ export default function ProjectPicker({ desk, host }) {
           }}
         />
       ) : (
-        <div className="pickerState" role={error ? 'alert' : 'status'}>
-          {['idle', 'offline', 'stopped'].includes(phase) ? (
+        <div className="pickerState" role={!progress && problem ? 'alert' : 'status'}>
+          {!progress && ['idle', 'offline', 'stopped'].includes(phase) ? (
             <>
-              <span>{host.serviceError || error || states[phase]}</span>
-              {(error || host.serviceError) && (
+              <span>{problem || states[phase]}</span>
+              {problem && (
                 <button className="logLink" onClick={() => desk.showLog(host.id)}>
                   查看日志
                 </button>
               )}
               {phase === 'stopped' ? (
-                <Button disabled={host.busy} onClick={() => desk.control(host, 'start')}>
-                  启动服务
-                </Button>
+                <Button onClick={() => desk.control(host, 'start')}>启动服务</Button>
               ) : (
-                <Button onClick={() => desk.ensure(host)}>{error ? '重试' : '连接'}</Button>
+                <Button onClick={() => desk.ensure(host)}>{problem ? '重试' : '连接'}</Button>
               )}
             </>
           ) : (
             <>
               <LoaderCircle className="spin" size={16} />
-              {states[phase]}
+              {progress || states[phase]}
+              <button className="logLink" onClick={() => desk.showLog(host.id)}>
+                查看日志
+              </button>
+              {!progress && host.attached && (
+                <Button variant="neutral" onClick={host.disconnect}>
+                  取消连接
+                </Button>
+              )}
             </>
           )}
         </div>
@@ -91,25 +100,33 @@ export default function ProjectPicker({ desk, host }) {
   )
 }
 
-function Browse({ route, add, close, initialDirectory, remember, showLog }) {
+function Browse({ route, add, close, initialDirectory, remember, showLog, requestSignal }) {
   const [path, setPath] = useState(initialDirectory || ''),
     [folders, setFolders] = useState([]),
     [projects, setProjects] = useState([]),
     [error, setError] = useState(null),
     [loading, setLoading] = useState(false)
   const rev = useRef(0)
+  const pending = useRef()
   async function browse(value, open = false) {
     const key = ++rev.current
+    pending.current?.abort()
+    pending.current = new AbortController()
+    const { signal } = pending.current
     const dir = clean(value)
-    if (!value.startsWith('/')) return setError({ message: '请输入 Linux 绝对路径' })
+    if (!value.startsWith('/')) {
+      setLoading(false)
+      return setError({ message: '请输入 Linux 绝对路径' })
+    }
     setLoading(true)
     setError(null)
     setFolders([])
     try {
       const api = remote(dir, route)
-      const info = await api('/path')
+      const info = await api('/path', { signal: requestSignal(signal) })
+      if (rev.current !== key) return
       const data = canonicalPath(info)
-      const files = await remote(data, route)('/file?path=.')
+      const files = await remote(data, route)('/file?path=.', { signal: requestSignal(signal) })
       if (rev.current !== key) return
       if (!info.directory || !Array.isArray(files)) throw Error('远端目录不可用')
       if (open) {
@@ -130,16 +147,12 @@ function Browse({ route, add, close, initialDirectory, remember, showLog }) {
     }
   }
   useEffect(() => {
-    remote(
-      '',
-      route,
-    )('/project')
+    const initial = new AbortController()
+    const api = remote('', route)
+    api('/project', { signal: requestSignal(initial.signal) })
       .then((rows) => setProjects([...new Set(rows.map((x) => x.worktree).filter(Boolean))]))
       .catch(() => {})
-    remote(
-      '',
-      route,
-    )('/path')
+    api('/path', { signal: requestSignal(initial.signal) })
       .then((info) => {
         if (!rev.current) browse(initialDirectory || info.home || info.directory)
       })
@@ -148,6 +161,8 @@ function Browse({ route, add, close, initialDirectory, remember, showLog }) {
       })
     return () => {
       rev.current++
+      initial.abort()
+      pending.current?.abort()
     }
   }, [route])
   return (
