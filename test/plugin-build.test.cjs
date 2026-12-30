@@ -61,6 +61,7 @@ test('project CLI and SDK produce identical packages for examples and external d
   fs.cpSync(template, external, { recursive: true })
   for (const [target, folder] of [
     ['session-summary', example],
+    ['status-demo', path.join(sdk, 'examples/status-demo')],
     [external, external],
   ]) {
     execFileSync(process.execPath, [cli, target], { cwd })

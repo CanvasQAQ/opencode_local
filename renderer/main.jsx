@@ -52,7 +52,7 @@ function App() {
   if (!desk.ready) return <TitleBar />
   return (
     <>
-      <TitleBar>{!active && <Settings desk={desk} compact />}</TitleBar>
+      <TitleBar>{!active && <Settings desk={desk} />}</TitleBar>
       {active && <Workspace key={active.id} host={active} {...{ collapsed, collapse }} />}
       <ProjectApprovals desk={desk} />
       {desk.settings && !desk.adding && <SettingsDialog desk={desk} onTheme={onTheme} />}

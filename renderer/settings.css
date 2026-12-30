@@ -113,8 +113,13 @@
 .preference:has(input[role='switch']:enabled) {
   cursor: pointer;
 }
+.settingsBody > .preference:not(:first-child),
+.notificationSettings .preference {
+  padding-block: 8px;
+  min-height: 46px;
+}
 .notificationSettings {
-  margin-top: 24px;
+  margin-top: 14px;
 }
 .notificationSettings h3 {
   font-size: 14px;
@@ -217,14 +222,14 @@
 .hostFields .error {
   margin: 4px 0 10px;
 }
-.hostAlias > div {
+.namePreference > div {
   position: relative;
   width: min(62%, 260px);
 }
-.hostAlias input {
+.namePreference input {
   padding-right: 36px;
 }
-.hostAlias .icon {
+.namePreference .icon {
   position: absolute;
   top: 3px;
   right: 3px;

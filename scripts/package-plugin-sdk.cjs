@@ -13,6 +13,8 @@ const files = [
   'plugin-sdk/template/index.js',
   'plugin-sdk/examples/session-summary/manifest.json',
   'plugin-sdk/examples/session-summary/index.js',
+  'plugin-sdk/examples/status-demo/manifest.json',
+  'plugin-sdk/examples/status-demo/index.js',
   'modules/context-images/manifest.json',
   'modules/context-images/index.js',
   'modules/context-images/server.js',

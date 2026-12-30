@@ -37,6 +37,10 @@ async function checkTitleBar(titleBar) {
 }
 
 async function setting(button, name) {
+  if (await button('个人菜单').isVisible()) {
+    await button('个人菜单').click()
+    if (name === '插件管理') return button(name).click()
+  }
   await button('设置').click()
   await button(name).click()
   if (['跟随系统', '浅色', '深色'].includes(name)) await button('关闭设置').click()

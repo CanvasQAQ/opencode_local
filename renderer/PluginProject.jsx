@@ -19,7 +19,7 @@ import { Notice } from './Feedback'
 import { CommandPalette, PluginSettings, Modal } from './PluginManager'
 import ContextMenu from './ContextMenu'
 import { dataRequest, matches, messageInfo, permissionInfo, sessionInfo } from './plugin-api.mjs'
-import { startWorker } from './plugin-runtime.mjs'
+import { startWorker, statusSource } from './plugin-runtime.mjs'
 import './plugin-surfaces.css'
 
 const icons = new Map(
@@ -39,7 +39,7 @@ const icons = new Map(
   }),
 )
 
-function useWorkers(host, plugins, reloads) {
+function useWorkers(host, plugins, reloads, source) {
   const workers = useRef(new Map())
   const { d, id } = host.current
   useLayoutEffect(() => {
@@ -60,7 +60,7 @@ function useWorkers(host, plugins, reloads) {
     for (const p of plugins) {
       if (p.runtime !== 'worker' || running.has(p.digest)) continue
       try {
-        running.set(p.digest, { ...startWorker(p, host), reload: reloads[p.id] })
+        running.set(p.digest, { ...startWorker(p, host, source), reload: reloads[p.id] })
       } catch (e) {
         host.current.report(p.name + ' · ' + e.message)
       }
@@ -184,7 +184,8 @@ export function useProjectPlugins(ctx) {
   }
   const host = useRef(null)
   host.current = { ...ctx, preview, show, notify: (p, data) => notify({ ...data, plugin: p }) }
-  const workers = useWorkers(host, enabled, reloads)
+  const [source] = useState(statusSource)
+  const workers = useWorkers(host, enabled, reloads, source)
   useEffect(() => {
     if (!notice) return
     const timer = setTimeout(() => notify(null), 4500)
@@ -361,6 +362,18 @@ export function useProjectPlugins(ctx) {
       matches(c.when, { session: current }),
   )
   return {
+    status: {
+      source,
+      active,
+      icons,
+      canRun(plugin, id) {
+        const command = plugin.commands.find((c) => c.id === id)
+        return !!command && matches(command.when, { session: current })
+      },
+      run(plugin, id) {
+        run(commands.find((c) => c.plugin === plugin && c.id === id))
+      },
+    },
     controls: (
       <>
         {slot && <div style={{ display: 'contents' }} ref={slot.mount} />}

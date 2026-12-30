@@ -285,6 +285,7 @@
 }
 .foot {
   margin-top: auto;
+  gap: 3px;
   padding: 8px 0;
   flex-shrink: 0;
 }

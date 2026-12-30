@@ -663,6 +663,7 @@ function Project({
       }
     },
     extras: plugins.sidebar,
+    status: plugins.status,
   }
   return (
     <>
@@ -737,7 +738,7 @@ function Project({
                 icon={PanelLeft}
                 onClick={() => collapse(false)}
               />
-              <Settings desk={host.desk} compact />
+              <Settings desk={host.desk} />
               {side(list)}
             </>
           )}

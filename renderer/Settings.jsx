@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import {
   Check,
   ChevronRight,
+  ChevronsUpDown,
   Command,
   Database,
   FileClock,
@@ -19,6 +20,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Icon } from './Messages'
+import PopupButton from './PopupButton'
 import CacheDialog from './CacheDialog'
 import ConnectionLog from './ConnectionLog'
 import ServiceMenu, { stateLabel, operationProgress, serviceLabel } from './ServiceMenu'
@@ -74,7 +76,46 @@ function Toggle({ name, detail, checked, change, disabled }) {
   )
 }
 
-function General({ desk, onTheme }) {
+function NamePreference({ label, value, draft, edit, placeholder, save, disabled }) {
+  const id = useId()
+  const [saving, setSaving] = useState(false)
+  const dirty = draft !== undefined && draft !== value
+  async function submit(event) {
+    event.preventDefault()
+    if (!dirty || saving || disabled) return
+    setSaving(true)
+    try {
+      if (await save(draft.trim())) edit(undefined)
+    } finally {
+      setSaving(false)
+    }
+  }
+  return (
+    <form className="preference namePreference" onSubmit={submit}>
+      <label htmlFor={id}>{label}</label>
+      <div>
+        <Input
+          id={id}
+          placeholder={placeholder}
+          disabled={disabled}
+          readOnly={saving}
+          maxLength={64}
+          value={draft ?? value}
+          onChange={(e) => edit(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && dirty && !e.nativeEvent.isComposing) {
+              e.preventDefault()
+              edit(undefined)
+            }
+          }}
+        />
+        {dirty && <Icon type="submit" title="保存" icon={Check} disabled={disabled || saving} />}
+      </div>
+    </form>
+  )
+}
+
+function General({ desk, onTheme, name, edit }) {
   const toggle = (id, name, detail) => (
     <Toggle
       name={name}
@@ -102,6 +143,14 @@ function General({ desk, onTheme }) {
           ))}
         </div>
       </div>
+      <NamePreference
+        label="本地显示名"
+        placeholder={desk.preferences.defaultDisplayName}
+        value={desk.preferences.displayName || ''}
+        draft={name}
+        edit={edit}
+        save={(value) => desk.preference('displayName', value)}
+      />
       {toggle('restore', '启动时恢复连接', '恢复上次打开的项目和有待处理任务的主机')}
       <div className="preference">
         <label htmlFor="connectionTimeout">连接等待时间</label>
@@ -133,7 +182,6 @@ function Host({ host, expanded, toggle, alias, edit }) {
   const row = useRef()
   const fields = useId()
   const address = hostLabel(profile)
-  const [saving, setSaving] = useState(false)
   const progress = operationProgress(host)
   const busy = !!progress
   const connecting = ['connecting', 'reconnecting'].includes(status.phase)
@@ -141,17 +189,6 @@ function Host({ host, expanded, toggle, alias, edit }) {
   const name = profile.alias || address
   const service = serviceLabel(profile)
   const title = address + ' · ' + service
-  const dirty = alias !== (profile.alias || '')
-  async function save(event) {
-    event.preventDefault()
-    if (!dirty || saving) return
-    setSaving(true)
-    try {
-      if (await desk.preference('alias', alias, host.id)) edit(undefined)
-    } finally {
-      setSaving(false)
-    }
-  }
   function remove() {
     if (
       confirm(
@@ -198,34 +235,15 @@ function Host({ host, expanded, toggle, alias, edit }) {
               </button>
             </div>
           )}
-          <form className="preference hostAlias" onSubmit={save}>
-            <label htmlFor={fields + '-alias'}>显示名称</label>
-            <div>
-              <Input
-                id={fields + '-alias'}
-                placeholder={address}
-                disabled={connecting || busy}
-                readOnly={saving}
-                maxLength={64}
-                value={alias}
-                onChange={(e) => edit(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape' && dirty && !e.nativeEvent.isComposing) {
-                    e.preventDefault()
-                    edit(undefined)
-                  }
-                }}
-              />
-              {dirty && (
-                <Icon
-                  type="submit"
-                  title="保存"
-                  icon={Check}
-                  disabled={connecting || busy || saving}
-                />
-              )}
-            </div>
-          </form>
+          <NamePreference
+            label="显示名称"
+            placeholder={address}
+            disabled={connecting || busy}
+            value={profile.alias || ''}
+            draft={alias}
+            edit={edit}
+            save={(value) => desk.preference('alias', value, host.id)}
+          />
           <Toggle
             name="允许启动时自动连接"
             checked={profile.auto !== false}
@@ -308,6 +326,7 @@ export function SettingsDialog({ desk, onTheme }) {
   const title = useId()
   const [selected, select] = useState(desk.settings.hostID || desk.active?.id)
   const [aliases, setAliases] = useState({})
+  const [name, editName] = useState()
   const { manager, bridge, warning } = usePlugin()
   const { key } = desk.settings
   const close = () => desk.showSettings(null)
@@ -373,7 +392,9 @@ export function SettingsDialog({ desk, onTheme }) {
           </div>
         )}
         <div className="settingsBody" key={key}>
-          {key === 'general' && <General desk={desk} onTheme={onTheme} />}
+          {key === 'general' && (
+            <General desk={desk} onTheme={onTheme} name={name} edit={editName} />
+          )}
           {key === 'hosts' && !desk.hosts.size && (
             <button className="returnToConnect" onClick={close}>
               返回连接页面
@@ -384,7 +405,7 @@ export function SettingsDialog({ desk, onTheme }) {
               <Host
                 host={host}
                 key={host.id}
-                alias={aliases[host.id] ?? host.profile.alias ?? ''}
+                alias={aliases[host.id]}
                 edit={(value) => setAliases((old) => ({ ...old, [host.id]: value }))}
                 expanded={host.id === selected}
                 toggle={() => select(selected === host.id ? null : host.id)}
@@ -406,9 +427,73 @@ export function SettingsDialog({ desk, onTheme }) {
     </dialog>
   )
 }
-export default function Settings({ desk, compact = false }) {
+function useSettingsWarning(desk) {
   const { warning } = usePlugin()
   const problem = [warning && '插件异常', desk.cacheError].filter(Boolean).join(' · ')
+  return { warning, problem }
+}
+
+const graphemes = new Intl.Segmenter()
+
+export function ProfileMenu({ desk, statusMenu }) {
+  const { warning, problem } = useSettingsWarning(desk)
+  const name = desk.preferences.displayName || desk.preferences.defaultDisplayName || '本地用户'
+  const description = [name, problem].filter(Boolean).join(' · ')
+  return (
+    <PopupButton
+      className="settingsButton profileTrigger"
+      label="个人菜单"
+      popupClass="profilePopup"
+      aria-label="个人菜单"
+      aria-description={description}
+      title={description}
+      trigger={
+        <>
+          <span className="profileAvatar" aria-hidden="true">
+            {graphemes.segment(name).containing(0).segment.toUpperCase()}
+            {problem && <i className="dot" data-phase="offline" />}
+          </span>
+          <span className="profileName" dir="auto">
+            {name}
+          </span>
+          <ChevronsUpDown size={14} aria-hidden="true" />
+        </>
+      }
+    >
+      {(close) => {
+        function open(key) {
+          close()
+          desk.showSettings(key)
+        }
+        return (
+          <>
+            {statusMenu?.(close)}
+            <button type="button" onClick={() => open('plugins')}>
+              <Puzzle size={15} aria-hidden="true" />
+              插件管理
+              {warning && <i className="dot" data-phase="offline" title="插件异常" />}
+            </button>
+            <button
+              type="button"
+              aria-keyshortcuts="Meta+, Control+,"
+              onClick={() => open('general')}
+            >
+              <Gear size={15} aria-hidden="true" />
+              设置
+              {desk.cacheError && (
+                <i className="dot" data-phase="offline" title={desk.cacheError} />
+              )}
+              <kbd aria-hidden="true">{navigator.platform.startsWith('Mac') ? '⌘,' : 'Ctrl+,'}</kbd>
+            </button>
+          </>
+        )
+      }}
+    </PopupButton>
+  )
+}
+
+export default function Settings({ desk }) {
+  const { problem } = useSettingsWarning(desk)
   return (
     <button
       type="button"
@@ -416,11 +501,10 @@ export default function Settings({ desk, compact = false }) {
       aria-haspopup="dialog"
       title={problem || '设置'}
       aria-description={problem || undefined}
-      className={compact ? 'settingsButton icon' : 'settingsButton'}
+      className="settingsButton icon"
       onClick={() => desk.showSettings()}
     >
       <Gear size={16} />
-      {!compact && '设置'}
       {problem && <i className="dot" data-phase="offline" />}
     </button>
   )

@@ -1,10 +1,37 @@
-.foot .settingsButton {
-  width: 100%;
+.profileTrigger {
+  flex: 1;
+  min-width: 0;
   justify-content: flex-start;
-  gap: 10px;
-  padding: 8px 10px;
+  gap: 8px;
+  padding: 6px 8px;
+  font-weight: 500;
+}
+.profileAvatar {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  color: var(--primary-text);
+  background: color-mix(in srgb, var(--accent) 13%, var(--panel));
+  font-weight: 600;
+}
+.profileAvatar .dot {
+  position: absolute;
+  right: 0;
+  top: 0;
+  box-shadow: 0 0 0 2px var(--panel);
+}
+.profileName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.profileTrigger svg {
   color: var(--muted);
 }
+.profileTrigger[aria-expanded='true'],
 .serviceTrigger[aria-expanded='true'] {
   background: var(--hover);
 }
@@ -52,10 +79,22 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.foot .servicePopup {
-  left: max(8px, calc(anchor(right) - 230px));
+.foot :is(.profilePopup, .servicePopup) {
   top: auto;
   bottom: calc(anchor(top) + 6px);
+}
+.foot .servicePopup {
+  left: max(8px, calc(anchor(right) - 230px));
+}
+.profilePopup {
+  width: 248px;
+  max-height: calc(100vh - 112px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.profilePopup kbd {
+  margin-left: auto;
 }
 .con-page .servicePopup,
 .hostActions .servicePopup {

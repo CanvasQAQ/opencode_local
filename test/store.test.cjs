@@ -15,6 +15,66 @@ function setup(t) {
 }
 const raw = { host: 'demo', port: 4096, prefix: 'example-launcher' }
 
+test('local display name is global, resettable and separate from SSH identities', (t) => {
+  t.mock.method(os, 'userInfo', () => ({ username: 'local-login' }))
+  const { store, dir } = setup(t)
+  const setName = (value) => store.preference({ key: 'displayName', value })
+  const read = () => createStore(dir).read().preferences
+  assert.equal(read().displayName, '')
+  assert.equal(read().defaultDisplayName, 'local-login')
+  setName('  林 ✨  ')
+  const profile = store.remember(store.prepare({ ...raw, user: 'remote-login' }).profile)
+  assert.equal(read().displayName, '林 ✨')
+  assert.equal(store.read().profiles[0].user, 'remote-login')
+  assert.doesNotMatch(fs.readFileSync(path.join(dir, 'profiles.json'), 'utf8'), /local-login/)
+  for (const value of [null, false, 'x'.repeat(65), 'a\nb', 'a\u202eb'])
+    assert.throws(() => setName(value), /本地显示名/)
+  assert.throws(() => store.preference({ key: 'defaultDisplayName', value: 'fake' }))
+  store.forget(profile.id)
+  assert.equal(read().displayName, '林 ✨')
+  setName('  ')
+  assert.equal(read().displayName, '')
+  assert.equal(read().defaultDisplayName, 'local-login')
+})
+
+test('invalid saved display preferences or unavailable account info do not block startup', (t) => {
+  t.mock.method(os, 'userInfo', () => {
+    throw Error('unavailable')
+  })
+  const { dir } = setup(t)
+  const preferences = { displayName: {}, statusLayout: [null], restore: false }
+  fs.writeFileSync(path.join(dir, 'profiles.json'), JSON.stringify({ profiles: [], preferences }))
+  const saved = createStore(dir).read().preferences
+  assert.equal(saved.displayName, '')
+  assert.equal(saved.defaultDisplayName, '本地用户')
+  assert.deepEqual(saved.statusLayout, [])
+  assert.equal(saved.restore, false)
+})
+
+test('status layout retains ordered plugin item keys and visibility, not plugin data', (t) => {
+  const { store, dir } = setup(t)
+  const save = (value) => store.preference({ key: 'statusLayout', value })
+  const read = () => createStore(dir).read().preferences.statusLayout
+  const item = { key: 'demo-plugin/build', hidden: false }
+  const other = { key: 'other.plugin/build', hidden: true }
+  save([other, { ...item, tooltip: 'temporary' }])
+  assert.deepEqual(read(), [other, item])
+  for (const invalid of [
+    null,
+    {},
+    [null],
+    [item, item],
+    [{ ...item, hidden: 0 }],
+    [{ key: 'bad' }],
+    ...['bad', 'a/', 'a/b/c', 'a/__proto__', 'b b/c'].map((key) => [{ ...item, key }]),
+    Array.from({ length: 257 }, (_, i) => ({ ...item, key: 'demo/item' + i })),
+  ])
+    assert.throws(() => save(invalid), /插件状态项/)
+  assert.deepEqual(read(), [other, item])
+  save([])
+  assert.deepEqual(read(), [])
+})
+
 test('connection timeout defaults to 30 seconds and persists only supported choices', (t) => {
   const { dir, store } = setup(t)
   const setTimeoutPreference = (value) => store.preference({ key: 'connectionTimeout', value })

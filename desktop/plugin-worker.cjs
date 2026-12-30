@@ -27,10 +27,39 @@ function workerMain(start) {
     return new Promise((resolve, reject) => {
       const id = ++sequence
       pending.set(id, { resolve, reject })
-      postMessage({ type: 'request', id, method, args })
+      try {
+        postMessage({ type: 'request', id, method, args })
+      } catch (error) {
+        pending.delete(id)
+        reject(error)
+      }
     })
   }
   const api = {
+    status: {
+      create(options) {
+        const id = options?.id
+        const ready = request('status.create', options)
+        // A failed create must never let this handle modify another item with the same ID.
+        let tail = ready.catch(() => {})
+        let disposed
+        function enqueue(method, ...args) {
+          const result = tail.then(() => ready).then(() => request(method, id, ...args))
+          tail = result.catch(() => {})
+          return result
+        }
+        return {
+          ready,
+          update(patch) {
+            if (disposed) return Promise.reject(Error('状态项已移除'))
+            return enqueue('status.update', patch)
+          },
+          dispose() {
+            return (disposed ??= enqueue('status.dispose'))
+          },
+        }
+      },
+    },
     commands: {
       register(id, callback) {
         if (commands.has(id) || typeof callback !== 'function') throw Error('无效或重复的插件命令')

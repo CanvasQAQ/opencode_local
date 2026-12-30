@@ -217,6 +217,10 @@ export function request(plugin, host, method, args, consume) {
       return reply(plugin, host, args)
     case 'ui.show':
       return host.show(plugin, surface(plugin, args[0]))
+    case 'status.create':
+    case 'status.update':
+    case 'status.dispose':
+      return host.status(method, args)
     default:
       throw Error('未知的插件操作')
   }

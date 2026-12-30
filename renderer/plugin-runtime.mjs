@@ -1,8 +1,36 @@
 import { allowedEvent, commandContext, request, sessionInfo } from './plugin-api.mjs'
+import { statusRequest } from './plugin-status.mjs'
+import { signal } from './signal.mjs'
 
-export function startWorker(plugin, host) {
+// One source per project. Status ticks only invalidate the sidebar footer.
+export function statusSource() {
+  const changes = signal()
+  const items = new Map()
+  return {
+    ...changes,
+    items,
+    publish(digest, values) {
+      if (values.length) items.set(digest, values)
+      else if (!items.delete(digest)) return
+      changes.changed()
+    },
+  }
+}
+
+export function startWorker(plugin, host, source) {
   const worker = new Worker('/plugin-worker/' + plugin.digest + '.js')
   const queue = []
+  const statuses = new Map()
+  let pendingStatus
+  function publish() {
+    pendingStatus = null
+    source.publish(plugin.digest, [...statuses.values()])
+  }
+  function status(method, args) {
+    statusRequest(plugin, statuses, method, args)
+    // Coalesce bursts, including multiple updates in one command.
+    if (ready && !pendingStatus) pendingStatus = setTimeout(publish, 100)
+  }
   let ready = false,
     stopped = false,
     sequence = 0,
@@ -11,6 +39,9 @@ export function startWorker(plugin, host) {
   function stop() {
     stopped = true
     clearTimeout(timer)
+    clearTimeout(pendingStatus)
+    statuses.clear()
+    source.publish(plugin.digest, [])
     worker.terminate()
   }
   function fail(message) {
@@ -52,6 +83,7 @@ export function startWorker(plugin, host) {
         return fail('插件未注册清单中的命令')
       clearTimeout(timer)
       ready = true
+      if (statuses.size) publish()
       event('project.changed', { directory: host.current.directory })
       event('session.changed', sessionInfo(host.current.current))
       for (const task of queue.splice(0)) send(task)
@@ -64,7 +96,13 @@ export function startWorker(plugin, host) {
       try {
         // Background listeners may send opted-in notifications but cannot take focus.
         if (data.method === 'ui.show') consume('view')
-        const value = await request(plugin, host.current, data.method, data.args, consume)
+        const value = await request(
+          plugin,
+          { ...host.current, status },
+          data.method,
+          data.args,
+          consume,
+        )
         if (!stopped) worker.postMessage({ ...frame, value })
       } catch (e) {
         if (!stopped) worker.postMessage({ ...frame, error: e.message || '插件请求失败' })

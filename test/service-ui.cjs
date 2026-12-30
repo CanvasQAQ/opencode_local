@@ -1,5 +1,5 @@
 'use strict'
-const { waitForDesktop } = require('./navigation.cjs')
+const { setting, waitForDesktop } = require('./navigation.cjs')
 
 const assert = require('node:assert/strict')
 const path = require('node:path')
@@ -98,8 +98,7 @@ module.exports = async function serviceUI({ app, page, button, input, output, se
   assert.equal(await button('立即发送').isDisabled(), true)
   await input.press('Enter')
   assert.equal(await input.inputValue(), '停止再启动也保留')
-  await button('设置').click()
-  await button('主机').click()
+  await setting(button, '主机')
   const settings = page.getByRole('dialog', { name: '设置', exact: true })
   assert.equal(await settings.getByRole('button', { name: '断开连接' }).isDisabled(), true)
   assert.equal(await settings.getByRole('button', { name: '管理服务' }).isDisabled(), true)

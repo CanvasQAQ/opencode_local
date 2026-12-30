@@ -35,9 +35,57 @@ export interface Events {
   'permission.requested': Permission
   'settings.changed': Record<string, never>
 }
+export type StatusColor = 'default' | 'muted' | 'accent' | 'success' | 'warning' | 'danger'
+export type StatusShape = { color?: StatusColor; filled?: boolean } & (
+  | { type: 'line'; x1: number; y1: number; x2: number; y2: number }
+  | { type: 'circle'; cx: number; cy: number; r: number }
+  | { type: 'rect'; x: number; y: number; width: number; height: number }
+  | { type: 'polyline'; points: [number, number][] }
+)
+export type StatusIcon = { color?: StatusColor; badge?: string } & (
+  | { type: 'icon'; name: string }
+  | { type: 'ring' | 'bar' | 'segments'; value: number; max: number }
+  | { type: 'sparkline' | 'bars'; values: number[] }
+  | { type: 'text'; text: string }
+  | { type: 'spinner' }
+  | { type: 'vector'; shapes: StatusShape[] }
+)
+export type StatusDisplayBlock =
+  | { type: 'text'; text: string }
+  | { type: 'row'; label: string; value: string }
+  | { type: 'progress'; value: number; max: number }
+  | { type: 'chart'; values: number[] }
+  | { type: 'divider' }
+export type StatusBlock = StatusDisplayBlock | { type: 'button'; title: string; command: string }
+export type StatusTooltip =
+  | string
+  | { title?: string; text?: string; content?: StatusDisplayBlock[] }
+export type StatusClick =
+  | { type: 'command'; command: string }
+  | { type: 'popover'; title?: string; content: StatusBlock[] }
+export interface StatusOptions {
+  id: string
+  location: 'sidebar.footer'
+  title: string
+  icon: StatusIcon
+  tooltip?: StatusTooltip
+  onClick?: StatusClick
+}
+export interface StatusPatch {
+  title?: string
+  icon?: StatusIcon
+  tooltip?: StatusTooltip | null
+  onClick?: StatusClick | null
+}
+export interface StatusItem {
+  ready: Promise<void>
+  update(patch: StatusPatch): Promise<void>
+  dispose(): Promise<void>
+}
 export interface PluginAPI {
   commands: { register(id: string, handler: Handler<Context>): Remove }
   events: { on<K extends keyof Events>(name: K, handler: Handler<Events[K]>): Remove }
+  status: { create(options: StatusOptions): StatusItem }
   ui: {
     show(content: {
       title: string

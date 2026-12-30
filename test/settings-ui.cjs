@@ -57,6 +57,54 @@ module.exports = async function checkSettings({ app, page, input, button, output
   }
 
   await input.fill(draft)
+  const profile = button('个人菜单')
+  const menu = page.getByRole('dialog', { name: '个人菜单', exact: true })
+  const localName = field('本地显示名')
+  const savedName = profile.locator('.profileName')
+  const avatar = profile.locator('.profileAvatar')
+  const fallback = await page.evaluate(
+    async () => (await window.desktop.read()).preferences.defaultDisplayName,
+  )
+  assert.ok(fallback)
+  assert.equal(await savedName.textContent(), fallback)
+  const initial = await avatar.textContent()
+  await profile.press('ArrowUp')
+  await menu.waitFor()
+  await button('设置').waitFor()
+  assert.ok(await button('设置').evaluate((node) => node === document.activeElement))
+  const popup = await menu.boundingBox()
+  assert.ok(popup.y + popup.height <= (await profile.boundingBox()).y)
+  await page.keyboard.press('Escape')
+  await menu.waitFor({ state: 'hidden' })
+  assert.ok(await profile.evaluate((node) => node === document.activeElement))
+
+  async function saveName(value, letter) {
+    await profile.click()
+    await menu.getByRole('button', { name: '设置', exact: true }).click()
+    await localName.fill(value)
+    await localName.press('Enter')
+    await waitForDesktop(
+      page,
+      async (name) => (await window.desktop.read()).preferences.displayName === name,
+      value.trim(),
+    )
+    await settings.getByRole('button', { name: '保存', exact: true }).waitFor({ state: 'hidden' })
+    await button('关闭设置').click()
+    assert.equal(await savedName.textContent(), value.trim() || fallback)
+    assert.equal(await avatar.textContent(), letter)
+    assert.equal(await input.inputValue(), draft)
+  }
+  await saveName('  alex  ', 'A')
+  await profile.click()
+  await menu.getByRole('button', { name: '插件管理', exact: true }).waitFor()
+  await shot('profile-menu')
+  await menu.getByRole('button', { name: '插件管理', exact: true }).click()
+  await settings.getByRole('tab', { name: '客户端' }).waitFor()
+  await button('关闭设置').click()
+  await saveName('林青', '林')
+  await saveName('', initial)
+  console.log('✓ Personal menu keyboard, profile name, avatar, reset and preserved draft')
+
   await input.press('Control+Comma')
   await settings.waitFor()
   const box = await checkLayout()
@@ -66,6 +114,13 @@ module.exports = async function checkSettings({ app, page, input, button, output
     3,
   )
   await shot('preferences')
+  assert.equal(await localName.getAttribute('placeholder'), fallback)
+  await localName.fill('未提交的名字')
+  await button('主机').click()
+  await button('常规').click()
+  assert.equal(await localName.inputValue(), '未提交的名字')
+  await localName.press('Escape')
+  assert.equal(await localName.inputValue(), '')
   const timeout = field('连接等待时间')
   async function chooseTimeout(seconds) {
     await timeout.selectOption(String(seconds))

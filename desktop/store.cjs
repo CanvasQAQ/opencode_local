@@ -1,10 +1,35 @@
 const fs = require('node:fs')
+const os = require('node:os')
 const path = require('node:path')
 const { randomUUID } = require('node:crypto')
 const { cliEngine } = require('./engines.cjs')
+const { validID } = require('./plugin-manifest.cjs')
 const { waitOptions, waitSeconds } = require('./connection-timeout.cjs')
 const cacheLimits = [0, 64, 256, 512]
 const validSidebarWidth = (width) => Number.isSafeInteger(width) && width >= 208 && width <= 520
+const validDisplayName = (name) =>
+  typeof name === 'string' && name.length <= 64 && !/[\p{Cc}\p{Bidi_Control}]/u.test(name)
+function localDisplayName() {
+  try {
+    const name = os.userInfo().username.trim()
+    if (name && validDisplayName(name)) return name
+  } catch {}
+  return '本地用户'
+}
+function statusLayout(rows) {
+  if (!Array.isArray(rows) || rows.length > 256) return null
+  const seen = new Set()
+  const layout = []
+  for (const row of rows) {
+    const { key, hidden } = row ?? {}
+    if (typeof key !== 'string' || typeof hidden !== 'boolean' || seen.has(key)) return null
+    const ids = key.split('/', 3)
+    if (ids.length !== 2 || !ids.every(validID)) return null
+    seen.add(key)
+    layout.push({ key, hidden })
+  }
+  return layout
+}
 const defaults = {
   restore: true,
   requests: true,
@@ -37,6 +62,7 @@ const validPath = (p) =>
   !p.split('/').includes('..')
 function createStore(dir, safe) {
   const file = path.join(dir, 'profiles.json')
+  const defaultDisplayName = localDisplayName()
   let db = { profiles: [], theme: 'system' }
   if (fs.existsSync(file)) db = JSON.parse(fs.readFileSync(file, 'utf8'))
   function save() {
@@ -67,6 +93,10 @@ function createStore(dir, safe) {
   })
   if (!Array.isArray(db.resumeHosts)) delete db.resumeHosts
   db.preferences = { ...defaults, ...db.preferences }
+  db.preferences.displayName = validDisplayName(db.preferences.displayName)
+    ? db.preferences.displayName.trim()
+    : ''
+  db.preferences.statusLayout = statusLayout(db.preferences.statusLayout) ?? []
   db.preferences.connectionTimeout = waitSeconds(db.preferences.connectionTimeout)
   if (!validSidebarWidth(db.preferences.sidebarWidth)) db.preferences.sidebarWidth = null
   function syncProjects() {
@@ -85,7 +115,7 @@ function createStore(dir, safe) {
   function read() {
     return {
       theme: db.theme,
-      preferences: { ...db.preferences },
+      preferences: { ...db.preferences, defaultDisplayName },
       lastHost: db.lastHost,
       resumeHosts: db.resumeHosts,
       cacheLimit: db.cacheLimit,
@@ -383,6 +413,12 @@ function createStore(dir, safe) {
             ids.every((s) => typeof s === 'string' && /^[a-zA-Z0-9_-]{1,200}$/.test(s)),
         )
         target = profile
+      } else if (key === 'displayName') {
+        if (!validDisplayName(value)) throw Error('本地显示名无效')
+        value = value.trim()
+      } else if (key === 'statusLayout') {
+        value = statusLayout(value)
+        if (!value) throw Error('插件状态项布局无效')
       } else if (key === 'connectionTimeout') {
         if (!waitOptions.includes(value)) throw Error('连接等待时间无效')
       } else if (key === 'sidebarWidth') {

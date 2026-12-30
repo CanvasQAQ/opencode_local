@@ -379,7 +379,7 @@ module.exports = async function ({ app, page, button, input, send, visible, outp
   assert.equal((await read()).cacheLimit, 0)
   await button('关闭设置').click()
   await page.reload()
-  await button('设置').waitFor()
+  await button('个人菜单').or(button('设置')).waitFor()
   assert.equal((await read()).states.length, 0)
   await setting(button, '本地数据')
   assert.equal(await limit.inputValue(), '0')

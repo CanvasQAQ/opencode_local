@@ -24,7 +24,8 @@ import PopupButton from './PopupButton'
 import ResizablePanel from './ResizablePanel'
 import ProjectName from './ProjectName'
 import { projectLabels, projectKey, orderedProjects } from './projects.mjs'
-import Settings from './Settings'
+import { ProfileMenu } from './Settings'
+import { StatusFooter } from './PluginStatus'
 import { Icon } from './Messages'
 import { SessionList } from './SessionList'
 import { sessionActivity, sessionQuery, sessionTree } from './sessions.mjs'
@@ -493,7 +494,13 @@ export default function Sidebar({ host, controls, add, list, search, size }) {
       />
       {list?.extras}
       <div className="row foot">
-        <Settings desk={desk} />
+        {list?.status ? (
+          <StatusFooter status={list.status} desk={desk}>
+            {(menu) => <ProfileMenu desk={desk} statusMenu={menu} />}
+          </StatusFooter>
+        ) : (
+          <ProfileMenu desk={desk} />
+        )}
         {controls}
       </div>
     </ResizablePanel>

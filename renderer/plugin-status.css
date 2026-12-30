@@ -1,0 +1,225 @@
+.foot {
+  container: footer / inline-size;
+}
+.statusStrip {
+  display: flex;
+  flex: none;
+  gap: 2px;
+}
+/* Leave room for the avatar, name and service button, including during drag. */
+@container footer (width < 216px) {
+  .statusStrip > button:nth-of-type(n + 2) {
+    display: none;
+  }
+}
+@container footer (width < 246px) {
+  .statusStrip > button:nth-of-type(n + 3) {
+    display: none;
+  }
+}
+@container footer (width < 276px) {
+  .statusStrip > button:nth-of-type(n + 4) {
+    display: none;
+  }
+}
+@container footer (width < 306px) {
+  .statusStrip > button:nth-of-type(n + 5) {
+    display: none;
+  }
+}
+.statusTrigger,
+.statusEntry {
+  interest-delay: 320ms 150ms;
+}
+.statusTrigger {
+  width: 28px;
+  height: 30px;
+  padding: 0;
+}
+.statusTrigger[aria-expanded='true'],
+.statusEntry[aria-expanded='true'] {
+  background: var(--hover);
+}
+.statusGraphic {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  color: var(--muted);
+}
+.statusGraphic svg {
+  width: 19px;
+  height: 19px;
+}
+.navPopup button .statusGraphic svg {
+  color: inherit;
+}
+.foot [data-color='default'] {
+  color: var(--text);
+}
+.foot [data-color='muted'] {
+  color: var(--muted);
+}
+.foot [data-color='accent'] {
+  color: var(--accent);
+}
+.foot [data-color='success'] {
+  color: var(--success);
+}
+.foot [data-color='warning'] {
+  color: light-dark(#985d0b, #efb85f);
+}
+.foot [data-color='danger'] {
+  color: var(--danger);
+}
+.statusGraphic circle {
+  transition: stroke-dasharray 0.16s ease;
+}
+.statusText {
+  font-size: 11px;
+  font-weight: 550;
+  max-width: 28px;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+}
+.statusBadge {
+  position: absolute;
+  right: -4px;
+  top: -4px;
+  max-width: 23px;
+  min-width: 13px;
+  overflow: hidden;
+  line-height: 13px;
+  border-radius: 7px;
+  font-size: 9px;
+  font-weight: 600;
+  background: var(--text);
+  color: var(--bg);
+  box-shadow: 0 0 0 1px var(--panel);
+}
+@media (prefers-reduced-motion: reduce) {
+  .statusGraphic circle {
+    transition: none;
+  }
+}
+.statusRow {
+  display: flex;
+  align-items: center;
+}
+.statusRow .icon {
+  width: 24px;
+  height: 26px;
+}
+.statusRow:not(:hover, :focus-within) .icon:not(:last-child) {
+  opacity: 0;
+}
+.statusEntry {
+  flex: 1;
+  min-width: 0;
+  justify-content: flex-start;
+  height: 34px;
+  gap: 8px;
+  padding: 0 6px;
+}
+.statusTitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.statusRow[data-hidden='true'] .statusEntry {
+  color: var(--muted);
+}
+.statusBox {
+  position: fixed;
+  position-anchor: auto;
+  inset: auto;
+  left: max(8px, calc(anchor(center) - 132px));
+  bottom: calc(anchor(top) + 8px);
+  margin: 0;
+  width: 264px;
+  max-height: min(75vh, 460px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  background: var(--elevated);
+  color: var(--text);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  border-radius: 12px;
+  padding: 13px 14px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.statusRow .statusBox {
+  left: calc(anchor(left) + 248px);
+  bottom: max(8px, min(anchor(bottom), 22vh));
+}
+.statusBox header,
+.statusPair {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: right;
+}
+.statusBox header strong,
+.statusPair > :first-child {
+  text-align: left;
+}
+.statusBox header small {
+  max-width: 48%;
+}
+.statusPair > :first-child {
+  color: var(--muted);
+}
+.statusBox :is(.statusBody, .statusPair, .statusChart, progress) {
+  margin-top: 8px;
+}
+.statusBody {
+  white-space: pre-wrap;
+  user-select: text;
+}
+.statusChart,
+.statusBox progress {
+  display: block;
+  width: 100%;
+  color: var(--accent);
+}
+.statusBox progress {
+  appearance: none;
+  height: 5px;
+}
+.statusBox progress::-webkit-progress-bar {
+  border-radius: 3px;
+  background: var(--border);
+}
+.statusBox progress::-webkit-progress-value {
+  border-radius: 3px;
+  background: var(--accent);
+}
+.statusBox hr {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 11px 0 4px;
+}
+.statusBox button {
+  margin: 5px 4px 0 0;
+  padding: 5px 9px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.statusHint {
+  width: 208px;
+  left: max(8px, calc(anchor(center) - 104px));
+  max-height: min(45vh, 280px);
+  padding: 10px 12px;
+}
+.statusHint header:only-child {
+  gap: 14px;
+}

@@ -12,11 +12,14 @@
 ```sh
 node pack.cjs template
 node pack.cjs examples/session-summary
+node pack.cjs examples/status-demo
 ```
 
 打包时可用第二个参数指定输出目录，默认为 `dist/`。只需发送对应的 `.chamber-plugin` 文件。接收者可拖入插件管理窗口，或选择「从文件安装」，核对权限后确认。同一 ID 代表同一插件，更新时保持 ID 不变。
 
 [会话速览](examples/session-summary/index.js) 展示了会话菜单、消息菜单、侧面板、设置和事件。会话统计只包含客户端已经加载的消息。开发时可让编辑器加载 [api.d.ts](api.d.ts) 查看补全。复制模板到其他层级后相应调整注释中的相对路径。
+
+[状态栏演示](examples/status-demo/index.js) 使用模拟数据，无需额外权限。从目录加载 `examples/status-demo` 后，将指针停在左下角的进度环上查看完成度。点击后选「自动演示」可每秒更新进度和折线图，再点「暂停演示」停止。也可手动「推进一步」或「切换图标」。点击折线图，选「更新样本」可同时切换图表样式，选「查看详情」可查看完整数列。在命令面板执行「切换快捷入口」，可以添加或移除一个直接打开详情的图标。
 
 ## 清单与入口
 
@@ -46,7 +49,7 @@ function activate(api) {
 ```
 
 - 插件、命令和设置 ID 以英文字母开头，后面可以包含数字、下划线、点、连字符，最多 64 个字符，避开原型属性和保留 ID `permission-review`。版本使用三段数字。
-- `permissions` 必填，按需申请。后台插件可以省略 `commands`。在 `activate(api)` 中为每条命令注册同名回调。注册和事件订阅同步返回取消函数，其他 API 返回 Promise，记得 `await` 并处理失败。
+- `permissions` 必填，按需申请。后台插件可以省略 `commands`。在 `activate(api)` 中为每条命令注册同名回调。命令注册和事件订阅同步返回取消函数，`status.create` 同步返回状态项，其余 API 返回 Promise，记得 `await` 并处理失败。
 - `settings` 支持 `text`（最多 4096 个字符）和 `boolean`。宿主生成设置表单，按连接、项目和插件 ID 保存。插件可以读取自己声明的设置。
 - 客户端入口运行在独立 Worker 中，使用普通 JavaScript。不要写 `import`、`export` 或依赖 Node.js、DOM、React、客户端内部状态。多文件工程需自行构建成一个独立的 `index.js`，保留顶层 `function activate(api)`。打包器只读取清单、入口和显式声明的 `server.js`，整个文件不得超过 2 MB。
 - 代码和默认设置对安装者可见，切勿嵌入凭据。
@@ -89,13 +92,86 @@ function activate(api) {
 
 `icon` 可用 `puzzle`、`file`、`download`、`languages`、`star`、`pencil`、`panel`、`terminal`、`bell`、`copy`、`book`、`chart`。展示内容调用 `api.ui.show({title, text, view, actions})`，`view` 可选 `panel`、`page`、`sidebar`、`dialog`（默认）。标题最多 100 个字符，正文使用纯文本，最多 512000 个字符。可选的 `actions` 是 `{title, command}` 数组，最多 8 项，只引用本插件已注册的命令。
 
+## 侧栏底部的状态项
+
+在 `activate` 里调用 `api.status.create` 即可添加图标。试用下例时，先在清单的 `commands` 中声明 `{ "id": "advance", "title": "推进一步" }`。每次点击增加 10 个百分点，到达 100% 后再点击可归零。
+
+```js
+async function activate(api) {
+  let value = 30
+  function display() {
+    return {
+      icon: { type: 'ring', value, max: 100 },
+      tooltip: '模拟进度 ' + value + '%',
+    }
+  }
+  const item = api.status.create({
+    id: 'progress',
+    location: 'sidebar.footer',
+    title: '进度示例',
+    ...display(),
+    onClick: { type: 'command', command: 'advance' },
+  })
+  await item.ready
+  api.commands.register('advance', async () => {
+    value = value === 100 ? 0 : value + 10
+    await item.update(display())
+  })
+}
+```
+
+- `id` 遵循命令 ID 的命名规则，在同一插件内保持唯一、稳定。`title` 用于标识图标，最多 80 个字符。新增状态项默认显示，用户可调整显隐和顺序。空间不足时可从左下角个人菜单访问。
+- 每个 Worker 最多同时创建 8 项。状态项跟随当前在线的 OpenCode 项目，Worker 停止后自动清除。宿主合并连续更新，每个 Worker 每秒最多刷新 10 次。尽量在数据变化时再更新。
+- `await item.ready` 确认创建成功。`await item.update(patch)` 可改 `title`、`icon`、`tooltip`、`onClick`，省略的字段保持原值。嵌套对象需要完整传入。传 `tooltip: null` 或 `onClick: null` 可清除相应交互。
+- `await item.dispose()` 移除状态项，可重复调用。移除后再调用 `update` 会失败。同一状态项的操作按调用顺序执行。
+- 状态项由客户端统一绘制。插件提供展示内容并处理命令，无法注入 HTML、CSS 或脚本。客户端 Worker 不能直接联网。兼容较早的 API 2 客户端时，先检查 `api.status` 是否存在。
+
+### 图标
+
+`icon` 是一个带 `type` 的对象，通用可选字段有 `badge`（最多 3 个字符）和 `color`（`default`、`muted`、`accent`、`success`、`warning`、`danger`）。可用类型和参数如下表所示。
+
+| `type` | 参数 |
+| --- | --- |
+| `icon` | `name` 使用上文列出的命令图标名，未知名称显示 `puzzle` |
+| `ring`、`bar`、`segments` | `value` 和 `max`，分别绘制进度环、进度条、分段进度 |
+| `sparkline`、`bars` | `values` 数组，分别绘制折线图、柱状图 |
+| `text` | `text` 最多 4 个字符 |
+| `spinner` | 无额外参数，由宿主播放动画 |
+| `vector` | `shapes` 为 1 至 16 个图形组成的数组 |
+
+进度值需满足 `0 ≤ value ≤ max` 和 `0 < max ≤ 10¹²`。图表数列可含 1 至 64 个数，绝对值不超过 10¹²。这些限制也适用于浮层中的进度和图表。
+
+自绘图标使用 24 × 24 坐标系。每个图形支持可选的 `color` 和 `filled`（布尔值），坐标范围 0 至 24，尺寸大于 0 且不超过 24。支持四种图形。
+
+| `type` | 参数 |
+| --- | --- |
+| `line` | `x1`、`y1`、`x2`、`y2` |
+| `circle` | `cx`、`cy`、`r` |
+| `rect` | `x`、`y`、`width`、`height` |
+| `polyline` | `points` 包含 2 至 32 个 `[x, y]` 坐标对 |
+
+### 悬浮提示和点击
+
+- `tooltip` 接受纯文本或 `{ title?, text?, content? }`，对象中至少提供一个字段。悬浮或键盘聚焦只显示预览，不触发命令。省略 `onClick` 时，点击可展开预览内容。
+- `onClick` 接受 `{ type: 'command', command }` 直接执行命令，或 `{ type: 'popover', title?, content }` 打开浮层。命令和浮层内按钮只能引用本插件在清单中声明的命令 ID。
+- `content` 包含 1 至 20 个内容块。标题、行标签和按钮名称最多 80 个字符，行值最多 120 个字符。`text` 及纯文本提示最多 1000 个字符，可换行。其余文本均为单行。
+
+| 内容块 | 字段 |
+| --- | --- |
+| `text` | `text` |
+| `row` | `label` 和字符串 `value` |
+| `progress` | `value` 和 `max` |
+| `chart` | `values` |
+| `divider` | 无额外字段 |
+| `button` | `title` 和 `command`，仅用于点击浮层 |
+
 ## 权限与事件
 
 插入草稿、保存文件、回复审批都需要用户主动执行命令。每次执行只能尝试其中一项一次，须在命令回调返回前调用，最长 30 秒，切换会话后失效。一次命令可额外调用一次 `ui.show`。需要连续操作时，可以用 `ui.show` 显示下一步按钮。后台事件回调可用于更新统计或发送通知，不能主动打开视图。
 
 | 清单权限 | 对应方法 | 范围 |
 | --- | --- | --- |
-| 无需额外权限 | `commands.register`、`settings.get`、`ui.show` | 自己的命令、设置和展示 |
+| 无需额外权限 | `commands.register`、`settings.get`、`ui.show`、`status.create` | 自己的命令、设置、视图和状态项 |
 | `project.read` | `projects.current()` | 当前项目目录 |
 | `session.read` | `sessions.current()`、`sessions.list()` | 可见会话的 ID 和标题 |
 | `message.read` | `messages.list(sessionID?)` | 已加载消息的文本和角色 |

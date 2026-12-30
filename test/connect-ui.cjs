@@ -113,6 +113,7 @@ module.exports = async function checkConnect({ app, page, button: find, output }
   assert.equal(await themeColor(), '#ffffff')
   await button('返回工作区').click()
   await button('关闭设置').click()
+  await button('个人菜单').press('Enter')
   await button('设置').press('Enter')
   await button('本地数据').waitFor()
   await button('插件管理').waitFor()

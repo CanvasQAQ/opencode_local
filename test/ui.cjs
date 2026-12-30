@@ -30,7 +30,14 @@ const checks = {
   reminders: ['reminders'],
   terminal: ['terminal'],
   tools: ['consultation', 'terminal', 'todos', 'activity', 'fork', 'connect'],
-  'plugin-manager': ['plugin-manager', 'remote-plugins', 'plugin-safety', 'plugin-events'],
+  'plugin-manager': [
+    'plugin-manager',
+    'remote-plugins',
+    'plugin-safety',
+    'plugin-events',
+    'plugin-status',
+  ],
+  'plugin-status': ['plugin-status'],
   'bundled-plugins': ['bundled-plugins'],
   'chat-files': ['chat-files'],
   'message-copy': ['message-copy'],
@@ -120,7 +127,7 @@ async function run() {
     console.log('✓ Displayed latest reply before slow history, fetched each page once')
     await input.waitFor()
     assert.equal(await page.title(), productName)
-    await button('设置').waitFor()
+    await button('个人菜单').waitFor()
     assert.equal(await button('切换主机').count(), 0)
     await button('新建会话').waitFor()
     assert.doesNotMatch(await page.locator('.sidebar').innerText(), /test\.example/)

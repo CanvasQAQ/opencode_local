@@ -1,0 +1,16 @@
+{
+  "api": 2,
+  "id": "status-demo",
+  "name": "状态栏演示",
+  "description": "用模拟数据演示侧栏图标、悬浮提示和点击操作。",
+  "version": "1.0.0",
+  "permissions": [],
+  "commands": [
+    { "id": "advance", "title": "推进一步" },
+    { "id": "toggle", "title": "开始或暂停自动演示" },
+    { "id": "style", "title": "切换图标" },
+    { "id": "sample", "title": "更新样本" },
+    { "id": "details", "title": "查看详情" },
+    { "id": "shortcut", "title": "切换快捷入口" }
+  ]
+}
